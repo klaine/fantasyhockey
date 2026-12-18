@@ -463,6 +463,7 @@ export class GameController {
 
   private stepReplayVisuals(delta: number, exportStep = false): void {
     const allSkaters = [...this.homeSkaters, ...this.awaySkaters];
+    this.rebuildStickObstacles(allSkaters);
     const sample = this.replay.updatePlayback(
       delta,
       allSkaters,
@@ -471,7 +472,7 @@ export class GameController {
       this.puck,
       this.coachManager,
       this.replayHazards,
-      [],
+      this.stickObstacles,
       (netSide, duration) => {
         this.rink.triggerGoalLight(netSide, duration);
       },
@@ -1228,7 +1229,7 @@ export class GameController {
       const gOut = goalie.update(delta, this.puck, decoyPos, gDiff, puckFrameStart, this.stickObstacles);
       if (gOut.saved) {
         shotSavedByGoalie = true;
-        this.sound.playBoardHit(0.55);
+        this.sound.playGoalieSave();
         this.crowd.boostExcitement(0.65);
         this.coachManager.addMeter(goalie.side, 8);
         this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.6, goalie.pos.z, '#8ce8ff', 10, 5.2);
@@ -2853,6 +2854,19 @@ export class GameController {
 
     for (const s of scorers) s.triggerCelebration(3.2);
 
+    // Classic hockey rule: a power-play goal releases the conceding team's earliest penalized skater!
+    const concedingSkaters = scoringSide === 'home' ? this.awaySkaters : this.homeSkaters;
+    let earliestPen: Skater | null = null;
+    for (const cs of concedingSkaters) {
+      if (cs.inPenaltyBox && (!earliestPen || cs.penaltyTimer < earliestPen.penaltyTimer)) {
+        earliestPen = cs;
+      }
+    }
+    if (earliestPen) {
+      earliestPen.inPenaltyBox = false;
+      earliestPen.penaltyTimer = 0;
+    }
+
     this.rink.triggerGoalLight(netSide, 3.6);
     this.replay.recordVfxEvent({ kind: 'goal_light', netSide, duration: 3.6 });
     this.referee.signalGoal(netSide === 'east' ? getGoalLineX() : -getGoalLineX());
@@ -2930,6 +2944,7 @@ export class GameController {
             // Loose puck (dump/pass/shot) entered attacking zone with an offside teammate -> Delayed Offside!
             this.delayedOffsideSide = side;
             this.referee.setDelayedOffside(side);
+            this.showBanner('DELAYED OFFSIDE', 'Tag up across the blue line!', '#ffaa44', 1.35);
           }
         }
       }
@@ -2995,8 +3010,10 @@ export class GameController {
     if (!side) return;
 
     const pool = side === 'home' ? this.homeSkaters : this.awaySkaters;
-    const offender = pool.find((s) => s.id === offenderId) ?? pool[0];
-    if (offender) {
+    const alreadyInBox = pool.filter((s) => s.inPenaltyBox).length;
+    const available = pool.filter((s) => !s.inPenaltyBox);
+    const offender = available.find((s) => s.id === offenderId) ?? available[0];
+    if (offender && alreadyInBox < 2) {
       offender.inPenaltyBox = true;
       offender.penaltyTimer = MATCH_CONFIG.penaltyDurationSec;
     }
@@ -3009,7 +3026,7 @@ export class GameController {
       zoneDotX,
       zoneDotZ,
       `PENALTY: ${reason}!`,
-      `${offender.spec.name} → 15s Naughty Box (Power Play!)`
+      `${offender ? offender.spec.name : side.toUpperCase()} → ${MATCH_CONFIG.penaltyDurationSec}s Naughty Box (Power Play!)`
     );
   }
 
@@ -3085,7 +3102,10 @@ export class GameController {
       refStatusText = this.delayedOffsideSide ? 'Delayed Offside!' : 'No-Ref Chaos';
     } else if (this.referee.distractedByFishTimer > 0) refStatusText = 'Distracted by Fish!';
     else if (this.referee.blindedTimer > 0) refStatusText = 'Blinded by Stink!';
-    else if (this.referee.charmedBySide) refStatusText = 'Charmed by Santa!';
+    else if (this.referee.charmedBySide) {
+      const chTeam = this.referee.charmedBySide === 'home' ? this.homeTeam : this.awayTeam;
+      refStatusText = `Charmed by ${chTeam.shortName}!`;
+    }
     else if (this.referee.delayedPenaltySide) refStatusText = 'Delayed Penalty!';
     else if (this.delayedOffsideSide) refStatusText = 'Delayed Offside!';
 

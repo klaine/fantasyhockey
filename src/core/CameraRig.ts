@@ -223,10 +223,10 @@ export class CameraRig {
         this.desiredPos.set(cx, 3.35 + Math.max(0, py - RINK_DIMENSIONS.iceY) * 0.4, cz);
         this.desiredTarget.set(px + dx * 2.2, Math.max(0.55, py + 0.3), pz + dz * 2.2);
       } else if (this.replayMode === 'goal_cam') {
-        // Inside/above the crossbar looking straight out through the crease at incoming play!
-        this.desiredPos.set(goalX + netSign * 0.88, RINK_DIMENSIONS.iceY + 1.68, THREE.MathUtils.clamp(-pz * 0.08, -0.5, 0.5));
+        // Inside the net right beneath the crossbar looking straight out through the crease!
+        this.desiredPos.set(goalX + netSign * 0.96, RINK_DIMENSIONS.iceY + 1.08, THREE.MathUtils.clamp(-pz * 0.08, -0.45, 0.45));
         const lookX = THREE.MathUtils.clamp(px, goalX - netSign * 22, goalX - netSign * 1.2);
-        this.desiredTarget.set(lookX, Math.max(0.48, py + 0.25), THREE.MathUtils.clamp(pz * 0.88, -11, 11));
+        this.desiredTarget.set(lookX, Math.max(0.45, py + 0.22), THREE.MathUtils.clamp(pz * 0.88, -11, 11));
       } else if (this.replayMode === 'overhead') {
         const fx = THREE.MathUtils.clamp(px * 0.9, -22, 22);
         const fz = THREE.MathUtils.clamp(pz * 0.72, -8, 8);
@@ -269,8 +269,7 @@ export class CameraRig {
       const alpha = 1 - Math.exp(-delta * 5.2);
       this.camera.position.lerp(this.desiredPos, alpha);
       this.controls.target.lerp(this.desiredTarget, alpha);
-      this.applyShake(delta);
-      this.camera.lookAt(this.controls.target);
+      this.applyShakeLookAt(delta);
       return;
     }
 
@@ -284,8 +283,7 @@ export class CameraRig {
       const alpha = 1 - Math.exp(-delta * 5.0);
       this.camera.position.lerp(this.desiredPos, alpha);
       this.controls.target.lerp(this.desiredTarget, alpha);
-      this.applyShake(delta);
-      this.camera.lookAt(this.controls.target);
+      this.applyShakeLookAt(delta);
       return;
     }
 
@@ -320,14 +318,20 @@ export class CameraRig {
     this.controls.update();
   }
 
-  private applyShake(delta: number): void {
+  private applyShakeLookAt(delta: number): void {
     if (this.shakeIntensity > 0.004) {
       this.shakeTime += delta * 42;
       const sx = Math.sin(this.shakeTime * 1.3) * this.shakeIntensity * 0.55;
       const sy = Math.cos(this.shakeTime * 1.9) * this.shakeIntensity * 0.42;
-      this.camera.position.x += sx;
-      this.camera.position.y += sy;
+      // Apply transient offset directly to lookAt so the lerped camera position never accumulates drift!
+      this.camera.lookAt(
+        this.controls.target.x + sx,
+        this.controls.target.y + sy,
+        this.controls.target.z
+      );
       this.shakeIntensity = Math.max(0, this.shakeIntensity - delta * 2.4);
+    } else {
+      this.camera.lookAt(this.controls.target);
     }
   }
 }

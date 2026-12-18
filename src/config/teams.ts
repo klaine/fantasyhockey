@@ -223,7 +223,7 @@ export const TEAMS: Record<TeamId, TeamSpec> = {
           name: 'Arctic Tailwind',
           cost: 65,
           durationSec: 7.5,
-          shortDesc: 'Howling wind pushes puck & enemies toward their net',
+          shortDesc: 'Howling wind sweeps the puck & skaters toward the away end',
           color: '#7cd8ff',
         },
         {
@@ -514,7 +514,7 @@ export const TEAMS: Record<TeamId, TeamSpec> = {
         skill: {
           id: 'lasso_puck_snatch',
           name: 'Suohpan Lasso',
-          shortDesc: 'Whips a glowing braided lasso to yank the puck from 5m away',
+          shortDesc: 'Whips a glowing braided lasso to yank the puck from 7.6m away',
           cooldownSec: 9,
           durationSec: 0.8,
           color: '#f2bd3d',
@@ -601,7 +601,7 @@ export const TEAMS: Record<TeamId, TeamSpec> = {
         skill: {
           id: 'aurora_blink_deke',
           name: 'Aurora Blink-Deke',
-          shortDesc: 'Instant 3.2m shimmering phase-dash past any defender',
+          shortDesc: 'Instant 3.8m shimmering phase-dash past any defender',
           cooldownSec: 9,
           durationSec: 0.5,
           color: '#46f2b5',

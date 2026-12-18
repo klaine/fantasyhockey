@@ -131,7 +131,7 @@ export class AIController {
         }
       }
 
-      // Trigger offensive character skill when pressured or entering slot!
+      // Trigger offensive character skill when pressured or entering slot (delta-scaled hazard rate!)
       if (skater.skillCooldown <= 0 && cd <= 0 && !delayingEntryForOffside) {
         const wantSkill =
           (closestOppDist < 4.5 &&
@@ -142,16 +142,18 @@ export class AIController {
             ['christmas_cracker_slap', 'ricochet_boulder_slap', 'owl_swoop_onetimer'].includes(
               skater.spec.skill.id
             ));
-        if (wantSkill && Math.random() < 0.45 * aggro) {
+        if (wantSkill && Math.random() < 1 - Math.exp(-delta * 1.45 * aggro)) {
           dec.useSkill = true;
           this.thinkCooldowns.set(skater.id, 0.8);
         }
       }
 
-      // Shooting decision when in scoring range (avoid shooting into an offside trap)
-      if (distToNet < 15.5 && cd <= 0 && !hasOffsideTeammate) {
-        const shootProb = distToNet < 9 ? 0.45 * aggro : 0.16 * aggro;
-        if (Math.random() < shootProb) {
+      // Shooting decision when in front of the goal line & in scoring range (avoid behind-net or acute-angle shots)
+      const inFrontOfGoalLine = (enemyNetX - skater.pos.x) * attackDir > 1.2;
+      const badAngleNearEnd = Math.abs(enemyNetX - skater.pos.x) < 4.0 && Math.abs(skater.pos.z) > 7.5;
+      if (inFrontOfGoalLine && !badAngleNearEnd && distToNet < 15.5 && cd <= 0 && !hasOffsideTeammate) {
+        const shootRate = distToNet < 9 ? 1.85 * aggro : 0.72 * aggro;
+        if (Math.random() < 1 - Math.exp(-delta * shootRate)) {
           dec.moveX = enemyNetX - skater.pos.x;
           dec.moveZ = (Math.random() - 0.5) * 1.4 - skater.pos.z;
           dec.shoot = true;
@@ -162,11 +164,11 @@ export class AIController {
       }
 
       // Passing decision if pressured or teammate has a cleaner lane ahead
-      if (cd <= 0 && (closestOppDist < 3.6 || delayingEntryForOffside || Math.random() < 0.07 * aggro)) {
+      if (cd <= 0 && (closestOppDist < 3.6 || delayingEntryForOffside || Math.random() < 1 - Math.exp(-delta * 0.45 * aggro))) {
         let bestMate: Skater | null = null;
         let bestScore = -999;
         for (const mate of teammates) {
-          if (mate.id === skater.id || mate.inPenaltyBox || mate.knockdownTimer > 0) continue;
+          if (mate.id === skater.id || mate.inPenaltyBox || mate.knockdownTimer > 0 || mate.stunTimer > 0) continue;
           // Never pass into an offside teammate when offsides are ruled!
           if (
             offside.offsidesEnabled &&
@@ -193,8 +195,8 @@ export class AIController {
         }
       }
 
-      // Perform a trick / deke when defender closes in head-on!
-      if (closestOpp && closestOppDist < 3.1 && skater.trickCooldown <= 0 && Math.random() < 0.28 * aggro) {
+      // Perform a trick / deke when defender closes in head-on (delta-scaled)!
+      if (closestOpp && closestOppDist < 3.1 && skater.trickCooldown <= 0 && Math.random() < 1 - Math.exp(-delta * 1.1 * aggro)) {
         dec.trick = true;
         this.thinkCooldowns.set(skater.id, 0.45);
       }

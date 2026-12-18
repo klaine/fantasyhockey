@@ -817,7 +817,7 @@ export class ReplayManager {
         this.playbackEventCursor++;
       }
       if (animDelta > 0) {
-        replayHazards.update(animDelta, targetT, [], NOOP_GIFT, NOOP_REINDEER, this.tmpCoachCtx);
+        replayHazards.update(Math.min(0.06, animDelta), targetT, [], NOOP_GIFT, NOOP_REINDEER, this.tmpCoachCtx);
       }
     }
 
