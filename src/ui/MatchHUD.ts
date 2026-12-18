@@ -152,14 +152,18 @@ export class MatchHUD {
 
           <div class="team-pickers">
             <div class="picker-col">
-              <div class="picker-label">YOUR TEAM (HOME)</div>
-              <div class="team-grid" id="home-team-grid"></div>
+              <div class="picker-top-row">
+                <div class="picker-label">YOUR TEAM (HOME)</div>
+                <div class="team-grid" id="home-team-grid"></div>
+              </div>
               <div class="team-preview" id="home-team-preview"></div>
             </div>
-            <div class="picker-vs">VS</div>
+            <div class="picker-vs"><span>VS</span></div>
             <div class="picker-col">
-              <div class="picker-label" id="away-picker-label">OPPONENT (AWAY)</div>
-              <div class="team-grid" id="away-team-grid"></div>
+              <div class="picker-top-row">
+                <div class="picker-label" id="away-picker-label">OPPONENT (AWAY)</div>
+                <div class="team-grid" id="away-team-grid"></div>
+              </div>
               <div class="team-preview" id="away-team-preview"></div>
             </div>
           </div>
@@ -1070,7 +1074,7 @@ export class MatchHUD {
         </div>
 
         <div class="tp-dossier">
-          <div class="tp-section">
+          <div class="tp-section tp-coach-section">
             <div class="tp-section-title">
               <span>COACH SPELLS</span>
               <span class="tp-coach-id">${t.coach.name} · <em>${t.coach.title}</em></span>
@@ -1078,7 +1082,7 @@ export class MatchHUD {
             <div class="tp-spells-list">${spellsHtml}</div>
           </div>
 
-          <div class="tp-section">
+          <div class="tp-section tp-roster-section">
             <div class="tp-section-title">
               <span>ROSTER &amp; PLAYER SKILLS</span>
               <span class="tp-roster-count">6 Players</span>
