@@ -16,7 +16,18 @@ import { Referee } from './Referee';
 import { CoachManager } from './CoachManager';
 import { HazardsAndVFX } from './HazardsAndVFX';
 import { AIController } from './AIController';
-import { getGoalLineX, resolveRinkBounds, resolveSkaterGoalCageCollision, type StickObstacle } from './Physics';
+import {
+  getGoalLineX,
+  getNeutralFaceoffDotX,
+  hasPuckExitedAttackZone,
+  hasSkaterTaggedUp,
+  isPuckEnteringAttackZone,
+  isSkaterInAttackZone,
+  resolveRinkBounds,
+  resolveSkaterGoalCageCollision,
+  type GoalCheckResult,
+  type StickObstacle,
+} from './Physics';
 
 export type MatchPhase = 'menu' | 'showcase' | 'lineup' | 'faceoff' | 'playing' | 'goal' | 'period_break' | 'finished';
 export type DifficultyLevel = 'rookie' | 'pro' | 'legend';
@@ -26,6 +37,7 @@ export interface MatchSettings {
   awayTeamId: TeamId;
   difficulty: DifficultyLevel;
   rulesEnabled: boolean; // true = Lapland League Rules (Ref calls tripping/boarding), false = No-Ref Chaos
+  offsidesEnabled: boolean; // true = Blue-line offsides are ruled & AI stays onside
   periodDurationSec: number;
 }
 
@@ -65,7 +77,9 @@ export interface MatchHUDSnapshot {
   cameraMode: 'broadcast' | 'action' | 'off';
   mouseMode: MouseControlMode;
   muted: boolean;
+  offsidesEnabled: boolean;
   delayedPenaltySide: 'home' | 'away' | null;
+  delayedOffsideSide: 'home' | 'away' | null;
   refStatusText: string;
 }
 
@@ -95,6 +109,7 @@ export class GameController {
     awayTeamId: 'trolls',
     difficulty: 'pro',
     rulesEnabled: true,
+    offsidesEnabled: true,
     periodDurationSec: MATCH_CONFIG.periodDurationSec,
   };
 
@@ -122,6 +137,11 @@ export class GameController {
   private scoreboardDirty = true;
   private lastScoreboardSec = -1;
   private aiCoachThinkTimer = 4;
+
+  // Blue-line offside tracking state
+  private puckInAttackZone: Record<'home' | 'away', boolean> = { home: false, away: false };
+  private delayedOffsideSide: 'home' | 'away' | null = null;
+  private ownerWasOffsideAtPickup = false;
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
@@ -257,6 +277,30 @@ export class GameController {
     this.sound.muted = !this.sound.muted;
   }
 
+  public toggleOffsides(): void {
+    this.setOffsidesEnabled(!this.settings.offsidesEnabled);
+  }
+
+  public setOffsidesEnabled(enabled: boolean): void {
+    this.settings.offsidesEnabled = enabled;
+    this.resetOffsideState(this.puck.pos.x);
+  }
+
+  private resetOffsideState(puckX: number): void {
+    this.puckInAttackZone.home = isPuckEnteringAttackZone(puckX, 'home');
+    this.puckInAttackZone.away = isPuckEnteringAttackZone(puckX, 'away');
+    this.delayedOffsideSide = null;
+    this.ownerWasOffsideAtPickup = false;
+    this.referee.setDelayedOffside(null);
+  }
+
+  private setPuckOwner(skater: Skater): void {
+    this.ownerWasOffsideAtPickup =
+      !this.puckInAttackZone[skater.side] && isSkaterInAttackZone(skater.pos.x, skater.side);
+    this.puck.owner = skater;
+    this.puck.lastTouchSide = skater.side;
+  }
+
   public triggerHomeCoachSpell(tier: 1 | 2 | 3): void {
     if (this.phase !== 'playing') return;
     this.executeCoachSpell('home', tier);
@@ -315,6 +359,7 @@ export class GameController {
 
     this.arrangeFaceoffLineup(0, 0);
     this.puck.resetTo(0, 0);
+    this.resetOffsideState(0);
     this.scoreboardDirty = true;
   }
 
@@ -388,6 +433,7 @@ export class GameController {
     this.phaseTimer = MATCH_CONFIG.faceoffSetupSec;
     this.arrangeFaceoffLineup(dotX, dotZ);
     this.puck.resetTo(dotX, dotZ, 0.85);
+    this.resetOffsideState(dotX);
     this.referee.resetForFaceoff(dotX, dotZ);
     this.showBanner(title, sub, '#7ceeff', 1.6);
     // Select home & away centers (or first active skater if center is in Naughty Box!)
@@ -712,7 +758,11 @@ export class GameController {
       } else {
         const mates = s.side === 'home' ? this.homeSkaters : this.awaySkaters;
         const opps = s.side === 'home' ? this.awaySkaters : this.homeSkaters;
-        const dec = this.ai.computeDecision(s, mates, opps, this.puck, delta, this.settings.difficulty);
+        const dec = this.ai.computeDecision(s, mates, opps, this.puck, delta, this.settings.difficulty, {
+          offsidesEnabled: this.settings.offsidesEnabled,
+          puckInAttackZone: this.puckInAttackZone[s.side],
+          delayedOffsideActive: this.delayedOffsideSide === s.side,
+        });
         moveX = dec.moveX;
         moveZ = dec.moveZ;
         sprint = dec.sprint;
@@ -942,6 +992,11 @@ export class GameController {
       }
     }
 
+    // 6b. Evaluate Offsides BEFORE awarding a goal so an offside entry or delayed-offside shot is waved off!
+    if (this.evaluateOffsides(shotSavedByGoalie ? null : goal)) {
+      return;
+    }
+
     // 7. Handle Goal Scored IMMEDIATELY (unless goalie just robbed the shot!)
     if (goal.scored && goal.netSide && !shotSavedByGoalie) {
       this.handleGoalScored(goal.netSide);
@@ -950,6 +1005,11 @@ export class GameController {
 
     // Re-run swept pass reception right AFTER puck movement so fast passes never tunnel past a reaching stick!
     this.resolvePuckPickups(allSkaters, homeAura, awayAura);
+
+    // Re-check delayed offside immediately in case an attacking skater just touched the puck in the zone
+    if (this.evaluateOffsides(null)) {
+      return;
+    }
 
     // 8. Check Delayed Penalty Whistle (fires when offending team touches the puck!)
     if (
@@ -1490,8 +1550,7 @@ export class GameController {
             const victim = opps.find((o) => o.id === this.puck.owner?.id);
             if (victim) victim.slowDebuffTimer = Math.max(victim.slowDebuffTimer, 1.2);
           }
-          this.puck.owner = skater;
-          this.puck.lastTouchSide = skater.side;
+          this.setPuckOwner(skater);
           this.puck.passTargetId = null;
           this.puck.passTimer = 0;
           this.puck.pickupCooldown = 0.28;
@@ -1667,8 +1726,7 @@ export class GameController {
             const victim = opps.find((o) => o.id === this.puck.owner?.id);
             if (victim) victim.slowDebuffTimer = Math.max(victim.slowDebuffTimer, 2.8);
           }
-          this.puck.owner = skater;
-          this.puck.lastTouchSide = skater.side;
+          this.setPuckOwner(skater);
           this.puck.passTargetId = null;
           this.puck.passTimer = 0;
           this.puck.pickupCooldown = 0.28;
@@ -2043,8 +2101,20 @@ export class GameController {
     }
 
     // 2. Make nearby skaters visually REACH OUT with their hockey sticks to catch an incoming pass!
+    const awayHuman = this.awayInput.isConnected();
     for (const s of allSkaters) {
       if (!s.canAct || s.id === this.puck.passSourceId) continue;
+      // Non-controlled skaters lift their sticks during their own team's delayed offside while tagging up!
+      const isHumanControlled =
+        s.id === this.controlledSkater?.id || (awayHuman && s.id === this.awayControlledSkater?.id);
+      if (
+        !isHumanControlled &&
+        this.settings.offsidesEnabled &&
+        this.delayedOffsideSide === s.side &&
+        this.puckInAttackZone[s.side]
+      ) {
+        continue;
+      }
       const isPassTarget = s.id === this.puck.passTargetId && this.puck.passTimer > 0;
       const isFriendlyPass =
         this.puck.passTimer > 0 && this.puck.lastTouchSide === s.side;
@@ -2097,11 +2167,25 @@ export class GameController {
     let bestScore = Infinity;
 
     const pSpeed = Math.hypot(this.puck.vel.x, this.puck.vel.z);
+    const awayHuman = this.awayInput.isConnected();
 
     for (const s of allSkaters) {
       if (!s.canAct) continue;
       // Passer doesn't immediately re-grab their own pass
       if (s.id === this.puck.passSourceId && this.puck.passSourceCooldown > 0) continue;
+
+      // Non-controlled AI skaters avoid intentionally grabbing a loose puck inside the attacking zone
+      // while their team is tagging up on a delayed offside!
+      const isHumanControlled =
+        s.id === this.controlledSkater?.id || (awayHuman && s.id === this.awayControlledSkater?.id);
+      if (
+        !isHumanControlled &&
+        this.settings.offsidesEnabled &&
+        this.delayedOffsideSide === s.side &&
+        this.puckInAttackZone[s.side]
+      ) {
+        continue;
+      }
 
       const aura = s.side === 'home' ? homeAura : awayAura;
       const drumBonus = aura.passSpeedBonus > 1.1 ? 0.35 : 0;
@@ -2147,8 +2231,7 @@ export class GameController {
     if (best) {
       const wasPassCatch =
         this.puck.passTimer > 0 && this.puck.lastTouchSide === best.side;
-      this.puck.owner = best;
-      this.puck.lastTouchSide = best.side;
+      this.setPuckOwner(best);
       this.puck.passTargetId = null;
       this.puck.passSourceId = null;
       this.puck.passTimer = 0;
@@ -2260,6 +2343,114 @@ export class GameController {
     );
   }
 
+  private evaluateOffsides(pendingGoal: GoalCheckResult | null): boolean {
+    if (!this.settings.offsidesEnabled) {
+      if (this.delayedOffsideSide) {
+        this.delayedOffsideSide = null;
+        this.referee.setDelayedOffside(null);
+      }
+      return false;
+    }
+
+    if (!this.puck.owner) {
+      this.ownerWasOffsideAtPickup = false;
+    } else if (this.ownerWasOffsideAtPickup) {
+      const ownerPool = this.puck.owner.side === 'home' ? this.homeSkaters : this.awaySkaters;
+      const ownerSkater = ownerPool.find((s) => s.id === this.puck.owner?.id);
+      if (ownerSkater && hasSkaterTaggedUp(ownerSkater.pos.x, ownerSkater.side)) {
+        this.ownerWasOffsideAtPickup = false;
+      }
+    }
+
+    for (const side of ['home', 'away'] as const) {
+      const teamSkaters = side === 'home' ? this.homeSkaters : this.awaySkaters;
+      const wasInZone = this.puckInAttackZone[side];
+
+      if (wasInZone) {
+        if (hasPuckExitedAttackZone(this.puck.pos.x, side)) {
+          this.puckInAttackZone[side] = false;
+          if (this.delayedOffsideSide === side) {
+            this.delayedOffsideSide = null;
+            this.referee.setDelayedOffside(null);
+          }
+        }
+      } else if (isPuckEnteringAttackZone(this.puck.pos.x, side)) {
+        this.puckInAttackZone[side] = true;
+        const enteredByAttackingTeam = this.puck.owner
+          ? this.puck.owner.side === side
+          : this.puck.lastTouchSide === side;
+
+        if (enteredByAttackingTeam) {
+          const carriedBySide = this.puck.owner?.side === side;
+          const offsideSkater = teamSkaters.find((s) => {
+            if (s.inPenaltyBox) return false;
+            // Hockey carry-in exception: carrier who controlled the puck while onside isn't offside by themselves
+            if (carriedBySide && s.id === this.puck.owner?.id && !this.ownerWasOffsideAtPickup) {
+              return false;
+            }
+            return isSkaterInAttackZone(s.pos.x, side);
+          });
+
+          if (offsideSkater) {
+            if (carriedBySide) {
+              this.enforceOffside(side, offsideSkater, false);
+              return true;
+            }
+            // Loose puck (dump/pass/shot) entered attacking zone with an offside teammate -> Delayed Offside!
+            this.delayedOffsideSide = side;
+            this.referee.setDelayedOffside(side);
+          }
+        }
+      }
+
+      if (this.delayedOffsideSide === side) {
+        const offsideSkater = teamSkaters.find(
+          (s) => !s.inPenaltyBox && !hasSkaterTaggedUp(s.pos.x, side)
+        );
+        if (!offsideSkater) {
+          // Every attacking skater tagged up back to the blue line -> Delayed offside cleared!
+          this.delayedOffsideSide = null;
+          this.referee.setDelayedOffside(null);
+        } else {
+          // If an attacking player touches/takes the puck inside the zone -> immediate offside whistle!
+          if (this.puck.owner && this.puck.owner.side === side && this.puckInAttackZone[side]) {
+            this.enforceOffside(side, offsideSkater, false);
+            return true;
+          }
+          // A goal cannot be scored directly on a delayed offside!
+          const attackedNet = side === 'home' ? 'east' : 'west';
+          if (pendingGoal?.scored && pendingGoal.netSide === attackedNet) {
+            this.enforceOffside(side, offsideSkater, true);
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
+  private enforceOffside(side: 'home' | 'away', offender: Skater | null, wavedOffGoal: boolean): void {
+    const team = side === 'home' ? this.homeTeam : this.awayTeam;
+    const attackDir = side === 'home' ? 1 : -1;
+    const neutralDotX = attackDir * getNeutralFaceoffDotX();
+    const neutralDotZ =
+      this.puck.pos.z >= 0 ? RINK_DIMENSIONS.faceoffDotOffsetZ : -RINK_DIMENSIONS.faceoffDotOffsetZ;
+
+    this.sound.playWhistle();
+    this.crowd.boostExcitement(0.35);
+
+    const title = wavedOffGoal ? 'OFFSIDE — NO GOAL!' : 'OFFSIDE!';
+    const sub = offender
+      ? `${team.shortName} (#${offender.spec.number} ${offender.spec.name}) across blue line early · Neutral Zone Faceoff`
+      : `${team.shortName} across blue line before puck · Neutral Zone Faceoff`;
+
+    this.startFaceoff(neutralDotX, neutralDotZ, title, sub);
+    if (wavedOffGoal) {
+      this.showBanner(title, sub, '#ff8a4c', 1.9);
+    }
+  }
+
   private enforceDelayedPenalty(): void {
     const side = this.referee.delayedPenaltySide;
     const offenderId = this.referee.delayedPenaltyOffenderId;
@@ -2338,11 +2529,13 @@ export class GameController {
     const ctrl = this.controlledSkater;
 
     let refStatusText = 'Watching Play';
-    if (!this.settings.rulesEnabled) refStatusText = 'No-Ref Chaos';
-    else if (this.referee.distractedByFishTimer > 0) refStatusText = 'Distracted by Fish!';
+    if (!this.settings.rulesEnabled) {
+      refStatusText = this.delayedOffsideSide ? 'Delayed Offside!' : 'No-Ref Chaos';
+    } else if (this.referee.distractedByFishTimer > 0) refStatusText = 'Distracted by Fish!';
     else if (this.referee.blindedTimer > 0) refStatusText = 'Blinded by Stink!';
     else if (this.referee.charmedBySide) refStatusText = 'Charmed by Santa!';
     else if (this.referee.delayedPenaltySide) refStatusText = 'Delayed Penalty!';
+    else if (this.delayedOffsideSide) refStatusText = 'Delayed Offside!';
 
     const toSkaterSnapshot = (s: Skater | undefined): SkaterHUDSnapshot | null =>
       s
@@ -2383,7 +2576,9 @@ export class GameController {
       cameraMode: this.cameraRig.getMatchCameraMode(),
       mouseMode: this.input.mouseMode,
       muted: this.sound.muted,
+      offsidesEnabled: this.settings.offsidesEnabled,
       delayedPenaltySide: this.referee.delayedPenaltySide,
+      delayedOffsideSide: this.delayedOffsideSide,
       refStatusText,
     };
   }

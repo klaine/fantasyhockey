@@ -963,7 +963,8 @@ export class Skater implements PuckOwnerRef {
       anim = 'dodge_right';
       alignStickToIce = true;
     } else if (this.windupCharge > 0.05) {
-      anim = 'windup';
+      anim = speed > 1.0 ? 'skate' : 'windup';
+      if (speed > 1.0) speedScale = THREE.MathUtils.clamp(speed / 5.5, 0.65, 1.15);
       alignStickToIce = false;
     } else if (this.shotFollowThrough > 0) {
       anim = 'shoot';
@@ -995,7 +996,15 @@ export class Skater implements PuckOwnerRef {
       alignStickToIce && this.canAct
         ? this.reachTarget ?? (this.reachCatchHoldTimer > 0 ? this.savedReachPoint : null)
         : null;
-    r.updateAnimation(delta, alignStickToIce, activeReach, stickObstacles, this.id, hasPuck);
+    r.updateAnimation(
+      delta,
+      alignStickToIce,
+      activeReach,
+      stickObstacles,
+      this.id,
+      hasPuck,
+      this.windupCharge
+    );
   }
 
   public syncTransform(): void {

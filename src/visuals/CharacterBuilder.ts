@@ -41,7 +41,7 @@ const ANIM_CLIP_MAP: Record<RigAnimState, { clip: string; loop: boolean; timeSca
   idle: { clip: '2H_Melee_Idle', loop: true, timeScale: 1.0 },
   skate: { clip: 'Running_A', loop: true, timeScale: 1.05 },
   sprint: { clip: 'Running_B', loop: true, timeScale: 1.25 },
-  windup: { clip: '2H_Melee_Attack_Chop', loop: false, timeScale: 0.35 },
+  windup: { clip: '2H_Melee_Idle', loop: true, timeScale: 1.0 },
   shoot: { clip: '2H_Melee_Attack_Slice', loop: false, timeScale: 2.2 },
   poke: { clip: '2H_Melee_Attack_Stab', loop: false, timeScale: 2.1 },
   sweep: { clip: '1H_Melee_Attack_Slice_Horizontal', loop: false, timeScale: 1.85 },
@@ -244,7 +244,7 @@ function getSamiGaktiBandTexture(): THREE.CanvasTexture {
 const samiHemGeo = new THREE.CylinderGeometry(0.41, 0.56, 0.25, 16, 1, true);
 const samiBeltGeo = new THREE.CylinderGeometry(0.42, 0.43, 0.14, 16, 1, true);
 const samiCuffGeo = new THREE.CylinderGeometry(0.145, 0.155, 0.13, 12, 1, true);
-const samiLegWrapGeo = new THREE.CylinderGeometry(0.155, 0.145, 0.14, 12, 1, true);
+const samiLegWrapGeo = new THREE.CylinderGeometry(0.152, 0.144, 0.11, 12, 1, true);
 
 /**
  * Attaches traditional decorative Sámi gákti embroidery, shoulder yokes, hammered-silver risku brooch,
@@ -366,7 +366,7 @@ function attachSamiGaktiDecorations(
       const legBone = getBone(bones, legName);
       if (!legBone) continue;
       const wrap = new THREE.Mesh(samiLegWrapGeo, wovenBandMat);
-      wrap.position.set(0, 0.18, 0);
+      wrap.position.set(0, 0.075, 0);
       legBone.add(wrap);
     }
   }
@@ -1320,37 +1320,120 @@ function buildSculptedHockeyStick(
   const dir = isRightHanded ? -1 : 1;
   const bladeLen = isGoalie ? 0.54 : 0.44;
   const bladeH = isGoalie ? 0.14 : 0.1;
+  const bladeLie = 0.78; // classic ~135 deg hockey stick lie so blade sits flat on ice in skating stance
   const blade = new THREE.Mesh(sharedGeo.box, tapeMat);
   blade.scale.set(bladeLen, bladeH, 0.042);
-  blade.position.set(dir * bladeLen * 0.42, length - bladeH * 0.25, 0.02);
-  blade.rotation.z = -dir * 0.45;
+  blade.position.set(
+    dir * bladeLen * 0.44 * Math.cos(bladeLie),
+    length + bladeLen * 0.44 * Math.sin(bladeLie) - bladeH * 0.35,
+    0.015
+  );
+  blade.rotation.z = dir * bladeLie;
   blade.rotation.y = dir * 0.12;
   stick.add(blade);
 
   return stick;
 }
 
-function attachIceSkates(bones: Map<string, THREE.Object3D>, accentHex: string): void {
-  const bootMat = makeMat('#181d26', 0.5, 0.2);
-  const steelMat = makeMat('#e4effa', 0.18, 0.92);
-  const laceMat = makeMat(accentHex, 0.6);
+const SKATE_BLADE_DROP = 0.094;
+
+/**
+ * Attaches properly aligned hockey skates to KayKit `foot.l` and `foot.r` bones.
+ * KayKit foot bones point ~136° down-forward along local +Y in rest pose, so we cancel
+ * each foot bone's rest orientation relative to `modelScene` and center the boot + holder + steel
+ * blade cleanly around the actual foot mesh sole.
+ */
+function attachIceSkates(
+  modelScene: THREE.Object3D,
+  bones: Map<string, THREE.Object3D>,
+  accentHex: string
+): void {
+  modelScene.updateMatrixWorld(true);
+  const invModelWorld = modelScene.matrixWorld.clone().invert();
+
+  const bootMat = makeMat('#161b24', 0.46, 0.22);
+  const holderMat = makeMat('#edf3fa', 0.36, 0.12);
+  const steelMat = makeMat('#e8f2fc', 0.14, 0.94);
+  const laceMat = makeMat(accentHex, 0.55, 0.12);
+
+  const footInModel = new THREE.Matrix4();
+  const invFootInModel = new THREE.Matrix4();
+  const restPos = new THREE.Vector3();
+  const restQuat = new THREE.Quaternion();
+  const restScale = new THREE.Vector3();
+  const soleCenterInModel = new THREE.Vector3();
 
   for (const footName of ['foot.l', 'foot.r']) {
     const footBone = getBone(bones, footName);
     if (!footBone) continue;
+
+    footInModel.multiplyMatrices(invModelWorld, footBone.matrixWorld);
+    footInModel.decompose(restPos, restQuat, restScale);
+    invFootInModel.copy(footInModel).invert();
+
+    // Foot mesh sole in rest pose sits at y = 0, centered at z = +0.065 (heel -0.131, toe +0.264)
+    soleCenterInModel.set(restPos.x, 0, 0.065);
+
     const skate = new THREE.Group();
-    skate.position.set(0, -0.02, 0.06);
+    skate.position.copy(soleCenterInModel).applyMatrix4(invFootInModel);
+    skate.quaternion.copy(restQuat).invert();
 
-    const sole = new THREE.Mesh(sharedGeo.box, bootMat);
-    sole.scale.set(0.22, 0.1, 0.38);
+    // Molded hockey skate boot wrapping snugly over the KayKit foot
+    const bootBase = new THREE.Mesh(sharedGeo.box, bootMat);
+    bootBase.scale.set(0.268, 0.118, 0.435);
+    bootBase.position.set(0, 0.059, 0.006);
+
+    const toeCap = new THREE.Mesh(sharedGeo.sphere, bootMat);
+    toeCap.scale.set(0.262, 0.112, 0.16);
+    toeCap.position.set(0, 0.056, 0.188);
+
+    const ankleCuff = new THREE.Mesh(sharedGeo.box, bootMat);
+    ankleCuff.scale.set(0.246, 0.088, 0.22);
+    ankleCuff.position.set(0, 0.136, -0.072);
+
+    const sideTrim = new THREE.Mesh(sharedGeo.box, laceMat);
+    sideTrim.scale.set(0.276, 0.028, 0.27);
+    sideTrim.position.set(0, 0.044, -0.02);
+
+    const laceStrip = new THREE.Mesh(sharedGeo.box, laceMat);
+    laceStrip.scale.set(0.11, 0.032, 0.185);
+    laceStrip.position.set(0, 0.126, 0.058);
+    laceStrip.rotation.x = 0.3;
+
+    // Tuuk-style white blade chassis (top plate, twin towers, lower blade clamp)
+    const holderTop = new THREE.Mesh(sharedGeo.box, holderMat);
+    holderTop.scale.set(0.14, 0.022, 0.36);
+    holderTop.position.set(0, -0.011, 0.005);
+
+    const frontTower = new THREE.Mesh(sharedGeo.box, holderMat);
+    frontTower.scale.set(0.068, 0.054, 0.085);
+    frontTower.position.set(0, -0.036, 0.125);
+
+    const rearTower = new THREE.Mesh(sharedGeo.box, holderMat);
+    rearTower.scale.set(0.068, 0.054, 0.085);
+    rearTower.position.set(0, -0.036, -0.115);
+
+    const lowerBridge = new THREE.Mesh(sharedGeo.box, holderMat);
+    lowerBridge.scale.set(0.052, 0.022, 0.37);
+    lowerBridge.position.set(0, -0.058, 0.005);
+
+    // Polished steel runner blade resting flush at y = -SKATE_BLADE_DROP (-0.094)
     const runner = new THREE.Mesh(sharedGeo.box, steelMat);
-    runner.scale.set(0.04, 0.085, 0.44);
-    runner.position.set(0, -0.07, 0.02);
-    const strap = new THREE.Mesh(sharedGeo.box, laceMat);
-    strap.scale.set(0.23, 0.05, 0.14);
-    strap.position.set(0, 0.03, 0.04);
+    runner.scale.set(0.026, 0.036, 0.455);
+    runner.position.set(0, -0.076, 0.01);
 
-    skate.add(sole, runner, strap);
+    skate.add(
+      bootBase,
+      toeCap,
+      ankleCuff,
+      sideTrim,
+      laceStrip,
+      holderTop,
+      frontTower,
+      rearTower,
+      lowerBridge,
+      runner
+    );
     footBone.add(skate);
   }
 }
@@ -1371,7 +1454,8 @@ export interface ArticulatedRig {
     reachTargetWorld?: THREE.Vector3 | null,
     stickObstacles?: readonly StickObstacle[],
     ownerId?: string,
-    ignorePuckCollision?: boolean
+    ignorePuckCollision?: boolean,
+    windupCharge?: number
   ) => void;
 }
 
@@ -1382,6 +1466,7 @@ function selectModelForCharacter(_team: TeamSpec, char: CharacterSpec): KayKitMo
 function createRigController(
   root: THREE.Group,
   modelRoot: THREE.Object3D,
+  animRoot: THREE.Object3D,
   clips: Map<string, THREE.AnimationClip>,
   bones: Map<string, THREE.Object3D>,
   shadowMesh: THREE.Mesh,
@@ -1389,25 +1474,55 @@ function createRigController(
   bladeTipLocal: THREE.Vector3,
   stickMount: THREE.Group | null,
   initialAnim: RigAnimState,
-  stickHandBoneOverride?: THREE.Object3D | null
+  stickHandBoneOverride?: THREE.Object3D | null,
+  isRightHanded = false
 ): ArticulatedRig {
-  const mixer = new THREE.AnimationMixer(modelRoot);
+  const mixer = new THREE.AnimationMixer(animRoot);
   const actions = new Map<string, THREE.AnimationAction>();
   let currentState: RigAnimState | null = null;
   let currentAction: THREE.AnimationAction | null = null;
 
   const handRightBone = stickHandBoneOverride ?? getBone(bones, 'handslot.r') ?? null;
+  const bladeSideSign = isRightHanded ? -1 : 1;
   const tmpHandWorld = new THREE.Vector3();
   const tmpHandScale = new THREE.Vector3();
+  const tmpHandQuat = new THREE.Quaternion();
+  const tmpRootQuat = new THREE.Quaternion();
   const tmpTargetWorld = new THREE.Vector3();
   const tmpTipWorld = new THREE.Vector3();
-  const tmpLocalDir = new THREE.Vector3();
+  const tmpWorldDir = new THREE.Vector3();
+  const tmpBladeHintWorld = new THREE.Vector3();
+  const tmpBasisX = new THREE.Vector3();
+  const tmpBasisZ = new THREE.Vector3();
+  const tmpBasisMat = new THREE.Matrix4();
+  const tmpWorldQuat = new THREE.Quaternion();
   const tmpInvQuat = new THREE.Quaternion();
   const tmpTargetQuat = new THREE.Quaternion();
   const tmpSwingQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.35, 0, 0));
-  const tmpUp = new THREE.Vector3(0, 1, 0);
   const STICK_LOCAL_LEN = 1.48;
   const ICE_BLADE_FLOOR_Y = RINK_DIMENSIONS.iceY + 0.055;
+
+  // Builds a local stickMount quaternion whose +Y points along worldDir and whose blade plane
+  // (bladeSideSign * +X) aligns with bladeHintWorld so the hockey blade never flips or twists randomly.
+  const computeLocalStickQuat = (
+    worldDir: THREE.Vector3,
+    bladeHintWorld: THREE.Vector3,
+    handWorldQuat: THREE.Quaternion,
+    outLocalQuat: THREE.Quaternion
+  ): void => {
+    tmpBasisX.copy(bladeHintWorld).addScaledVector(worldDir, -bladeHintWorld.dot(worldDir));
+    if (tmpBasisX.lengthSq() < 1e-6) {
+      tmpBasisX.set(0, 1, 0).addScaledVector(worldDir, -worldDir.y);
+      if (tmpBasisX.lengthSq() < 1e-6) tmpBasisX.set(1, 0, 0);
+    }
+    tmpBasisX.normalize().multiplyScalar(bladeSideSign);
+    tmpBasisZ.crossVectors(tmpBasisX, worldDir).normalize();
+    tmpBasisX.crossVectors(worldDir, tmpBasisZ).normalize();
+    tmpBasisMat.makeBasis(tmpBasisX, worldDir, tmpBasisZ);
+    tmpWorldQuat.setFromRotationMatrix(tmpBasisMat);
+    tmpInvQuat.copy(handWorldQuat).invert();
+    outLocalQuat.copy(tmpInvQuat).multiply(tmpWorldQuat);
+  };
 
   const getAction = (clipName: string): THREE.AnimationAction | null => {
     let act = actions.get(clipName);
@@ -1449,22 +1564,104 @@ function createRigController(
     reachTargetWorld: THREE.Vector3 | null = null,
     stickObstacles?: readonly StickObstacle[],
     ownerId?: string,
-    ignorePuckCollision = false
+    ignorePuckCollision = false,
+    windupCharge = 0
   ) => {
     mixer.update(delta);
 
-    // Rigid Full-Scene Stick Collision Constraint:
-    // Prevents the stick blade & shaft from penetrating the ice floor, dasher boards, hockey goals,
-    // loose puck, other players/goalies/referee, or arena objects (presents/barriers) in ANY pose!
+    // Rigid Full-Scene Stick Orientation & Collision Constraint:
+    // Keeps blade properly oriented in skating, slap-shot windup, shot follow-through & pokes,
+    // while preventing penetration into the ice floor, boards, goals, puck, or other players!
     if (stickMount && handRightBone) {
       root.updateMatrixWorld(true);
       handRightBone.getWorldPosition(tmpHandWorld);
       handRightBone.getWorldScale(tmpHandScale);
+      handRightBone.getWorldQuaternion(tmpHandQuat);
+      root.getWorldQuaternion(tmpRootQuat);
       const boneScale = (tmpHandScale.x + tmpHandScale.y + tmpHandScale.z) / 3;
       const worldStickLen = STICK_LOCAL_LEN * Math.max(0.25, boneScale);
       const excludeId2 = ignorePuckCollision || reachTargetWorld ? 'puck' : undefined;
 
-      if (alignStickToIce || reachTargetWorld) {
+      // Default blade-plane hint in world space: world +Y keeps blade vertical and flat along the ice!
+      tmpBladeHintWorld.set(0, 1, 0);
+
+      if (windupCharge > 0.02) {
+        // Authentic circular hockey slap-shot backswing on the player's blade side:
+        // Sweeps out around the hip and cocks back/up behind the shoulder with dot(shaft, hint) === 0!
+        const c = THREE.MathUtils.clamp(windupCharge, 0, 1);
+        const theta = THREE.MathUtils.lerp(-0.68, -3.72, Math.pow(c, 0.82));
+        const side =
+          bladeSideSign *
+          THREE.MathUtils.clamp(
+            0.44 + 0.34 * Math.sin(Math.min(1, c * 1.25) * Math.PI) + 0.1 * c,
+            0.38,
+            0.84
+          );
+        const planeScale = Math.sqrt(Math.max(0.08, 1 - side * side));
+        tmpWorldDir
+          .set(side, Math.sin(theta) * planeScale, Math.cos(theta) * planeScale)
+          .normalize()
+          .applyQuaternion(tmpRootQuat);
+
+        tmpTargetWorld.copy(tmpHandWorld).addScaledVector(tmpWorldDir, worldStickLen);
+
+        constrainStickTipWorld(
+          tmpHandWorld,
+          tmpTargetWorld,
+          worldStickLen,
+          ICE_BLADE_FLOOR_Y,
+          ownerId,
+          stickObstacles,
+          'puck'
+        );
+
+        tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
+        if (tmpWorldDir.lengthSq() > 1e-4) {
+          tmpWorldDir.normalize();
+          // Blade hint stays 90° ahead of the shaft in the forward swing direction (zero flip/twist!)
+          tmpBladeHintWorld
+            .set(0, Math.cos(theta), -Math.sin(theta))
+            .normalize()
+            .applyQuaternion(tmpRootQuat);
+          computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
+          stickMount.quaternion.slerp(tmpTargetQuat, Math.min(1, delta * 24));
+        }
+        stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, Math.min(1, delta * 16));
+      } else if (currentState === 'shoot' || currentState === 'poke') {
+        // Crisp hockey follow-through (forward & up across body) or low forward poke check
+        if (currentState === 'shoot') {
+          const shootTheta = 0.52;
+          tmpWorldDir
+            .set(-bladeSideSign * 0.34, Math.sin(shootTheta) * 0.94, Math.cos(shootTheta) * 0.94)
+            .normalize()
+            .applyQuaternion(tmpRootQuat);
+          tmpTargetWorld.copy(tmpHandWorld).addScaledVector(tmpWorldDir, worldStickLen);
+          tmpBladeHintWorld
+            .set(0, Math.cos(shootTheta), -Math.sin(shootTheta))
+            .normalize()
+            .applyQuaternion(tmpRootQuat);
+        } else {
+          tmpTargetWorld.set(bladeSideSign * 0.14, 0.14, 1.42).applyMatrix4(root.matrixWorld);
+        }
+
+        constrainStickTipWorld(
+          tmpHandWorld,
+          tmpTargetWorld,
+          worldStickLen,
+          ICE_BLADE_FLOOR_Y,
+          ownerId,
+          stickObstacles,
+          excludeId2
+        );
+
+        tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
+        if (tmpWorldDir.lengthSq() > 1e-4) {
+          tmpWorldDir.normalize();
+          computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
+          stickMount.quaternion.slerp(tmpTargetQuat, Math.min(1, delta * 26));
+        }
+        stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, Math.min(1, delta * 16));
+      } else if (alignStickToIce || reachTargetWorld) {
         if (reachTargetWorld) {
           tmpTargetWorld.copy(reachTargetWorld);
         } else {
@@ -1506,13 +1703,11 @@ function createRigController(
           excludeId2
         );
 
-        tmpLocalDir.subVectors(tmpTargetWorld, tmpHandWorld);
-        const reachDist = tmpLocalDir.length();
+        tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
+        const reachDist = tmpWorldDir.length();
         if (reachDist > 0.01) {
-          tmpLocalDir.divideScalar(reachDist);
-          handRightBone.getWorldQuaternion(tmpInvQuat).invert();
-          tmpLocalDir.applyQuaternion(tmpInvQuat);
-          tmpTargetQuat.setFromUnitVectors(tmpUp, tmpLocalDir);
+          tmpWorldDir.divideScalar(reachDist);
+          computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
           stickMount.quaternion.slerp(tmpTargetQuat, Math.min(1, delta * 26));
 
           const desiredLenScale =
@@ -1526,7 +1721,7 @@ function createRigController(
           );
         }
       } else {
-        // Free swing poses (shots, pokes, spins, knockdowns, celebrations)
+        // Free swing poses (sweeps, spins, knockdowns, celebrations)
         stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, Math.min(1, delta * 14));
         stickMount.quaternion.slerp(tmpSwingQuat, Math.min(1, delta * 12));
       }
@@ -1547,7 +1742,7 @@ function createRigController(
         ICE_BLADE_FLOOR_Y,
         ownerId,
         stickObstacles,
-        excludeId2
+        windupCharge > 0.02 ? 'puck' : excludeId2
       );
 
       if (
@@ -1555,10 +1750,8 @@ function createRigController(
         Math.abs(tmpTipWorld.y - origY) > 0.004 ||
         Math.abs(tmpTipWorld.z - origZ) > 0.004
       ) {
-        tmpLocalDir.subVectors(tmpTipWorld, tmpHandWorld).normalize();
-        handRightBone.getWorldQuaternion(tmpInvQuat).invert();
-        tmpLocalDir.applyQuaternion(tmpInvQuat);
-        stickMount.quaternion.setFromUnitVectors(tmpUp, tmpLocalDir);
+        tmpWorldDir.subVectors(tmpTipWorld, tmpHandWorld).normalize();
+        computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, stickMount.quaternion);
       }
     }
   };
@@ -1589,15 +1782,16 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
 
   const modelKey = selectModelForCharacter(team, char);
   const cloned = ModelLibrary.clone(modelKey);
-  const modelRoot = cloned.scene;
+  const modelScene = cloned.scene;
+  const modelRoot = new THREE.Group();
 
   // Base KayKit height is ~2.18m -> scale to authentic regulation 1.68m..2.02m skaters!
   const baseScale = 0.78;
-  modelRoot.scale.set(
-    baseScale * char.widthScale,
-    baseScale * char.heightScale,
-    baseScale * char.widthScale
-  );
+  const scaleY = baseScale * char.heightScale;
+  modelScene.scale.set(baseScale * char.widthScale, scaleY, baseScale * char.widthScale);
+  // Lift by exact skate blade drop so steel runners rest flush on top of the ice surface!
+  modelScene.position.y = SKATE_BLADE_DROP * scaleY;
+  modelRoot.add(modelScene);
   root.add(modelRoot);
 
   // Hide all default medieval hats/helmets/capes so each character wears their unique custom headgear & hair!
@@ -1734,15 +1928,15 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
 
   const isRightHanded = char.handedness === 'R';
 
-  // Goalie leg pads on `lowerleg.l/r` + catcher glove on off-stick hand (`handslot.r` for Full-Right, `handslot.l` for Regular)!
+  // Goalie leg pads on `lowerleg.l/r` (front of shin is local -Z!) + catcher glove on off-stick hand
   if (isGoalie) {
     const padMat = makeMat(team.secondaryColor, 0.65);
     for (const legName of ['lowerleg.l', 'lowerleg.r']) {
       const legBone = getBone(cloned.bones, legName);
       if (!legBone) continue;
       const pad = new THREE.Mesh(sharedGeo.box, padMat);
-      pad.scale.set(0.36, 0.52, 0.26);
-      pad.position.set(0, 0.12, 0.14);
+      pad.scale.set(0.34, 0.36, 0.2);
+      pad.position.set(0, 0.02, -0.13);
       legBone.add(pad);
     }
     const gloveHand = getBone(cloned.bones, isRightHanded ? 'handslot.r' : 'handslot.l');
@@ -1754,7 +1948,7 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
   }
 
   // Ice Skates attached directly to `foot.l` and `foot.r` bones!
-  attachIceSkates(cloned.bones, team.accentColor);
+  attachIceSkates(modelScene, cloned.bones, team.accentColor);
 
   // Sculpted Hockey Stick mounted on `handslot.l` (Right-shot, playing from right) or `handslot.r` (Left-shot)!
   let stickMount: THREE.Group | null = null;
@@ -1810,6 +2004,7 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
   return createRigController(
     root,
     modelRoot,
+    modelScene,
     cloned.clips,
     cloned.bones,
     shadowMesh,
@@ -1817,7 +2012,8 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     bladeTipLocal,
     stickMount,
     isGoalie ? 'goalie_idle' : 'idle',
-    stickHandBone
+    stickHandBone,
+    isRightHanded
   );
 }
 
@@ -1827,8 +2023,12 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
 export function buildRefereeRig(): ArticulatedRig {
   const root = new THREE.Group();
   const cloned = ModelLibrary.clone('rogue');
-  const modelRoot = cloned.scene;
-  modelRoot.scale.setScalar(0.78);
+  const modelScene = cloned.scene;
+  const modelRoot = new THREE.Group();
+  const refScale = 0.78;
+  modelScene.scale.setScalar(refScale);
+  modelScene.position.y = SKATE_BLADE_DROP * refScale;
+  modelRoot.add(modelScene);
   root.add(modelRoot);
 
   for (const [name, obj] of cloned.bones) {
@@ -1873,7 +2073,7 @@ export function buildRefereeRig(): ArticulatedRig {
     headBone.add(cap);
   }
 
-  attachIceSkates(cloned.bones, '#ff5e1a');
+  attachIceSkates(modelScene, cloned.bones, '#ff5e1a');
 
   const shadowMesh = new THREE.Mesh(
     sharedGeo.shadowDisc,
@@ -1892,6 +2092,7 @@ export function buildRefereeRig(): ArticulatedRig {
   return createRigController(
     root,
     modelRoot,
+    modelScene,
     cloned.clips,
     cloned.bones,
     shadowMesh,
@@ -2107,6 +2308,7 @@ export function buildCoachRig(coach: CoachSpec, team: TeamSpec): ArticulatedRig 
 
   return createRigController(
     root,
+    modelRoot,
     modelRoot,
     cloned.clips,
     cloned.bones,

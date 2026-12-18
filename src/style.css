@@ -736,6 +736,12 @@ body.in-match-mouse #scene-canvas:active {
   font-weight: 700;
 }
 
+.sb-offside {
+  color: #7ceeff;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
 .sb-tools {
   display: flex;
   gap: 5px;
@@ -755,6 +761,12 @@ body.in-match-mouse #scene-canvas:active {
 
 .hud-icon-btn:hover {
   background: rgba(255, 255, 255, 0.16);
+}
+
+.hud-icon-btn.is-active {
+  border-color: rgba(124, 238, 255, 0.45);
+  background: rgba(110, 247, 200, 0.16);
+  color: #9fffe0;
 }
 
 /* Center Event Banner */

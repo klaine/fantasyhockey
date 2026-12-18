@@ -15,6 +15,7 @@ export class MatchHUD {
   private selectedAway: TeamId = 'trolls';
   private selectedDifficulty: DifficultyLevel = 'pro';
   private rulesEnabled = true;
+  private offsidesEnabled = true;
 
   // Cached DOM references
   private menuEl!: HTMLElement;
@@ -36,7 +37,9 @@ export class MatchHUD {
   private sbClock!: HTMLElement;
   private sbPeriod!: HTMLElement;
   private sbPowerPlay!: HTMLElement;
+  private sbOffside!: HTMLElement;
   private sbRefStatus!: HTMLElement;
+  private btnOffsidesToggle!: HTMLButtonElement;
   private btnCamToggle!: HTMLButtonElement;
   private btnMouseToggle!: HTMLButtonElement;
   private btnMute!: HTMLButtonElement;
@@ -135,6 +138,13 @@ export class MatchHUD {
                 <button data-rules="chaos">No-Ref Chaos</button>
               </div>
             </div>
+            <div class="opt-group">
+              <span>Offsides</span>
+              <div class="opt-pills" id="offsides-pills">
+                <button data-offsides="on" class="active">On</button>
+                <button data-offsides="off">Off</button>
+              </div>
+            </div>
           </div>
 
           <div class="menu-actions">
@@ -149,7 +159,7 @@ export class MatchHUD {
             <span><b>Shift</b> Sprint</span>
             <span><b>Left-Click / Space</b> Wrist (tap) · Slap (hold) · Check</span>
             <span><b>Right-Click / K</b> Pass / Saucer · Poke / Trip</span>
-            <span><b>L</b> Trick/Deke</span>
+            <span><b>Middle-Click / L</b> Trick/Deke</span>
             <span><b>Q</b> Skill</span>
             <span><b>1 2 3</b> Coach Spells</span>
             <span><b>Wheel / Tab</b> Switch</span>
@@ -206,9 +216,11 @@ export class MatchHUD {
           <div class="sb-meta">
             <span class="sb-ref" id="sb-ref-status">Ref: Watching</span>
             <span class="sb-pp hidden" id="sb-pp">PP 0:15</span>
+            <span class="sb-offside hidden" id="sb-offside">DELAYED OFFSIDE</span>
           </div>
           <div class="sb-tools">
             <button class="hud-icon-btn btn-phone-hud" id="btn-phone-hud" title="Connect Phone Controller (QR Code)">📱 Phone</button>
+            <button class="hud-icon-btn" id="btn-offsides-toggle" title="Toggle Offsides Rule (On / Off)">Offsides: On</button>
             <button class="hud-icon-btn" id="btn-mouse-toggle" title="Cycle Mouse Control: Steer+Aim / Aim Only / Keyboard Only">Mouse: Steer</button>
             <button class="hud-icon-btn" id="btn-cam-toggle" title="Toggle Broadcast / End Camera">Cam: Side</button>
             <button class="hud-icon-btn" id="btn-mute-toggle" title="Toggle Sound">🔊</button>
@@ -278,7 +290,7 @@ export class MatchHUD {
           <span><b>Shift</b> Sprint</span>
           <span><b>LMB/Space</b> Shot/Check</span>
           <span><b>RMB/K</b> Pass/Poke</span>
-          <span><b>L</b> Trick</span>
+          <span><b>MMB/L</b> Trick</span>
           <span><b>Q</b> Skill</span>
           <span><b>Wheel/Tab</b> Switch</span>
         </div>
@@ -382,7 +394,9 @@ export class MatchHUD {
     this.sbClock = document.getElementById('sb-clock')!;
     this.sbPeriod = document.getElementById('sb-period')!;
     this.sbPowerPlay = document.getElementById('sb-pp')!;
+    this.sbOffside = document.getElementById('sb-offside')!;
     this.sbRefStatus = document.getElementById('sb-ref-status')!;
+    this.btnOffsidesToggle = document.getElementById('btn-offsides-toggle') as HTMLButtonElement;
     this.btnCamToggle = document.getElementById('btn-cam-toggle') as HTMLButtonElement;
     this.btnMouseToggle = document.getElementById('btn-mouse-toggle') as HTMLButtonElement;
     this.btnMute = document.getElementById('btn-mute-toggle') as HTMLButtonElement;
@@ -459,6 +473,13 @@ export class MatchHUD {
         document.querySelectorAll('#rules-pills button').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
+    document.querySelectorAll<HTMLButtonElement>('#offsides-pills button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const enabled = btn.dataset.offsides === 'on';
+        this.syncOffsidesMenuPills(enabled);
+        this.controller.setOffsidesEnabled(enabled);
+      });
+    });
 
     // Main actions
     document.getElementById('btn-play-match')!.addEventListener('click', () => {
@@ -498,6 +519,10 @@ export class MatchHUD {
     });
 
     // Scorebug tools
+    this.btnOffsidesToggle.addEventListener('click', () => {
+      this.controller.toggleOffsides();
+      this.syncOffsidesMenuPills(this.controller.getSettings().offsidesEnabled);
+    });
     this.btnMouseToggle.addEventListener('click', () => this.controller.cycleMouseMode());
     this.btnCamToggle.addEventListener('click', () => this.controller.toggleCameraMode());
     this.btnMute.addEventListener('click', () => this.controller.toggleMute());
@@ -676,12 +701,20 @@ export class MatchHUD {
     }
   }
 
+  private syncOffsidesMenuPills(enabled: boolean): void {
+    this.offsidesEnabled = enabled;
+    document.querySelectorAll<HTMLButtonElement>('#offsides-pills button').forEach((b) => {
+      b.classList.toggle('active', (b.dataset.offsides === 'on') === enabled);
+    });
+  }
+
   private startConfiguredMatch(): void {
     this.controller.startMatch({
       homeTeamId: this.selectedHome,
       awayTeamId: this.selectedAway,
       difficulty: this.selectedDifficulty,
       rulesEnabled: this.rulesEnabled,
+      offsidesEnabled: this.offsidesEnabled,
       periodDurationSec: 120,
     });
   }
@@ -750,6 +783,17 @@ export class MatchHUD {
       this.sbPowerPlay.classList.add('hidden');
     }
 
+    if (snap.delayedOffsideSide) {
+      const offSideName =
+        snap.delayedOffsideSide === 'home' ? snap.homeTeam.shortName : snap.awayTeam.shortName;
+      this.sbOffside.textContent = `DELAYED OFFSIDE · ${offSideName}`;
+      this.sbOffside.classList.remove('hidden');
+    } else {
+      this.sbOffside.classList.add('hidden');
+    }
+
+    this.btnOffsidesToggle.textContent = snap.offsidesEnabled ? 'Offsides: On' : 'Offsides: Off';
+    this.btnOffsidesToggle.classList.toggle('is-active', snap.offsidesEnabled);
     this.btnMouseToggle.textContent =
       snap.mouseMode === 'steer'
         ? 'Mouse: Steer'

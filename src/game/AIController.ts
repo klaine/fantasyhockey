@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import type { Skater } from './Skater';
 import type { Puck } from './Puck';
-import { getGoalLineX } from './Physics';
+import { getBlueLineX, getGoalLineX, isSkaterInAttackZone } from './Physics';
+
+export interface OffsideAIContext {
+  offsidesEnabled: boolean;
+  puckInAttackZone: boolean;
+  delayedOffsideActive: boolean;
+}
 
 export interface AIDecision {
   moveX: number;
@@ -42,7 +48,12 @@ export class AIController {
     opponents: Skater[],
     puck: Puck,
     delta: number,
-    difficulty: 'rookie' | 'pro' | 'legend'
+    difficulty: 'rookie' | 'pro' | 'legend',
+    offside: OffsideAIContext = {
+      offsidesEnabled: false,
+      puckInAttackZone: true,
+      delayedOffsideActive: false,
+    }
   ): AIDecision {
     const dec = emptyDecision();
     if (!skater.canAct) return dec;
@@ -53,13 +64,60 @@ export class AIController {
     const attackDir = skater.side === 'home' ? 1 : -1; // Home shoots at +26, Away shoots at -26
     const enemyNetX = attackDir * getGoalLineX();
     const ownNetX = -attackDir * getGoalLineX();
+    const blueLineX = getBlueLineX();
+    const safeHoldU = blueLineX - 1.2; // ~5.94m: crisp blue-line hold position
+    const strictGuardU = blueLineX - 0.55; // ~6.59m: predictive braking threshold
+    const tagUpTargetU = blueLineX - 1.3; // ~5.84m: target when skating back out to tag up
+    const needOffsideGuard =
+      offside.offsidesEnabled && (!offside.puckInAttackZone || offside.delayedOffsideActive);
+
     const hasPuck = puck.owner?.id === skater.id;
     const teamHasPuck = puck.owner?.side === skater.side;
     const aggro = difficulty === 'legend' ? 1.15 : difficulty === 'pro' ? 0.92 : 0.7;
+    const skaterU = skater.pos.x * attackDir;
+    const skaterVelU = skater.vel.x * attackDir;
+
+    const applyBlueLineSafetyGuard = (d: AIDecision): AIDecision => {
+      if (!needOffsideGuard || hasPuck) return d;
+
+      const predictedU = skaterU + Math.max(0, skaterVelU) * 0.24;
+      if (skaterU > blueLineX - 0.35) {
+        // Too close to or across the blue line: actively push back onside
+        d.moveX = -attackDir;
+        d.sprint = false;
+        d.check = false;
+        d.useSkill = false;
+      } else if (predictedU > strictGuardU) {
+        // Momentum would carry skater over the blue line: hockey-stop brake while keeping lateral glide
+        const brakeStrength = THREE.MathUtils.clamp((predictedU - strictGuardU) / 0.75, 0.45, 1.0);
+        d.moveX = -attackDir * brakeStrength;
+        d.sprint = false;
+        d.check = false;
+        d.useSkill = false;
+      } else if (skaterU > safeHoldU && d.moveX * attackDir > 0) {
+        // Hold right along the blue line instead of crossing prematurely
+        d.moveX = 0;
+        d.sprint = false;
+      }
+      return d;
+    };
 
     // 1. PUCK CARRIER LOGIC
     if (hasPuck) {
       const distToNet = Math.hypot(enemyNetX - skater.pos.x, -skater.pos.z);
+
+      // Check if any active teammate is currently offside inside the attacking zone
+      let hasOffsideTeammate = false;
+      if (offside.offsidesEnabled && !offside.puckInAttackZone) {
+        for (const mate of teammates) {
+          if (mate.id === skater.id || mate.inPenaltyBox) continue;
+          if (isSkaterInAttackZone(mate.pos.x, skater.side)) {
+            hasOffsideTeammate = true;
+            break;
+          }
+        }
+      }
+      const delayingEntryForOffside = hasOffsideTeammate && skaterU > blueLineX - 3.8;
 
       // Find closest threat opponent
       let closestOpp: Skater | null = null;
@@ -74,7 +132,7 @@ export class AIController {
       }
 
       // Trigger offensive character skill when pressured or entering slot!
-      if (skater.skillCooldown <= 0 && cd <= 0) {
+      if (skater.skillCooldown <= 0 && cd <= 0 && !delayingEntryForOffside) {
         const wantSkill =
           (closestOppDist < 4.5 &&
             ['aurora_blink_deke', 'ribbon_spin_storm', 'sleigh_bell_warp', 'frost_trail_surge', 'birch_split_fake', 'sisu_rally', 'stink_cloud_shroud', 'harmonic_pulse'].includes(
@@ -90,8 +148,8 @@ export class AIController {
         }
       }
 
-      // Shooting decision when in scoring range
-      if (distToNet < 15.5 && cd <= 0) {
+      // Shooting decision when in scoring range (avoid shooting into an offside trap)
+      if (distToNet < 15.5 && cd <= 0 && !hasOffsideTeammate) {
         const shootProb = distToNet < 9 ? 0.45 * aggro : 0.16 * aggro;
         if (Math.random() < shootProb) {
           dec.moveX = enemyNetX - skater.pos.x;
@@ -104,21 +162,30 @@ export class AIController {
       }
 
       // Passing decision if pressured or teammate has a cleaner lane ahead
-      if (cd <= 0 && (closestOppDist < 3.6 || Math.random() < 0.07 * aggro)) {
+      if (cd <= 0 && (closestOppDist < 3.6 || delayingEntryForOffside || Math.random() < 0.07 * aggro)) {
         let bestMate: Skater | null = null;
         let bestScore = -999;
         for (const mate of teammates) {
           if (mate.id === skater.id || mate.inPenaltyBox || mate.knockdownTimer > 0) continue;
+          // Never pass into an offside teammate when offsides are ruled!
+          if (
+            offside.offsidesEnabled &&
+            !offside.puckInAttackZone &&
+            isSkaterInAttackZone(mate.pos.x, skater.side)
+          ) {
+            continue;
+          }
           const forwardGain = (mate.pos.x - skater.pos.x) * attackDir;
           const dMate = Math.hypot(mate.pos.x - skater.pos.x, mate.pos.z - skater.pos.z);
           if (dMate < 4 || dMate > 26) continue;
           const score = forwardGain * 1.4 - Math.abs(mate.pos.z) * 0.25 - dMate * 0.2;
-          if (score > bestScore && forwardGain > -2) {
+          const minGain = delayingEntryForOffside ? -10 : -2;
+          if (score > bestScore && forwardGain > minGain) {
             bestScore = score;
             bestMate = mate;
           }
         }
-        if (bestMate && (closestOppDist < 3.4 || bestScore > 4.5)) {
+        if (bestMate && (closestOppDist < 3.4 || delayingEntryForOffside || bestScore > 4.5)) {
           dec.passTo = bestMate;
           dec.saucerPass = closestOppDist < 2.8;
           this.thinkCooldowns.set(skater.id, 0.5);
@@ -130,6 +197,24 @@ export class AIController {
       if (closestOpp && closestOppDist < 3.1 && skater.trickCooldown <= 0 && Math.random() < 0.28 * aggro) {
         dec.trick = true;
         this.thinkCooldowns.set(skater.id, 0.45);
+      }
+
+      // If a teammate is still offside inside the attacking zone, curl along the blue line to let them tag up!
+      if (delayingEntryForOffside && closestOppDist > 2.6) {
+        const holdX = attackDir * (blueLineX - 2.3);
+        const targetZ =
+          closestOpp && closestOppDist < 5.5
+            ? THREE.MathUtils.clamp(skater.pos.z + (skater.pos.z >= closestOpp.pos.z ? 4.5 : -4.5), -10.5, 10.5)
+            : skater.pos.z >= 0
+              ? -5.5
+              : 5.5;
+        const dx = holdX - skater.pos.x;
+        const dz = targetZ - skater.pos.z;
+        const d = Math.hypot(dx, dz) || 1;
+        dec.moveX = dx / d;
+        dec.moveZ = dz / d;
+        dec.sprint = false;
+        return dec;
       }
 
       // Drive smoothly toward the slot while weaving slightly away from nearest defender
@@ -148,6 +233,29 @@ export class AIController {
       return dec;
     }
 
+    // 1b. IMMEDIATE TAG-UP WHEN ALREADY INSIDE ATTACKING ZONE WHILE OFFSIDE RISK IS ACTIVE
+    if (needOffsideGuard && skaterU > blueLineX - 0.15) {
+      const targetX = attackDir * tagUpTargetU;
+      let targetZ = skater.pos.z;
+      // On delayed offside, steer around the loose puck so we don't accidentally touch it while tagging up
+      if (offside.delayedOffsideActive) {
+        const dPuck = Math.hypot(puck.pos.x - skater.pos.x, puck.pos.z - skater.pos.z);
+        if (dPuck < 3.6) {
+          const dodgeDir = skater.pos.z >= puck.pos.z ? 1 : -1;
+          targetZ = THREE.MathUtils.clamp(skater.pos.z + dodgeDir * 2.8, -11.5, 11.5);
+        }
+      }
+      const dx = targetX - skater.pos.x;
+      const dz = targetZ - skater.pos.z;
+      const d = Math.hypot(dx, dz) || 1;
+      dec.moveX = dx / d;
+      dec.moveZ = dz / d;
+      dec.sprint =
+        (offside.delayedOffsideActive || teamHasPuck || skaterU > blueLineX + 2.2) &&
+        skater.stamina > 0.22;
+      return dec;
+    }
+
     // 2. CHASING LOOSE PUCK OR FORECHECKING OPPONENT CARRIER
     // Determine if this skater is the closest non-penalized teammate to the puck
     let myDist = Math.hypot(puck.pos.x - skater.pos.x, puck.pos.z - skater.pos.z);
@@ -158,11 +266,17 @@ export class AIController {
       if (d < myDist) closerCount++;
     }
 
-    const shouldChase = (!teamHasPuck && closerCount === 0) || (!puck.owner && closerCount === 0);
+    const canChasePuck = !(offside.offsidesEnabled && offside.delayedOffsideActive);
+    const shouldChase =
+      canChasePuck && ((!teamHasPuck && closerCount === 0) || (!puck.owner && closerCount === 0));
 
     if (shouldChase) {
-      const leadX = puck.pos.x + puck.vel.x * 0.16;
+      let leadX = puck.pos.x + puck.vel.x * 0.16;
       const leadZ = puck.pos.z + puck.vel.z * 0.16;
+      // When offsides are enabled and puck hasn't entered attacking zone, don't race ahead of the blue line!
+      if (needOffsideGuard && leadX * attackDir > blueLineX - 0.8) {
+        leadX = attackDir * (blueLineX - 0.8);
+      }
       const dx = leadX - skater.pos.x;
       const dz = leadZ - skater.pos.z;
       const d = Math.hypot(dx, dz) || 1;
@@ -171,13 +285,19 @@ export class AIController {
       dec.sprint = difficulty === 'legend' && d > 11 && skater.stamina > 0.5;
 
       // Defensive combat if an opponent holds the puck nearby (frame-rate independent & toned down!)
+      const safeForForwardLunge = !needOffsideGuard || skaterU < blueLineX - 2.4;
       if (puck.owner && puck.owner.side !== skater.side && cd <= 0) {
         const checkDiff = difficulty === 'legend' ? 0.85 : difficulty === 'pro' ? 0.5 : 0.25;
         const checkRatePerSec = (0.22 + skater.spec.stats.checking * 0.045) * checkDiff;
         const pokeRatePerSec = 0.65 * aggro;
         const skillRatePerSec = 0.32 * aggro;
 
-        if (d < 1.95 && skater.checkCooldown <= 0 && Math.random() < checkRatePerSec * delta) {
+        if (
+          safeForForwardLunge &&
+          d < 1.95 &&
+          skater.checkCooldown <= 0 &&
+          Math.random() < checkRatePerSec * delta
+        ) {
           dec.check = true;
           this.thinkCooldowns.set(skater.id, difficulty === 'rookie' ? 3.2 : difficulty === 'pro' ? 2.4 : 1.7);
         } else if (d < 2.0 && skater.pokeCooldown <= 0 && Math.random() < pokeRatePerSec * delta) {
@@ -185,6 +305,7 @@ export class AIController {
           dec.sweepTrip = skater.team.factionType === 'troll' ? Math.random() < 0.2 : Math.random() < 0.06;
           this.thinkCooldowns.set(skater.id, 1.35);
         } else if (
+          safeForForwardLunge &&
           d < 4.8 &&
           skater.skillCooldown <= 0 &&
           ['lasso_puck_snatch', 'slime_lash_steal', 'jingle_bell_ring', 'sauna_loyly_burst', 'valkyrie_shock_check', 'stag_rush', 'avalanche_slam', 'mucus_splat', 'molasses_glaze'].includes(
@@ -196,7 +317,7 @@ export class AIController {
           this.thinkCooldowns.set(skater.id, 2.2);
         }
       }
-      return dec;
+      return applyBlueLineSafetyGuard(dec);
     }
 
     // 3. TACTICAL ROLE SUPPORT POSITIONING
@@ -238,6 +359,11 @@ export class AIController {
         break;
     }
 
+    // Hold the attacking blue line until the puck enters the zone (or delayed offside clears)!
+    if (needOffsideGuard && anchorX * attackDir > safeHoldU) {
+      anchorX = attackDir * safeHoldU;
+    }
+
     const dx = anchorX - skater.pos.x;
     const dz = anchorZ - skater.pos.z;
     const dist = Math.hypot(dx, dz);
@@ -247,6 +373,6 @@ export class AIController {
       dec.sprint = false;
     }
 
-    return dec;
+    return applyBlueLineSafetyGuard(dec);
   }
 }

@@ -331,6 +331,7 @@ export class Goalie {
       puck.vel.x = fwd * 20;
       puck.vel.z += (Math.random() - 0.5) * 6;
       puck.vel.y = 2.6;
+      puck.lastTouchSide = this.side;
     }
 
     // Check SWEPT puck trajectory against goalie core body + outstretched glove/pad dive reach!
@@ -424,6 +425,7 @@ export class Goalie {
             puck.vel.y = 1.05;
             puck.pos.set(this.pos.x + fwd * 0.85, RINK_DIMENSIONS.iceY + 0.12, this.pos.z + sideClear * 0.32);
             puck.prevPos.copy(puck.pos);
+            puck.lastTouchSide = this.side;
             puck.auroraCurveTimer = 0;
             puck.auroraCurveSide = null;
 

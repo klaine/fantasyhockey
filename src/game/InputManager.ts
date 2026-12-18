@@ -54,6 +54,7 @@ export class InputManager {
   private mouseLeftDown = false;
   private mouseRightDown = false;
   private mouseMiddleDown = false;
+  private mouseMiddleTrickQueued = false;
   private mouseWheelSwitch = false;
   private mouseActiveOnCanvas = false;
   private mouseWorldX = 0;
@@ -96,6 +97,7 @@ export class InputManager {
     window.addEventListener('mousemove', this.onMouseMove);
     canvas.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
+    canvas.addEventListener('auxclick', this.onAuxClick);
     canvas.addEventListener('contextmenu', this.onContextMenu);
     canvas.addEventListener('wheel', this.onWheel, { passive: true });
   }
@@ -139,6 +141,7 @@ export class InputManager {
     else if (e.button === 1) {
       e.preventDefault();
       this.mouseMiddleDown = true;
+      this.mouseMiddleTrickQueued = true;
     }
   };
 
@@ -146,6 +149,12 @@ export class InputManager {
     if (e.button === 0) this.mouseLeftDown = false;
     else if (e.button === 2) this.mouseRightDown = false;
     else if (e.button === 1) this.mouseMiddleDown = false;
+  };
+
+  private onAuxClick = (e: MouseEvent) => {
+    if (this.enabled && this.mouseMode !== 'off' && e.button === 1) {
+      e.preventDefault();
+    }
   };
 
   private onContextMenu = (e: MouseEvent) => {
@@ -165,6 +174,7 @@ export class InputManager {
     this.mouseLeftDown = false;
     this.mouseRightDown = false;
     this.mouseMiddleDown = false;
+    this.mouseMiddleTrickQueued = false;
     this.shootHoldTime = 0;
     this.passHoldTime = 0;
   };
@@ -311,7 +321,11 @@ export class InputManager {
     const passDown =
       this.enabled &&
       (this.keysDown.has('KeyK') || gpPass || (mouseActionsAllowed && this.mouseRightDown));
-    const trickDown = this.enabled && (this.keysDown.has('KeyL') || gpTrick);
+    const trickDown =
+      this.enabled &&
+      (this.keysDown.has('KeyL') ||
+        gpTrick ||
+        (mouseActionsAllowed && (this.mouseMiddleDown || this.mouseMiddleTrickQueued)));
     const skillDown =
       this.enabled && (this.keysDown.has('KeyQ') || this.keysDown.has('KeyE') || gpSkill);
     const switchDown =
@@ -321,11 +335,11 @@ export class InputManager {
       this.enabled &&
       (this.keysDown.has('ShiftLeft') ||
         this.keysDown.has('ShiftRight') ||
-        gpSprint ||
-        (mouseActionsAllowed && this.mouseMiddleDown));
+        gpSprint);
     const pauseDown = this.enabled && (this.keysDown.has('Escape') || gpPause);
 
     this.mouseWheelSwitch = false;
+    this.mouseMiddleTrickQueued = false;
 
     // Shoot tap-vs-hold charge
     let shootReleased = false;

@@ -21,6 +21,11 @@ const HW = RINK_DIMENSIONS.length / 2; // 30
 const HH = RINK_DIMENSIONS.width / 2;  // 14
 const CR = RINK_DIMENSIONS.cornerRadius; // 8.5
 const GOAL_X = HW - RINK_DIMENSIONS.goalLineOffset; // 26.0
+const BLUE_LINE_X = HW - RINK_DIMENSIONS.blueLineFromEnd; // 7.14
+const NEUTRAL_DOT_X = BLUE_LINE_X - RINK_DIMENSIONS.neutralDotFromBlue; // 5.64
+const BLUE_LINE_HALF_WIDTH = 0.16; // matches 0.32m painted blue line in AssetFactory
+const SKATER_OFFSIDE_MARGIN = 0.22; // both skates cleanly across the attacking blue line
+const SKATER_TAGUP_MARGIN = 0.12; // skate touches back onto/behind the blue line
 const GOAL_HALF_W = RINK_DIMENSIONS.goalWidth / 2;  // 0.915
 const GOAL_H = RINK_DIMENSIONS.goalHeight;          // 1.22
 const GOAL_DEPTH = RINK_DIMENSIONS.goalDepth;       // 1.12
@@ -525,4 +530,36 @@ export function constrainStickTipWorld(
 
 export function getGoalLineX(): number {
   return GOAL_X;
+}
+
+export function getBlueLineX(): number {
+  return BLUE_LINE_X;
+}
+
+export function getNeutralFaceoffDotX(): number {
+  return NEUTRAL_DOT_X;
+}
+
+/** True when puck has completely crossed the inner edge of `side`'s attacking blue line. */
+export function isPuckEnteringAttackZone(puckX: number, side: 'home' | 'away'): boolean {
+  const dir = side === 'home' ? 1 : -1;
+  return puckX * dir > BLUE_LINE_X + BLUE_LINE_HALF_WIDTH;
+}
+
+/** True when puck has completely exited `side`'s attacking zone back into neutral ice. */
+export function hasPuckExitedAttackZone(puckX: number, side: 'home' | 'away'): boolean {
+  const dir = side === 'home' ? 1 : -1;
+  return puckX * dir < BLUE_LINE_X - BLUE_LINE_HALF_WIDTH;
+}
+
+/** True when a skater is strictly past `side`'s attacking blue line (potentially offside). */
+export function isSkaterInAttackZone(skaterX: number, side: 'home' | 'away'): boolean {
+  const dir = side === 'home' ? 1 : -1;
+  return skaterX * dir > BLUE_LINE_X + BLUE_LINE_HALF_WIDTH + SKATER_OFFSIDE_MARGIN;
+}
+
+/** True when a skater has touched/cleared back onto or behind `side`'s attacking blue line. */
+export function hasSkaterTaggedUp(skaterX: number, side: 'home' | 'away'): boolean {
+  const dir = side === 'home' ? 1 : -1;
+  return skaterX * dir <= BLUE_LINE_X + BLUE_LINE_HALF_WIDTH + SKATER_TAGUP_MARGIN;
 }

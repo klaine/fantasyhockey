@@ -3,7 +3,7 @@ import { RINK_DIMENSIONS } from '../config/settings';
 import { buildRefereeRig, type ArticulatedRig } from '../visuals/CharacterBuilder';
 import { resolveRinkBounds } from './Physics';
 
-export type RefSignal = 'none' | 'faceoff_drop' | 'delayed_penalty' | 'goal' | 'distracted';
+export type RefSignal = 'none' | 'faceoff_drop' | 'delayed_penalty' | 'delayed_offside' | 'goal' | 'distracted';
 
 export class Referee {
   public readonly rig: ArticulatedRig;
@@ -22,10 +22,11 @@ export class Referee {
   public charmTimer = 0;
   public blindedTimer = 0;
 
-  // Delayed penalty tracking
+  // Delayed penalty & delayed offside tracking
   public delayedPenaltySide: 'home' | 'away' | null = null;
   public delayedPenaltyOffenderId: string | null = null;
   public delayedPenaltyReason = '';
+  public delayedOffsideSide: 'home' | 'away' | null = null;
 
   constructor() {
     this.rig = buildRefereeRig();
@@ -41,6 +42,7 @@ export class Referee {
     this.signalTimer = 1.4;
     this.delayedPenaltySide = null;
     this.delayedPenaltyOffenderId = null;
+    this.delayedOffsideSide = null;
     this.sync();
   }
 
@@ -54,6 +56,17 @@ export class Referee {
     this.distractedByFishTimer = duration;
     this.fishPos.set(x, RINK_DIMENSIONS.iceY, z);
     this.signal = 'distracted';
+  }
+
+  public setDelayedOffside(side: 'home' | 'away' | null): void {
+    this.delayedOffsideSide = side;
+    if (side) {
+      if (!this.delayedPenaltySide && this.distractedByFishTimer <= 0 && this.signal !== 'goal') {
+        this.signal = 'delayed_offside';
+      }
+    } else if (this.signal === 'delayed_offside') {
+      this.signal = this.delayedPenaltySide ? 'delayed_penalty' : 'none';
+    }
   }
 
   public charmBySanta(side: 'home' | 'away', duration: number): void {
@@ -105,7 +118,12 @@ export class Referee {
   public update(delta: number, puckX: number, puckZ: number, isFaceoff: boolean): void {
     if (this.signalTimer > 0) {
       this.signalTimer = Math.max(0, this.signalTimer - delta);
-      if (this.signalTimer <= 0 && !this.delayedPenaltySide && this.distractedByFishTimer <= 0) {
+      if (
+        this.signalTimer <= 0 &&
+        !this.delayedPenaltySide &&
+        !this.delayedOffsideSide &&
+        this.distractedByFishTimer <= 0
+      ) {
         this.signal = 'none';
       }
     }
@@ -163,7 +181,7 @@ export class Referee {
 
     // Drive rigged Referee skeletal animations & iconic hand signals!
     const speed = Math.hypot(this.vel.x, this.vel.z);
-    if (this.signal === 'delayed_penalty') {
+    if (this.signal === 'delayed_penalty' || this.signal === 'delayed_offside') {
       this.rig.setAnimState('ref_penalty');
     } else if (this.signal === 'goal') {
       this.rig.setAnimState('ref_goal');
