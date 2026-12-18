@@ -38,6 +38,7 @@ export class Puck {
   public passTargetId: string | null = null;
   public passSourceId: string | null = null;
   public passSourceCooldown = 0;
+  public passGraceTimer = 0;
   public passTimer = 0;
 
   private readonly tmpBlade = new THREE.Vector3();
@@ -111,6 +112,7 @@ export class Puck {
     this.passTargetId = null;
     this.passSourceId = null;
     this.passSourceCooldown = 0;
+    this.passGraceTimer = 0;
     this.passTimer = 0;
     this.crackerBlast = false;
     this.auroraCurveTimer = 0;
@@ -162,6 +164,9 @@ export class Puck {
     if (this.passSourceCooldown > 0) {
       this.passSourceCooldown = Math.max(0, this.passSourceCooldown - delta);
       if (this.passSourceCooldown <= 0) this.passSourceId = null;
+    }
+    if (this.passGraceTimer > 0) {
+      this.passGraceTimer = Math.max(0, this.passGraceTimer - delta);
     }
     if (this.cometTimer > 0) this.cometTimer = Math.max(0, this.cometTimer - delta);
     if (this.ricochetTimer > 0) this.ricochetTimer = Math.max(0, this.ricochetTimer - delta);

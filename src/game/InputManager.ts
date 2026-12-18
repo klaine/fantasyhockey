@@ -57,6 +57,14 @@ export class InputManager {
   private mouseActiveOnCanvas = false;
   private mouseWorldX = 0;
   private mouseWorldZ = 0;
+  private lastMouseInteractTime = -10;
+
+  // Snapshot aim at pass-press time so skating past the mouse cursor during click-release never flips a pass backward!
+  private passSnapAimX = 0;
+  private passSnapAimZ = 0;
+  private passSnapMouseX = 0;
+  private passSnapMouseZ = 0;
+  private passSnapUsingMouse = false;
 
   private shootHoldTime = 0;
   private passHoldTime = 0;
@@ -110,12 +118,16 @@ export class InputManager {
       e.clientX <= rect.right &&
       e.clientY >= rect.top &&
       e.clientY <= rect.bottom;
+    if (this.mouseActiveOnCanvas) {
+      this.lastMouseInteractTime = performance.now() * 0.001;
+    }
   };
 
   private onMouseDown = (e: MouseEvent) => {
     if (!this.enabled || this.mouseMode === 'off') return;
     if (e.target !== this.canvas) return;
     this.onMouseMove(e);
+    this.lastMouseInteractTime = performance.now() * 0.001;
     if (e.button === 0) this.mouseLeftDown = true;
     else if (e.button === 2) this.mouseRightDown = true;
     else if (e.button === 1) {
@@ -229,12 +241,19 @@ export class InputManager {
     let aimZ = moveZ;
     let usingMouseAim = false;
 
+    const mouseActionsAllowed = this.enabled && this.mouseMode !== 'off';
+    const mouseButtonActive = mouseActionsAllowed && (this.mouseLeftDown || this.mouseRightDown);
+    const mouseMovedRecently = performance.now() * 0.001 - this.lastMouseInteractTime < 0.45;
+    // When skating with WASD/Arrows, ignore an idle/abandoned mouse cursor behind the skater unless mouse was moved or clicked!
+    const allowMouseAimThisFrame =
+      hasMouseHit && (keyLen < 0.05 || mouseButtonActive || mouseMovedRecently);
+
     if (hasMouseHit) {
       const dx = this.mouseWorldX - playerX;
       const dz = this.mouseWorldZ - playerZ;
       const dist = Math.hypot(dx, dz);
 
-      if (dist > 0.25) {
+      if (allowMouseAimThisFrame && dist > 0.25) {
         aimX = dx / dist;
         aimZ = dz / dist;
         usingMouseAim = true;
@@ -256,7 +275,6 @@ export class InputManager {
       }
     }
 
-    const mouseActionsAllowed = this.enabled && this.mouseMode !== 'off';
     const shootDown =
       this.enabled &&
       (this.keysDown.has('Space') ||
@@ -316,11 +334,23 @@ export class InputManager {
     let pokePressed = false;
     let sweepTripPressed = false;
 
+    let outAimX = aimX;
+    let outAimZ = aimZ;
+    let outMouseWorldX = this.mouseWorldX;
+    let outMouseWorldZ = this.mouseWorldZ;
+    let outUsingMouseAim = usingMouseAim;
+
     if (passDown) {
       const prevT = this.passHoldTime;
       this.passHoldTime += delta;
       if (prevT === 0) {
         pokePressed = true;
+        // Snapshot the aim direction when Pass is pressed so skating past the cursor during a quick tap never reverses it!
+        this.passSnapAimX = aimX;
+        this.passSnapAimZ = aimZ;
+        this.passSnapMouseX = this.mouseWorldX;
+        this.passSnapMouseZ = this.mouseWorldZ;
+        this.passSnapUsingMouse = usingMouseAim;
       }
       if (prevT < 0.22 && this.passHoldTime >= 0.22) {
         sweepTripPressed = true;
@@ -328,6 +358,18 @@ export class InputManager {
     } else if (this.prevPassDown) {
       passReleased = true;
       wasSaucerPass = this.passHoldTime >= MATCH_CONFIG.saucerThresholdSec;
+      // On a quick pass tap (<0.28s), if release-time cursor ended up behind the press-time aim because the skater
+      // glided past their cursor, preserve the press-time forward aim!
+      if (this.passHoldTime < 0.28 && Math.hypot(this.passSnapAimX, this.passSnapAimZ) > 0.25) {
+        const dotSnap = aimX * this.passSnapAimX + aimZ * this.passSnapAimZ;
+        if (dotSnap < 0.2 || Math.hypot(aimX, aimZ) < 0.25) {
+          outAimX = this.passSnapAimX;
+          outAimZ = this.passSnapAimZ;
+          outMouseWorldX = this.passSnapMouseX;
+          outMouseWorldZ = this.passSnapMouseZ;
+          outUsingMouseAim = this.passSnapUsingMouse;
+        }
+      }
       this.passHoldTime = 0;
     }
 
@@ -359,11 +401,11 @@ export class InputManager {
     return {
       moveX,
       moveZ,
-      aimX,
-      aimZ,
-      mouseWorldX: this.mouseWorldX,
-      mouseWorldZ: this.mouseWorldZ,
-      usingMouseAim,
+      aimX: outAimX,
+      aimZ: outAimZ,
+      mouseWorldX: outMouseWorldX,
+      mouseWorldZ: outMouseWorldZ,
+      usingMouseAim: outUsingMouseAim,
       sprint,
       shootHeld: shootDown,
       shootCharge,

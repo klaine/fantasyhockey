@@ -15,7 +15,7 @@ import { Referee } from './Referee';
 import { CoachManager } from './CoachManager';
 import { HazardsAndVFX } from './HazardsAndVFX';
 import { AIController } from './AIController';
-import { getGoalLineX, type StickObstacle } from './Physics';
+import { getGoalLineX, resolveRinkBounds, resolveSkaterGoalCageCollision, type StickObstacle } from './Physics';
 
 export type MatchPhase = 'menu' | 'showcase' | 'lineup' | 'faceoff' | 'playing' | 'goal' | 'period_break' | 'finished';
 export type DifficultyLevel = 'rookie' | 'pro' | 'legend';
@@ -633,7 +633,7 @@ export class GameController {
             inputFrame.aimZ,
             inputFrame.usingMouseAim ? { x: inputFrame.mouseWorldX, z: inputFrame.mouseWorldZ } : null
           );
-          this.firePass(ctrl, target, inputFrame.wasSaucerPass, homeAura);
+          this.firePass(ctrl, target, inputFrame.wasSaucerPass, homeAura, inputFrame.aimX, inputFrame.aimZ);
         }
         // Tricks / Dekes!
         else if (inputFrame.trickPressed) {
@@ -1007,15 +1007,25 @@ export class GameController {
     skater: Skater,
     target: Skater | null,
     isSaucer: boolean,
-    aura: ReturnType<CoachManager['getTeamAura']>
+    aura: ReturnType<CoachManager['getTeamAura']>,
+    fallbackAimX = 0,
+    fallbackAimZ = 0
   ): void {
-    let dirX = Math.sin(skater.yaw);
-    let dirZ = Math.cos(skater.yaw);
-    let dist = 10;
+    const hasFallback = Math.hypot(fallbackAimX, fallbackAimZ) > 0.2;
+    let dirX = hasFallback ? fallbackAimX : Math.sin(skater.yaw);
+    let dirZ = hasFallback ? fallbackAimZ : Math.cos(skater.yaw);
+    const initLen = Math.hypot(dirX, dirZ) || 1;
+    dirX /= initLen;
+    dirZ /= initLen;
 
-    // Estimate pass speed first so lead-time prediction matches the real flight time!
+    // Ensure release position starts cleanly inside the rink & outside goal cages so passes never bounce back off a board/post on frame 0!
+    this.tmpVec.set(0, 0, 0);
+    resolveRinkBounds(this.puck.pos, this.tmpVec, MATCH_CONFIG.puckRadius + 0.14, 0, false);
+    resolveSkaterGoalCageCollision(this.puck.pos, this.tmpVec, MATCH_CONFIG.puckRadius + 0.12);
+
+    let dist = 10;
     if (target) {
-      dist = Math.hypot(target.pos.x - skater.pos.x, target.pos.z - skater.pos.z) || 1;
+      dist = Math.hypot(target.pos.x - this.puck.pos.x, target.pos.z - this.puck.pos.z) || 1;
     }
 
     const speed =
@@ -1023,14 +1033,37 @@ export class GameController {
       aura.passSpeedBonus;
 
     if (target) {
-      const flightTime = THREE.MathUtils.clamp(dist / Math.max(speed, 10), 0.08, 0.65);
-      const leadX = target.pos.x + target.vel.x * flightTime * 0.68;
-      const leadZ = target.pos.z + target.vel.z * flightTime * 0.68;
-      const dx = leadX - skater.pos.x;
-      const dz = leadZ - skater.pos.z;
-      const lDist = Math.hypot(dx, dz) || 1;
-      dirX = dx / lDist;
-      dirZ = dz / lDist;
+      const flightTime = THREE.MathUtils.clamp(dist / Math.max(speed, 10), 0.06, 0.65);
+      // True skater-to-target forward vector (guaranteed to point forward even if blade tip is already close to target!)
+      const fwdToTargetX = target.pos.x - skater.pos.x;
+      const fwdToTargetZ = target.pos.z - skater.pos.z;
+      const fwdLen = Math.hypot(fwdToTargetX, fwdToTargetZ) || 1;
+      const fwdNx = fwdToTargetX / fwdLen;
+      const fwdNz = fwdToTargetZ / fwdLen;
+
+      let leadX = target.pos.x + target.vel.x * flightTime * 0.62;
+      let leadZ = target.pos.z + target.vel.z * flightTime * 0.62;
+
+      // Guard 1: if receiver is skating back toward passer, never let lead prediction pull behind target!
+      let dx = leadX - this.puck.pos.x;
+      let dz = leadZ - this.puck.pos.z;
+      if (dx * fwdNx + dz * fwdNz <= 0.15) {
+        leadX = target.pos.x;
+        leadZ = target.pos.z;
+        dx = leadX - this.puck.pos.x;
+        dz = leadZ - this.puck.pos.z;
+      }
+
+      // Guard 2: if passer's blade was already level with or slightly past a close teammate,
+      // push the puck gently FORWARD in the skater-to-target direction instead of firing backward!
+      const lDist = Math.hypot(dx, dz);
+      if (lDist < 0.35 || dx * fwdNx + dz * fwdNz <= 0.15 * lDist) {
+        dirX = fwdNx;
+        dirZ = fwdNz;
+      } else {
+        dirX = dx / lDist;
+        dirZ = dz / lDist;
+      }
       this.puck.passTargetId = target.id;
       this.puck.passTimer = Math.max(1.35, flightTime + 0.65);
     }
@@ -1039,11 +1072,12 @@ export class GameController {
 
     skater.yaw = Math.atan2(dirX, dirZ);
     skater.shotFollowThrough = 0.18;
-    // Zero global pickup cooldown so even short 2m give-and-go passes connect immediately!
-    // Only the passer ignores the puck briefly via passSourceId.
+    // Sync prevPos at release and apply short grace timer so trailing teammates or adjacent bodies cannot snatch the pass backward on frame 0!
+    this.puck.prevPos.copy(this.puck.pos);
     this.puck.releaseWithImpulse(dirX * speed, liftY, dirZ * speed, skater.side, skater.id, 0);
     this.puck.passSourceId = skater.id;
-    this.puck.passSourceCooldown = 0.28;
+    this.puck.passSourceCooldown = 0.36;
+    this.puck.passGraceTimer = 0.11;
     this.sound.playPass();
     this.coachManager.addMeter(skater.side, 2.5);
 
@@ -1577,6 +1611,8 @@ export class GameController {
     let best: Skater | null = null;
     let bestScore = Infinity;
 
+    const pSpeed = Math.hypot(this.puck.vel.x, this.puck.vel.z);
+
     for (const s of allSkaters) {
       if (!s.canAct) continue;
       // Passer doesn't immediately re-grab their own pass
@@ -1588,6 +1624,18 @@ export class GameController {
       const isPassTarget = s.id === this.puck.passTargetId && this.puck.passTimer > 0;
       const isFriendlyPass =
         this.puck.passTimer > 0 && this.puck.lastTouchSide === s.side;
+
+      // During the brief release grace window, ONLY the intended pass receiver can catch the puck
+      // so trailing teammates or nearby bodies never snatch a forward pass backward on frame 0!
+      if (this.puck.passGraceTimer > 0 && !isPassTarget) continue;
+
+      // Never let a trailing teammate behind a moving forward pass vacuum the puck backward!
+      if (isFriendlyPass && !isPassTarget && pSpeed > 3.5) {
+        const relX = s.pos.x - this.puck.pos.x;
+        const relZ = s.pos.z - this.puck.pos.z;
+        const aheadDot = relX * this.puck.vel.x + relZ * this.puck.vel.z;
+        if (aheadDot < 0) continue;
+      }
 
       // Generous stick-reach reception radius when catching a pass!
       const reachRadius = isPassTarget
@@ -1657,15 +1705,17 @@ export class GameController {
       const dx = mate.pos.x - passer.pos.x;
       const dz = mate.pos.z - passer.pos.z;
       const dist = Math.hypot(dx, dz);
-      if (dist < 1.5 || dist > 36) continue;
+      if (dist < 0.75 || dist > 36) continue;
       const align = (dx * nx + dz * nz) / dist;
-      let score = align * 2.4 - dist * 0.035;
-      // Bonus if mouse cursor is hovering directly near this teammate!
+      let score = align * 3.0 - dist * 0.03;
+      let directCursorHover = false;
+      // Bonus if mouse cursor is hovering directly over this teammate!
       if (mouseTarget) {
         const dCursor = Math.hypot(mate.pos.x - mouseTarget.x, mate.pos.z - mouseTarget.z);
-        score += Math.max(0, 3.2 - dCursor * 0.35);
+        score += Math.max(0, 3.0 - dCursor * 0.45);
+        directCursorHover = dCursor < 2.4 && align > -0.2;
       }
-      if (score > bestScore && (align > 0.1 || (mouseTarget && Math.hypot(mate.pos.x - mouseTarget.x, mate.pos.z - mouseTarget.z) < 5))) {
+      if (score > bestScore && (align > 0.15 || directCursorHover)) {
         bestScore = score;
         best = mate;
       }
