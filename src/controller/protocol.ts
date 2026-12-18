@@ -44,7 +44,7 @@ export interface ControllerInputPacket {
 }
 
 export interface ControllerRolePacket {
-  side: ControllerSide;
+  side: ControllerSide | 'full';
   [key: string]: string;
 }
 

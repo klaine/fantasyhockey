@@ -160,6 +160,22 @@ export function mountPhoneController(initialRoomCode: string): void {
     document.getElementById('pc-spell-2')!,
     document.getElementById('pc-spell-3')!,
   ];
+  const spellRefs = spellEls.map((el) => ({
+    el,
+    nameEl: el.querySelector('.pc-spell-name'),
+    costEl: el.querySelector('.pc-spell-cost'),
+  }));
+  // Pre-build score line DOM nodes to avoid innerHTML parsing and XSS from WebRTC telemetry
+  scoreLineEl.textContent = '';
+  const homeNameSpan = document.createElement('span');
+  const homeScoreBold = document.createElement('b');
+  const scoreSep = document.createTextNode(' - ');
+  const awayScoreBold = document.createElement('b');
+  const awayNameSpan = document.createElement('span');
+  scoreLineEl.append(homeNameSpan, document.createTextNode(' '), homeScoreBold, scoreSep, awayScoreBold, document.createTextNode(' '), awayNameSpan);
+  let scoreLineReady = false;
+  const safeHexColor = (val: string, fallback: string): string =>
+    /^#[0-9a-fA-F]{3,8}$/.test(val) ? val : fallback;
   const rotateBannerEl = document.getElementById('pc-rotate-banner')!;
   const secureWarningEl = document.getElementById('pc-secure-warning')!;
 
@@ -200,6 +216,10 @@ export function mountPhoneController(initialRoomCode: string): void {
   };
 
   const fsBtn = document.getElementById('pc-btn-fs') as HTMLButtonElement;
+  const syncFsLabel = () => {
+    fsBtn.textContent = document.fullscreenElement ? '✕ Exit' : '⛶ Full';
+  };
+  document.addEventListener('fullscreenchange', syncFsLabel);
   fsBtn.addEventListener('click', async () => {
     void requestWakeLock();
     try {
@@ -209,11 +229,10 @@ export function mountPhoneController(initialRoomCode: string): void {
         if (orient && typeof orient.lock === 'function') {
           await orient.lock('landscape').catch(() => {});
         }
-        fsBtn.textContent = '✕ Exit';
       } else {
         await document.exitFullscreen();
-        fsBtn.textContent = '⛶ Full';
       }
+      syncFsLabel();
     } catch {
       // Fullscreen unavailable on iOS Safari without PWA
     }
@@ -242,13 +261,17 @@ export function mountPhoneController(initialRoomCode: string): void {
   let roleAction: MessageAction<ControllerRolePacket> | null = null;
   let hostConnected = false;
   let assignedSide: ControllerSide = 'home';
+  let lastTeamName = '';
+  let roomFull = false;
 
   const applyAssignedSide = (side: ControllerSide, teamName?: string) => {
     assignedSide = side;
+    if (teamName !== undefined) lastTeamName = teamName;
     rootEl.dataset.side = side;
     sideBtnEl.className = `pc-side-pill ${side}`;
     const label = side === 'home' ? 'P1 · HOME' : 'P2 · AWAY';
-    sideBtnEl.textContent = teamName ? `${label} (${teamName}) ⇄` : `${label} ⇄`;
+    const shownTeam = teamName ?? lastTeamName;
+    sideBtnEl.textContent = shownTeam ? `${label} (${shownTeam}) ⇄` : `${label} ⇄`;
   };
   applyAssignedSide('home');
 
@@ -265,7 +288,7 @@ export function mountPhoneController(initialRoomCode: string): void {
   };
 
   const sendInputNow = () => {
-    if (!inputAction || !hostConnected) return;
+    if (!inputAction || !hostConnected || roomFull) return;
     const qx = Math.round(stickX * 1000) / 1000;
     const qy = Math.round(stickY * 1000) / 1000;
     packetSeq += 1;
@@ -279,8 +302,17 @@ export function mountPhoneController(initialRoomCode: string): void {
   };
 
   const applyTelemetry = (t: ControllerTelemetryPacket) => {
+    if (roomFull) return;
     applyAssignedSide(t.assignedSide, t.myTeamName);
-    scoreLineEl.innerHTML = `<span style="color:${t.homeColor}">${t.homeName}</span> <b>${t.homeScore}</b> - <b>${t.awayScore}</b> <span style="color:${t.awayColor}">${t.awayName}</span>`;
+    if (!scoreLineReady) {
+      scoreLineReady = true;
+    }
+    homeNameSpan.textContent = t.homeName;
+    homeNameSpan.style.color = safeHexColor(t.homeColor, '#7ceeff');
+    homeScoreBold.textContent = String(t.homeScore);
+    awayScoreBold.textContent = String(t.awayScore);
+    awayNameSpan.textContent = t.awayName;
+    awayNameSpan.style.color = safeHexColor(t.awayColor, '#ff9ec2');
     if (t.skaterName) {
       skaterLineEl.textContent = `#${t.skaterNum} ${t.skaterName}`;
     } else {
@@ -301,20 +333,18 @@ export function mountPhoneController(initialRoomCode: string): void {
       skillSubEl.textContent = `${t.skillCooldown.toFixed(1)}s`;
       skillBtnEl.classList.remove('ready');
     }
-    skillBtnEl.style.setProperty('--skill-color', t.skillColor || '#6ef7c8');
+    skillBtnEl.style.setProperty('--skill-color', safeHexColor(t.skillColor, '#6ef7c8'));
 
     // Coach meter & spells
     coachFillEl.style.width = `${Math.max(0, Math.min(100, t.coachMeter))}%`;
     coachPctEl.textContent = `${t.coachMeter}%`;
     t.spells.forEach((sp, i) => {
-      const el = spellEls[i];
-      if (!el) return;
-      el.classList.toggle('ready', sp.ready);
-      el.style.borderColor = sp.ready ? sp.color : 'rgba(164, 212, 255, 0.2)';
-      const nameEl = el.querySelector('.pc-spell-name');
-      const costEl = el.querySelector('.pc-spell-cost');
-      if (nameEl) nameEl.textContent = sp.name;
-      if (costEl) costEl.textContent = `${sp.cost}%`;
+      const ref = spellRefs[i];
+      if (!ref) return;
+      ref.el.classList.toggle('ready', sp.ready);
+      ref.el.style.borderColor = sp.ready ? safeHexColor(sp.color, '#6ef7c8') : 'rgba(164, 212, 255, 0.2)';
+      if (ref.nameEl) ref.nameEl.textContent = sp.name;
+      if (ref.costEl) ref.costEl.textContent = `${sp.cost}%`;
     });
   };
 
@@ -335,7 +365,15 @@ export function mountPhoneController(initialRoomCode: string): void {
     roleAction = room.makeAction<ControllerRolePacket>('ctrlRole');
 
     roleAction.onMessage((pkt) => {
-      if (pkt.side === 'home' || pkt.side === 'away') {
+      if (pkt.side === 'full') {
+        roomFull = true;
+        setStatus('error', 'Room full (2/2 players)');
+        skaterLineEl.textContent = 'Wait for a player to leave or create a new room.';
+        sideBtnEl.textContent = 'FULL (2/2)';
+        sideBtnEl.disabled = true;
+      } else if (pkt.side === 'home' || pkt.side === 'away') {
+        roomFull = false;
+        sideBtnEl.disabled = false;
         applyAssignedSide(pkt.side);
       }
     });

@@ -126,6 +126,7 @@ export const RINK_DIMENSIONS = {
 
 export const MATCH_CONFIG = {
   periodDurationSec: 120, // 2-minute snappy arcade periods
+  overtimeDurationSec: 90, // 90-second sudden-death OT rounds
   totalPeriods: 3,
   penaltyDurationSec: 15, // 15-second Naughty Box power play
   goalCelebrationSec: 3.4,

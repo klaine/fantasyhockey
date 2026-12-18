@@ -34,6 +34,19 @@ export class Referee {
     this.group.position.copy(this.pos);
   }
 
+  public resetMatchState(): void {
+    this.distractedByFishTimer = 0;
+    this.charmedBySide = null;
+    this.charmTimer = 0;
+    this.blindedTimer = 0;
+    this.delayedPenaltySide = null;
+    this.delayedPenaltyOffenderId = null;
+    this.delayedPenaltyReason = '';
+    this.delayedOffsideSide = null;
+    this.signal = 'none';
+    this.signalTimer = 0;
+  }
+
   public resetForFaceoff(dotX: number, dotZ: number): void {
     this.pos.set(dotX, RINK_DIMENSIONS.iceY, dotZ - 1.65);
     this.vel.set(0, 0, 0);

@@ -154,8 +154,12 @@ export class Puck {
     this.passGraceTimer = 0;
     this.passTimer = 0;
     this.crackerBlast = false;
+    this.cometTimer = 0;
+    this.ricochetTimer = 0;
     this.auroraCurveTimer = 0;
     this.auroraCurveSide = null;
+    this.lastShooterId = null;
+    this.lastTouchSide = null;
     this.pos.set(x, RINK_DIMENSIONS.iceY + dropHeight, z);
     this.prevPos.copy(this.pos);
     this.vel.set(0, 0, 0);

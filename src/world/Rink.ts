@@ -178,10 +178,16 @@ function createDynamicScoreboard(): ScoreboardCanvasHandle {
     ctx.fillText(String(state.homeScore), 102, 212);
     ctx.fillText(String(state.awayScore), 410, 212);
 
-    const periodLabels = ['1ST PERIOD', '2ND PERIOD', '3RD PERIOD', 'OVERTIME'];
+    const periodLabels = ['1ST PERIOD', '2ND PERIOD', '3RD PERIOD'];
     ctx.fillStyle = '#9bb7db';
     ctx.font = 'bold 19px sans-serif';
-    ctx.fillText(periodLabels[Math.min(state.period - 1, 3)] ?? 'FINAL', 256, 200);
+    const periodText =
+      state.period <= 3
+        ? (periodLabels[state.period - 1] ?? 'FINAL')
+        : state.period === 4
+          ? 'OVERTIME'
+          : `${state.period - 3}OT`;
+    ctx.fillText(periodText, 256, 200);
 
     tex.needsUpdate = true;
   };
@@ -609,11 +615,14 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
   // 5. Regulation End-Zone Protective Glass & Stanchions wrapping smoothly around both 8.5m curved ends
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: '#cbe8ff',
-    roughness: 0.14,
+    roughness: 0.12,
     metalness: 0.05,
-    transmission: 0.55,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.08,
+    reflectivity: 0.9,
+    envMapIntensity: 1.0,
     transparent: true,
-    opacity: 0.3,
+    opacity: 0.28,
     side: THREE.DoubleSide,
     depthWrite: false,
   });

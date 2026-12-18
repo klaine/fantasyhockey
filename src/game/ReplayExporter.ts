@@ -290,6 +290,7 @@ async function exportWithWebCodecsMP4(
         if (opts.signal.aborted) {
           throw new DOMException('Replay export cancelled', 'AbortError');
         }
+        if (encodeError) throw encodeError;
         await new Promise((r) => setTimeout(r, 8));
       }
 

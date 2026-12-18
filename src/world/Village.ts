@@ -862,9 +862,12 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
     color: '#c8ecff',
     roughness: 0.08,
     metalness: 0.05,
-    transmission: 0.65,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.06,
+    reflectivity: 0.95,
+    envMapIntensity: 1.1,
     transparent: true,
-    opacity: 0.75,
+    opacity: 0.72,
   });
 
   const firewoodMat = new THREE.MeshStandardMaterial({

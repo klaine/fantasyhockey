@@ -141,22 +141,22 @@ export class PhoneHostBridge {
 
       room.onPeerJoin(({ peerId }) => {
         if (this.room !== room) return;
-        this.peers.add(peerId);
         this.lastSeqByPeer.delete(peerId);
 
-        // Assign first free slot: Home first, then Away!
+        // Assign first free slot: Home first, then Away. Reject 3rd+ peer as full.
         const homeTaken = this.getPeerForSide('home') !== null;
         const awayTaken = this.getPeerForSide('away') !== null;
-        let assigned: ControllerSide = 'home';
-        if (homeTaken && !awayTaken) {
-          assigned = 'away';
-        } else if (!homeTaken) {
+        let assigned: ControllerSide;
+        if (!homeTaken) {
           assigned = 'home';
-        } else {
-          // Both slots occupied — replace away slot for latest joiner or keep extra as away
+        } else if (!awayTaken) {
           assigned = 'away';
+        } else {
+          this.notifyPeerRole(peerId, 'full');
+          return;
         }
 
+        this.peers.add(peerId);
         this.peerSide.set(peerId, assigned);
         this.onSideInputUpdate(assigned, createNeutralRemoteInput());
         this.statusKind = 'connected';
@@ -269,7 +269,7 @@ export class PhoneHostBridge {
     }
   }
 
-  private notifyPeerRole(peerId: string, side: ControllerSide): void {
+  private notifyPeerRole(peerId: string, side: ControllerSide | 'full'): void {
     if (!this.roleAction) return;
     void this.roleAction.send({ side }, { target: peerId }).catch(() => {});
   }
@@ -389,7 +389,7 @@ export class PhoneHostBridge {
       if (side) {
         this.onSideInputUpdate(side, createNeutralRemoteInput());
       }
-    }, 1800);
+    }, 700);
     this.staleTimers.set(peerId, timer);
   }
 

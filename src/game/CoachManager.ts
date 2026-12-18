@@ -46,7 +46,7 @@ export class CoachManager {
     this.home = {
       side: 'home',
       team: homeTeam,
-      meter: 35,
+      meter: 30,
       castAnimTimer: 0,
       rig: homeRig,
       activeSpells: new Map(),

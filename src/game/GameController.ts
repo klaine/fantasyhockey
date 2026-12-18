@@ -221,6 +221,8 @@ export class GameController {
     this.awayScore = 0;
     this.period = 1;
     this.clockSec = this.settings.periodDurationSec;
+    this.aiCoachThinkTimer = 4;
+    this.referee.resetMatchState();
     this.buildMatchEntities(this.settings);
     this.setMatchActorsVisible(true);
     this.lineupGallery.setVisible(false);
@@ -1045,7 +1047,9 @@ export class GameController {
       } else {
         const mates = s.side === 'home' ? this.homeSkaters : this.awaySkaters;
         const opps = s.side === 'home' ? this.awaySkaters : this.homeSkaters;
-        const dec = this.ai.computeDecision(s, mates, opps, this.puck, delta, this.settings.difficulty, {
+        const isHumanTeam = s.side === 'home' || this.awayInput.isConnected();
+        const aiDiff = isHumanTeam ? 'pro' : this.settings.difficulty;
+        const dec = this.ai.computeDecision(s, mates, opps, this.puck, delta, aiDiff, {
           offsidesEnabled: this.settings.offsidesEnabled,
           puckInAttackZone: this.puckInAttackZone[s.side],
           delayedOffsideActive: this.delayedOffsideSide === s.side,
@@ -1219,7 +1223,8 @@ export class GameController {
     const decoyPos = this.hazards.getDecoyPosition();
     this.rebuildStickObstacles(allSkaters);
     for (const goalie of [this.homeGoalie, this.awayGoalie]) {
-      const gDiff = goalie.side === 'away' ? this.settings.difficulty : 'pro';
+      const gDiff =
+        this.awayInput.isConnected() ? 'pro' : goalie.side === 'away' ? this.settings.difficulty : 'pro';
       const gOut = goalie.update(delta, this.puck, decoyPos, gDiff, puckFrameStart, this.stickObstacles);
       if (gOut.saved) {
         shotSavedByGoalie = true;
@@ -1304,14 +1309,16 @@ export class GameController {
       return;
     }
 
-    // 8. Check Delayed Penalty Whistle (fires when offending team touches the puck!)
-    if (
-      this.referee.delayedPenaltySide &&
-      this.puck.owner &&
-      this.puck.owner.side === this.referee.delayedPenaltySide
-    ) {
-      this.enforceDelayedPenalty();
-      return;
+    // 8. Check Delayed Penalty Whistle (fires when offending team touches or saves the puck!)
+    if (this.referee.delayedPenaltySide) {
+      const penSide = this.referee.delayedPenaltySide;
+      const offendingSkaterOwns = this.puck.owner && this.puck.owner.side === penSide;
+      const offendingGoalieSaved =
+        shotSavedByGoalie && this.puck.lastTouchSide === penSide;
+      if (offendingSkaterOwns || offendingGoalieSaved) {
+        this.enforceDelayedPenalty();
+        return;
+      }
     }
 
     // 9. Update Hazards (Gifts, Reindeer Stampede, Sleigh, Patches)
@@ -1327,11 +1334,12 @@ export class GameController {
           this.sound.playSkillCast(680);
         } else {
           // Jack-in-the-Box surprise!
-          skater.applyKnockdown((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, 1.35);
-          if (this.puck.owner?.id === skater.id) {
-            this.puck.releaseWithImpulse((Math.random() - 0.5) * 6, 2.2, (Math.random() - 0.5) * 6, skater.side, skater.id, 0.35);
+          if (skater.applyKnockdown((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, 1.35)) {
+            if (this.puck.owner?.id === skater.id) {
+              this.puck.releaseWithImpulse((Math.random() - 0.5) * 6, 2.2, (Math.random() - 0.5) * 6, skater.side, skater.id, 0.35);
+            }
+            this.sound.playBodyCheck();
           }
-          this.sound.playBodyCheck();
         }
       },
       (skater) => {
@@ -2191,8 +2199,7 @@ export class GameController {
         this.sound.playQuakeBoom();
         this.hazards.spawnQuakeEffects(0, 0);
         for (const opp of opps) {
-          if (!opp.inPenaltyBox) {
-            opp.applyTrip(1.7);
+          if (!opp.inPenaltyBox && opp.applyTrip(1.7)) {
             this.hazards.spawnRingBurst(opp.pos.x, opp.pos.z, '#c4ff4d', 3.0, 0.45);
             if (this.puck.owner?.id === opp.id) {
               this.puck.releaseWithImpulse((Math.random() - 0.5) * 8, 3.2, (Math.random() - 0.5) * 8, opp.side, opp.id, 0.35);
@@ -2929,6 +2936,12 @@ export class GameController {
   }
 
   private enforceOffside(side: 'home' | 'away', offender: Skater | null, wavedOffGoal: boolean): void {
+    // If a delayed penalty is already pending, call the penalty instead of silently dropping it
+    if (this.referee.delayedPenaltySide && !wavedOffGoal) {
+      this.enforceDelayedPenalty();
+      return;
+    }
+
     const team = side === 'home' ? this.homeTeam : this.awayTeam;
     const attackDir = side === 'home' ? 1 : -1;
     const neutralDotX = attackDir * getNeutralFaceoffDotX();
@@ -2983,11 +2996,18 @@ export class GameController {
       this.phaseTimer = 2.6;
       this.showBanner(`END OF PERIOD ${this.period - 1}`, `Get ready for Period ${this.period}!`, '#ffd466', 2.5);
     } else if (this.homeScore === this.awayScore) {
-      this.period = MATCH_CONFIG.totalPeriods + 1;
-      this.clockSec = 90;
+      this.period++;
+      const otRound = this.period - MATCH_CONFIG.totalPeriods;
+      const otLabel = otRound === 1 ? 'OT' : `${otRound}OT`;
+      this.clockSec = MATCH_CONFIG.overtimeDurationSec;
       this.setPhase('period_break');
       this.phaseTimer = 2.8;
-      this.showBanner('TIED AFTER 3 PERIODS!', 'Sudden-Death Lapland Overtime Next Goal Wins!', '#7ceeff', 2.7);
+      this.showBanner(
+        otRound === 1 ? 'TIED AFTER 3 PERIODS!' : `STILL TIED — ${otLabel}!`,
+        `Sudden-Death Lapland ${otLabel} · Next Goal Wins!`,
+        '#7ceeff',
+        2.7
+      );
     } else {
       this.setPhase('finished');
       this.crowd.boostExcitement(1.0, true);
