@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RINK_DIMENSIONS } from '../config/settings';
 
 function createCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
@@ -125,8 +126,8 @@ export class AssetFactory {
     }
 
     return {
-      color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 14, 14, true),
-      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 14, 14, false),
+      color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 22, 22, true),
+      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 22, 22, false),
     };
   }
 
@@ -284,8 +285,8 @@ export class AssetFactory {
     }
 
     return {
-      color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 6, 6, true),
-      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 6, 6, false),
+      color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 12, 8, true),
+      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 12, 8, false),
     };
   }
 
@@ -336,6 +337,29 @@ export class AssetFactory {
     const [canvas, ctx] = createCanvas(W, H);
     const rand = mulberry32(777);
 
+    const {
+      length: L,
+      width: RW,
+      goalLineOffset,
+      blueLineFromEnd,
+      faceoffCircleRadius,
+      faceoffDotFromGoal,
+      faceoffDotOffsetZ,
+      neutralDotFromBlue,
+      creaseRadius,
+    } = RINK_DIMENSIONS;
+
+    // Exact meter-to-pixel conversion (accounts for 60m x 28m mapped onto 2048 x 1024)
+    const sx = W / L;
+    const sz = H / RW;
+    const toPxX = (mx: number) => (mx + L / 2) * sx;
+    const toPxZ = (mz: number) => (mz + RW / 2) * sz;
+
+    const drawCircleMeters = (mx: number, mz: number, rMeters: number) => {
+      ctx.beginPath();
+      ctx.ellipse(toPxX(mx), toPxZ(mz), rMeters * sx, rMeters * sz, 0, 0, Math.PI * 2);
+    };
+
     // Cool translucent frozen ice under-base
     const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.5, 80, W * 0.5, H * 0.5, W * 0.62);
     bgGrad.addColorStop(0, '#ddeef9');
@@ -345,7 +369,7 @@ export class AssetFactory {
     ctx.fillRect(0, 0, W, H);
 
     // Organic frozen ice cloudiness layers beneath paint
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 140; i++) {
       const x = rand() * W;
       const y = rand() * H;
       const r = 45 + rand() * 140;
@@ -356,132 +380,166 @@ export class AssetFactory {
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
     }
 
-    const redLine = 'rgba(186, 36, 48, 0.78)';
-    const blueLine = 'rgba(34, 92, 178, 0.76)';
-    const creaseFill = 'rgba(104, 176, 232, 0.52)';
+    const redLine = 'rgba(196, 32, 46, 0.92)';
+    const blueLine = 'rgba(26, 86, 186, 0.90)';
+    const creaseFill = 'rgba(92, 172, 236, 0.62)';
 
-    // Goal lines
-    const goalX1 = W * 0.115;
-    const goalX2 = W * 0.885;
+    // Regulation goal lines (5 cm wide, 4.0 m from each end board -> x = ±26.0 m)
+    const goalX = L / 2 - goalLineOffset;
+    const goalLinePxW = Math.max(4, 0.08 * sx);
     ctx.fillStyle = redLine;
-    ctx.fillRect(goalX1 - 4, 0, 8, H);
-    ctx.fillRect(goalX2 - 4, 0, 8, H);
+    ctx.fillRect(toPxX(-goalX) - goalLinePxW / 2, 0, goalLinePxW, H);
+    ctx.fillRect(toPxX(goalX) - goalLinePxW / 2, 0, goalLinePxW, H);
 
-    // Blue lines
-    const blueX1 = W * 0.355;
-    const blueX2 = W * 0.645;
-    ctx.fillStyle = blueLine;
-    ctx.fillRect(blueX1 - 12, 0, 24, H);
-    ctx.fillRect(blueX2 - 12, 0, 24, H);
-
-    // Center red line (dashed stylized)
-    ctx.fillStyle = redLine;
-    ctx.fillRect(W * 0.5 - 12, 0, 24, H);
-    ctx.fillStyle = '#e2f1fb';
-    for (let y = 30; y < H; y += 64) {
-      ctx.fillRect(W * 0.5 - 6, y, 12, 26);
+    // Goalie trapezoid lines behind each goal line (regulation IIHF/NHL touch)
+    ctx.strokeStyle = redLine;
+    ctx.lineWidth = Math.max(3, 0.06 * sx);
+    for (const sign of [-1, 1]) {
+      const xGoal = sign * goalX;
+      const xEnd = sign * (L / 2);
+      for (const zSign of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(toPxX(xGoal), toPxZ(zSign * 3.35));
+        ctx.lineTo(toPxX(xEnd), toPxZ(zSign * 4.25));
+        ctx.stroke();
+      }
     }
 
-    // Center ice circle
+    // Regulation blue lines (30 cm wide, 22.86 m from each end -> x = ±7.14 m)
+    const blueX = L / 2 - blueLineFromEnd;
+    const blueLinePxW = Math.max(10, 0.32 * sx);
+    ctx.fillStyle = blueLine;
+    ctx.fillRect(toPxX(-blueX) - blueLinePxW / 2, 0, blueLinePxW, H);
+    ctx.fillRect(toPxX(blueX) - blueLinePxW / 2, 0, blueLinePxW, H);
+
+    // Regulation center red line (30 cm wide with crisp white dashes)
+    ctx.fillStyle = redLine;
+    ctx.fillRect(toPxX(0) - blueLinePxW / 2, 0, blueLinePxW, H);
+    ctx.fillStyle = '#e2f1fb';
+    for (let mz = -RW / 2 + 0.8; mz < RW / 2 - 0.8; mz += 1.6) {
+      ctx.fillRect(toPxX(0) - blueLinePxW * 0.25, toPxZ(mz), blueLinePxW * 0.5, 0.72 * sz);
+    }
+
+    // Center ice circle (exact 4.5 m radius)
     ctx.strokeStyle = blueLine;
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.arc(W * 0.5, H * 0.5, 148, 0, Math.PI * 2);
+    ctx.lineWidth = Math.max(4, 0.08 * sx);
+    drawCircleMeters(0, 0, faceoffCircleRadius);
     ctx.stroke();
 
-    // Stylized Lapland Snowflake Emblem at center ice
+    // Stylized Lapland Snowflake Emblem centered cleanly inside the 4.5 m center circle
     ctx.save();
-    ctx.translate(W * 0.5, H * 0.5);
-    ctx.strokeStyle = 'rgba(42, 134, 172, 0.65)';
-    ctx.lineWidth = 8;
+    ctx.translate(toPxX(0), toPxZ(0));
+    ctx.scale(sx, sz);
+    ctx.strokeStyle = 'rgba(42, 134, 172, 0.62)';
+    ctx.lineWidth = 0.16;
     ctx.lineCap = 'round';
     for (let a = 0; a < 6; a++) {
       ctx.save();
       ctx.rotate((a * Math.PI) / 3);
       ctx.beginPath();
-      ctx.moveTo(0, 14);
-      ctx.lineTo(0, 108);
-      ctx.moveTo(0, 56);
-      ctx.lineTo(24, 80);
-      ctx.moveTo(0, 56);
-      ctx.lineTo(-24, 80);
-      ctx.moveTo(0, 84);
-      ctx.lineTo(15, 98);
-      ctx.moveTo(0, 84);
-      ctx.lineTo(-15, 98);
+      ctx.moveTo(0, 0.45);
+      ctx.lineTo(0, 3.25);
+      ctx.moveTo(0, 1.75);
+      ctx.lineTo(0.72, 2.45);
+      ctx.moveTo(0, 1.75);
+      ctx.lineTo(-0.72, 2.45);
+      ctx.moveTo(0, 2.55);
+      ctx.lineTo(0.45, 3.0);
+      ctx.moveTo(0, 2.55);
+      ctx.lineTo(-0.45, 3.0);
       ctx.stroke();
       ctx.restore();
     }
-    // Center dot (warm golden-amber fantasy touch)
     ctx.fillStyle = '#d48b2c';
     ctx.beginPath();
-    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+    ctx.arc(0, 0, 0.35, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // 4 End-zone faceoff circles
-    const circles = [
-      [W * 0.225, H * 0.26],
-      [W * 0.225, H * 0.74],
-      [W * 0.775, H * 0.26],
-      [W * 0.775, H * 0.74],
+    // 4 Regulation End-Zone Faceoff Circles (4.5 m radius, 6.0 m from goal line, ±7.0 m off center)
+    const endFaceoffX = goalX - faceoffDotFromGoal;
+    const endCircles: [number, number][] = [
+      [-endFaceoffX, -faceoffDotOffsetZ],
+      [-endFaceoffX, faceoffDotOffsetZ],
+      [endFaceoffX, -faceoffDotOffsetZ],
+      [endFaceoffX, faceoffDotOffsetZ],
     ];
-    for (const [cx, cy] of circles) {
+    for (const [cx, cz] of endCircles) {
       ctx.strokeStyle = redLine;
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 118, 0, Math.PI * 2);
+      ctx.lineWidth = Math.max(3, 0.07 * sx);
+      drawCircleMeters(cx, cz, faceoffCircleRadius);
       ctx.stroke();
 
+      // 60 cm diameter faceoff dot (0.30 m radius)
       ctx.fillStyle = redLine;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      drawCircleMeters(cx, cz, 0.32);
       ctx.fill();
 
-      // Hash marks
-      ctx.lineWidth = 6;
-      for (const side of [-1, 1]) {
-        for (const dx of [-24, 24]) {
+      // Outer hash marks (0.6 m long, spaced 1.7 m apart along X)
+      ctx.lineWidth = Math.max(3, 0.06 * sx);
+      for (const zSide of [-1, 1]) {
+        for (const dx of [-0.85, 0.85]) {
           ctx.beginPath();
-          ctx.moveTo(cx + dx, cy + side * 118);
-          ctx.lineTo(cx + dx, cy + side * 140);
+          ctx.moveTo(toPxX(cx + dx), toPxZ(cz + zSide * faceoffCircleRadius));
+          ctx.lineTo(toPxX(cx + dx), toPxZ(cz + zSide * (faceoffCircleRadius + 0.65)));
+          ctx.stroke();
+        }
+      }
+
+      // Inner L-shaped restraint lines around dot
+      for (const xSide of [-1, 1]) {
+        for (const zSide of [-1, 1]) {
+          const lx = cx + xSide * 0.65;
+          const lz = cz + zSide * 0.45;
+          ctx.beginPath();
+          ctx.moveTo(toPxX(lx + xSide * 0.8), toPxZ(lz));
+          ctx.lineTo(toPxX(lx), toPxZ(lz));
+          ctx.lineTo(toPxX(lx), toPxZ(lz + zSide * 0.7));
           ctx.stroke();
         }
       }
     }
 
-    // Neutral zone faceoff dots
-    const neutralDots = [
-      [W * 0.415, H * 0.26],
-      [W * 0.415, H * 0.74],
-      [W * 0.585, H * 0.26],
-      [W * 0.585, H * 0.74],
+    // 4 Regulation Neutral-Zone Faceoff Dots (1.5 m inside blue lines, ±7.0 m off center)
+    const neutralDotX = blueX - neutralDotFromBlue;
+    const neutralDots: [number, number][] = [
+      [-neutralDotX, -faceoffDotOffsetZ],
+      [-neutralDotX, faceoffDotOffsetZ],
+      [neutralDotX, -faceoffDotOffsetZ],
+      [neutralDotX, faceoffDotOffsetZ],
     ];
     ctx.fillStyle = redLine;
-    for (const [dx, dy] of neutralDots) {
-      ctx.beginPath();
-      ctx.arc(dx, dy, 12, 0, Math.PI * 2);
+    for (const [dx, dz] of neutralDots) {
+      drawCircleMeters(dx, dz, 0.32);
       ctx.fill();
     }
 
-    // Goal creases
-    const drawCrease = (gx: number, dir: number) => {
+    // Regulation Goal Creases (1.80 m radius semicircular blue crease centered on goal line)
+    const drawCrease = (gx: number, dir: 1 | -1) => {
       ctx.save();
       ctx.fillStyle = creaseFill;
       ctx.strokeStyle = redLine;
-      ctx.lineWidth = 7;
+      ctx.lineWidth = Math.max(3, 0.06 * sx);
       ctx.beginPath();
-      ctx.arc(gx, H * 0.5, 88, dir > 0 ? -Math.PI * 0.5 : Math.PI * 0.5, dir > 0 ? Math.PI * 0.5 : Math.PI * 1.5);
+      ctx.ellipse(
+        toPxX(gx),
+        toPxZ(0),
+        creaseRadius * sx,
+        creaseRadius * sz,
+        0,
+        dir > 0 ? -Math.PI * 0.5 : Math.PI * 0.5,
+        dir > 0 ? Math.PI * 0.5 : Math.PI * 1.5
+      );
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.restore();
     };
-    drawCrease(goalX1, 1);
-    drawCrease(goalX2, -1);
+    drawCrease(-goalX, 1);
+    drawCrease(goalX, -1);
 
     // Subtle frozen sheen veil over the painted markings so they look embedded UNDER ice
-    ctx.fillStyle = 'rgba(222, 238, 250, 0.24)';
+    ctx.fillStyle = 'rgba(222, 238, 250, 0.12)';
     ctx.fillRect(0, 0, W, H);
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -542,8 +600,8 @@ export class AssetFactory {
     }
 
     return {
-      roughness: this.configureRepeat(new THREE.CanvasTexture(rCanvas), 2, 1.2, false),
-      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 2, 1.2, false),
+      roughness: this.configureRepeat(new THREE.CanvasTexture(rCanvas), 4.5, 2.2, false),
+      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 4.5, 2.2, false),
     };
   }
 
@@ -584,7 +642,7 @@ export class AssetFactory {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.repeat.set(10, 1);
+    tex.repeat.set(20, 1);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
     tex.needsUpdate = true;

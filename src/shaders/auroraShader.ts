@@ -143,37 +143,37 @@ export function createAuroraSystem(): AuroraSystem {
   const group = new THREE.Group();
   const materials: THREE.ShaderMaterial[] = [];
 
-  // Sweeping non-overlapping northern sky arcs cleanly visible above the Lapland fells
+  // Sweeping non-overlapping northern sky arcs cleanly visible above the expanded Lapland fells
   const ribbonConfigs = [
     {
       points: [
-        new THREE.Vector3(-155, 36, -98),
-        new THREE.Vector3(-75, 42, -124),
-        new THREE.Vector3(0, 39, -118),
-        new THREE.Vector3(78, 43, -128),
-        new THREE.Vector3(155, 36, -98),
+        new THREE.Vector3(-220, 48, -142),
+        new THREE.Vector3(-105, 56, -175),
+        new THREE.Vector3(0, 52, -168),
+        new THREE.Vector3(110, 58, -180),
+        new THREE.Vector3(220, 48, -142),
       ],
-      height: 54,
+      height: 74,
       seed: 0.18,
     },
     {
       points: [
-        new THREE.Vector3(-135, 46, -142),
-        new THREE.Vector3(-44, 52, -148),
-        new THREE.Vector3(38, 49, -154),
-        new THREE.Vector3(128, 48, -138),
+        new THREE.Vector3(-190, 60, -198),
+        new THREE.Vector3(-62, 68, -208),
+        new THREE.Vector3(54, 65, -214),
+        new THREE.Vector3(182, 62, -194),
       ],
-      height: 58,
+      height: 78,
       seed: 1.52,
     },
     {
       points: [
-        new THREE.Vector3(-105, 50, -82),
-        new THREE.Vector3(-25, 56, -88),
-        new THREE.Vector3(48, 53, -84),
-        new THREE.Vector3(115, 48, -96),
+        new THREE.Vector3(-150, 64, -118),
+        new THREE.Vector3(-36, 72, -126),
+        new THREE.Vector3(68, 68, -120),
+        new THREE.Vector3(165, 62, -138),
       ],
-      height: 44,
+      height: 60,
       seed: 2.84,
     },
   ];

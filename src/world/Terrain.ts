@@ -1,40 +1,48 @@
 import * as THREE from 'three';
+import { RINK_DIMENSIONS } from '../config/settings';
 import type { AssetFactory } from '../core/AssetFactory';
 
 /**
+ * Elliptical distance normalized around the 60m x 28m regulation rink & village square:
+ * - rNorm < 1.0 covers the flat 43m x 27m village core (rink + walkways + chalets)
+ */
+export function getSquareNormalizedRadius(x: number, z: number): number {
+  return Math.hypot(x / 43.0, z / 27.5);
+}
+
+/**
  * Deterministic Lapland terrain heightfield:
- * - Flat snow-packed basin across the village square (radius < 22m)
- * - Gentle snowbanks around the square perimeter (22m - 34m)
- * - Sweeping rounded Lapland fells ("tunturi") rising around the valley out to 170m
+ * - Level snow-packed elliptical basin across the village square
+ * - Gentle snowbanks around the chalet perimeter
+ * - Sweeping rounded Lapland fells ("tunturi") rising smoothly out to 230m
  */
 export function getTerrainHeight(x: number, z: number): number {
-  const dist = Math.hypot(x, z);
+  const norm = getSquareNormalizedRadius(x, z);
 
-  // Perfectly level core for the hockey rink & immediate walkways
-  if (dist < 18.5) {
+  // Perfectly level core for the 60m x 28m hockey rink & immediate village square
+  if (norm < 0.92) {
     return 0;
   }
 
-  // Soft snowbank shoulder around the cottages
-  const innerT = THREE.MathUtils.smoothstep(dist, 18.5, 32);
+  const innerT = THREE.MathUtils.smoothstep(norm, 0.92, 1.38);
   const microUndulation =
-    (Math.sin(x * 0.14) * Math.cos(z * 0.13) * 0.35 +
-      Math.sin(x * 0.07 - z * 0.09) * 0.4) *
+    (Math.sin(x * 0.11) * Math.cos(z * 0.1) * 0.4 +
+      Math.sin(x * 0.055 - z * 0.07) * 0.45) *
     innerT;
 
-  // Dramatic Lapland fells enclosing the horizon (taller to the north/west for scenic Aurora framing)
-  const outerT = THREE.MathUtils.smoothstep(dist, 30, 115);
-  const northRidgeBoost = THREE.MathUtils.smoothstep(-z, -20, 95) * 0.55 + 0.65;
+  const dist = Math.hypot(x, z);
+  const outerT = THREE.MathUtils.smoothstep(norm, 1.25, 3.6);
+  const northRidgeBoost = THREE.MathUtils.smoothstep(-z, -25, 130) * 0.6 + 0.65;
   const fellShape =
-    (Math.sin(x * 0.032 + 0.6) * Math.cos(z * 0.028 - 0.4) * 0.5 + 0.5) * 14.5 +
-    (Math.cos(x * 0.055 - z * 0.042) * 0.5 + 0.5) * 6.2 +
-    Math.max(0, dist - 52) * 0.16;
+    (Math.sin(x * 0.025 + 0.6) * Math.cos(z * 0.022 - 0.4) * 0.5 + 0.5) * 19.0 +
+    (Math.cos(x * 0.044 - z * 0.036) * 0.5 + 0.5) * 8.0 +
+    Math.max(0, dist - 82) * 0.18;
 
-  // Keep a gentle valley pass opening slightly toward south-east so overview camera never clips
+  // Keep a graceful valley pass opening toward south-east for the overview camera
   const passDip =
-    Math.exp(-Math.pow(Math.atan2(z, x) - 0.85, 2) * 4.5) *
-    THREE.MathUtils.smoothstep(dist, 28, 70) *
-    5.5;
+    Math.exp(-Math.pow(Math.atan2(z, x) - 0.82, 2) * 4.5) *
+    THREE.MathUtils.smoothstep(norm, 1.15, 2.4) *
+    7.5;
 
   return Math.max(0, microUndulation + outerT * fellShape * northRidgeBoost - passDip * 0.45);
 }
@@ -42,9 +50,9 @@ export function getTerrainHeight(x: number, z: number): number {
 export function createTerrain(assets: AssetFactory): THREE.Group {
   const group = new THREE.Group();
 
-  // 1. Main Lapland snow terrain mesh
-  const size = 340;
-  const segments = 150;
+  // 1. Main Lapland snow terrain mesh (460m x 460m)
+  const size = 460;
+  const segments = 160;
   const terrainGeo = new THREE.PlaneGeometry(size, size, segments, segments);
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -58,10 +66,9 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
     const y = getTerrainHeight(x, z);
     pos.setY(i, y);
 
-    // Subtle elevation & slope shading: cozy crisp white on crests, cool Arctic blue in troughs
-    const dist = Math.hypot(x, z);
-    const heightBlend = THREE.MathUtils.clamp(y / 18, 0, 1);
-    if (dist < 24) {
+    const norm = getSquareNormalizedRadius(x, z);
+    const heightBlend = THREE.MathUtils.clamp(y / 24, 0, 1);
+    if (norm < 1.05) {
       tmpColor.set('#dbe9f8');
     } else {
       tmpColor.set('#c4daf0').lerp(new THREE.Color('#eef6ff'), heightBlend * 0.72);
@@ -77,7 +84,7 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
   const snowMat = new THREE.MeshStandardMaterial({
     map: assets.textures.snowColor,
     bumpMap: assets.textures.snowBump,
-    bumpScale: 0.22,
+    bumpScale: 0.24,
     vertexColors: true,
     roughness: 0.72,
     metalness: 0.04,
@@ -87,27 +94,42 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
 
-  // 2. Village Square Cobblestone Apron (peeking cleanly around the rink walkways)
+  // 2. Expanded Village Square Cobblestone Apron with a clean cutout hole for the 60m x 28m rink
   const cobbleShape = new THREE.Shape();
-  const rx = 20.5;
-  const rz = 14.2;
-  const segs = 48;
+  const rx = 38.5;
+  const rz = 22.8;
+  const segs = 64;
   for (let i = 0; i <= segs; i++) {
     const a = (i / segs) * Math.PI * 2;
-    const wobble = 1 + Math.sin(a * 5) * 0.035 + Math.cos(a * 3 + 1.1) * 0.03;
+    const wobble = 1 + Math.sin(a * 5) * 0.025 + Math.cos(a * 3 + 1.1) * 0.022;
     const px = Math.cos(a) * rx * wobble;
     const py = Math.sin(a) * rz * wobble;
     if (i === 0) cobbleShape.moveTo(px, py);
     else cobbleShape.lineTo(px, py);
   }
 
-  const cobbleGeo = new THREE.ShapeGeometry(cobbleShape, 24);
+  // Punch the exact rounded-rectangle rink footprint out of the cobblestone apron
+  const hw = RINK_DIMENSIONS.length / 2 - 0.1;
+  const hh = RINK_DIMENSIONS.width / 2 - 0.1;
+  const cr = RINK_DIMENSIONS.cornerRadius - 0.1;
+  const rinkHole = new THREE.Path();
+  rinkHole.moveTo(-hw + cr, -hh);
+  rinkHole.lineTo(hw - cr, -hh);
+  rinkHole.absarc(hw - cr, -hh + cr, cr, -Math.PI / 2, 0, false);
+  rinkHole.lineTo(hw, hh - cr);
+  rinkHole.absarc(hw - cr, hh - cr, cr, 0, Math.PI / 2, false);
+  rinkHole.lineTo(-hw + cr, hh);
+  rinkHole.absarc(-hw + cr, hh - cr, cr, Math.PI / 2, Math.PI, false);
+  rinkHole.lineTo(-hw, -hh + cr);
+  rinkHole.absarc(-hw + cr, -hh + cr, cr, Math.PI, Math.PI * 1.5, false);
+  cobbleShape.holes.push(rinkHole);
+
+  const cobbleGeo = new THREE.ShapeGeometry(cobbleShape, 28);
   cobbleGeo.rotateX(-Math.PI / 2);
 
-  // Scale UVs smoothly for world-space tiling
   const uv = cobbleGeo.attributes.uv;
   for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, uv.getX(i) * 0.06, uv.getY(i) * 0.06);
+    uv.setXY(i, uv.getX(i) * 0.032, uv.getY(i) * 0.045);
   }
 
   const cobbleMat = new THREE.MeshStandardMaterial({
@@ -116,16 +138,14 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
     bumpScale: 0.14,
     roughness: 0.85,
     metalness: 0.05,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
   });
 
   const cobbleMesh = new THREE.Mesh(cobbleGeo, cobbleMat);
-  cobbleMesh.position.y = 0.015;
+  cobbleMesh.position.y = 0.025;
   cobbleMesh.receiveShadow = true;
   group.add(cobbleMesh);
 
-  // 3. Sculpted snow mounds / drifts tucked organically along the square edge
+  // 3. Sculpted snow drifts tucked safely outside the 60m x 28m rink & lampposts
   const moundGeo = new THREE.SphereGeometry(1, 14, 10);
   const moundMat = new THREE.MeshStandardMaterial({
     color: '#e5f0fc',
@@ -136,19 +156,18 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
     metalness: 0.05,
   });
 
-  // Placed safely outside the rink footprint (|x| > 13.5, |z| > 8.2) & away from lampposts
   const moundPlacements: [number, number, number, number, number][] = [
-    [-18.8, 5.4, 2.6, 0.56, 2.0],
-    [-19.2, -5.8, 2.5, 0.54, 2.1],
-    [19.0, -5.8, 2.7, 0.58, 2.1],
-    [18.8, 5.2, 2.5, 0.52, 1.9],
-    [-0.5, -12.4, 3.6, 0.58, 1.8],
-    [6.6, -12.6, 3.1, 0.56, 1.8],
-    [-7.2, -12.5, 3.1, 0.54, 1.8],
-    [-21.2, -1.2, 3.4, 0.78, 2.5],
-    [21.4, 1.2, 3.3, 0.76, 2.6],
-    [-11.6, 13.8, 3.2, 0.62, 2.2],
-    [11.4, 14.2, 3.4, 0.6, 2.3],
+    [-36.5, 9.5, 3.4, 0.68, 2.5],
+    [-36.8, -10.5, 3.2, 0.64, 2.4],
+    [36.8, -9.8, 3.5, 0.72, 2.6],
+    [36.4, 8.8, 3.2, 0.64, 2.4],
+    [-16.0, -19.8, 4.4, 0.66, 2.2],
+    [16.5, -19.8, 4.2, 0.68, 2.2],
+    [-21.5, 21.8, 4.5, 0.72, 2.6],
+    [22.5, 22.0, 4.4, 0.7, 2.5],
+    [0.0, 22.8, 4.8, 0.68, 2.4],
+    [-39.0, 0.5, 3.8, 0.82, 3.0],
+    [39.2, -0.8, 3.8, 0.8, 3.0],
   ];
 
   const moundInst = new THREE.InstancedMesh(moundGeo, moundMat, moundPlacements.length);

@@ -104,7 +104,7 @@ export function createSkySystem(): SkySystem {
     uMoonDir: { value: moonDir },
   };
 
-  const skyGeo = new THREE.SphereGeometry(260, 48, 32);
+  const skyGeo = new THREE.SphereGeometry(360, 48, 32);
   const skyMat = new THREE.ShaderMaterial({
     vertexShader: SKY_VERTEX,
     fragmentShader: SKY_FRAGMENT,

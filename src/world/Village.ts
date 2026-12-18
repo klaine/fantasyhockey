@@ -554,92 +554,115 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
     }),
   };
 
-  // 7 Stylized Fantasy Lapland Chalets framing the rink square
-  // Deliberately leaves a scenic opening on South-East for the Overview camera
+  // 9 Stylized Fantasy Lapland Chalets framing the expanded 60m x 28m regulation rink square
   const chalets: ChaletSpec[] = [
     // Grand Santa's Workshop / Inn Lodge on the North-East square edge
     {
-      x: 11.5,
-      z: -16.8,
-      rotY: -0.35,
-      width: 8.6,
-      depth: 6.4,
-      wallHeight: 4.3,
-      roofHeight: 3.9,
+      x: 19.5,
+      z: -24.5,
+      rotY: -0.22,
+      width: 9.6,
+      depth: 6.8,
+      wallHeight: 4.5,
+      roofHeight: 4.1,
       wallTint: '#9a6842',
       hasSpire: true,
       hasChimney: true,
     },
     // North-Center Cozy Bakery Cottage
     {
-      x: -3.2,
-      z: -18.2,
-      rotY: 0.08,
-      width: 6.6,
-      depth: 5.4,
-      wallHeight: 3.4,
-      roofHeight: 3.2,
-      wallTint: '#8e3834', // Traditional Nordic red-ochre cabin
+      x: -4.5,
+      z: -25.8,
+      rotY: 0.06,
+      width: 7.2,
+      depth: 5.6,
+      wallHeight: 3.5,
+      roofHeight: 3.3,
+      wallTint: '#8e3834',
       hasChimney: true,
     },
-    // North-West Chalet behind the Christmas Tree
+    // North-West Chalet framing the Christmas Tree
     {
-      x: -23.5,
-      z: -13.5,
-      rotY: 0.68,
-      width: 6.2,
-      depth: 5.2,
-      wallHeight: 3.2,
-      roofHeight: 3.1,
+      x: -22.5,
+      z: -24.0,
+      rotY: 0.34,
+      width: 6.8,
+      depth: 5.4,
+      wallHeight: 3.3,
+      roofHeight: 3.2,
       wallTint: '#8a6244',
       hasChimney: true,
     },
-    // West Timber Tavern facing the west hockey goal
+    // Far-West Timber Tavern facing the west hockey goal
     {
-      x: -22.2,
-      z: 1.5,
+      x: -39.5,
+      z: -4.0,
       rotY: 1.48,
-      width: 7.0,
-      depth: 5.4,
-      wallHeight: 3.5,
-      roofHeight: 3.3,
+      width: 7.6,
+      depth: 5.8,
+      wallHeight: 3.6,
+      roofHeight: 3.4,
       wallTint: '#78563c',
       hasChimney: true,
     },
-    // South-West Toymaker Cottage
+    // West-South Toymaker Cottage
     {
-      x: -16.2,
-      z: 15.8,
-      rotY: 2.38,
-      width: 6.0,
-      depth: 5.0,
-      wallHeight: 3.1,
-      roofHeight: 3.0,
+      x: -36.5,
+      z: 13.5,
+      rotY: 2.05,
+      width: 6.6,
+      depth: 5.2,
+      wallHeight: 3.2,
+      roofHeight: 3.1,
       wallTint: '#94433a',
       hasChimney: true,
     },
-    // East Craft Chalet facing the east hockey goal
+    // South-West Cozy Cabin
     {
-      x: 22.8,
-      z: -4.2,
-      rotY: -1.42,
-      width: 6.4,
-      depth: 5.2,
+      x: -20.0,
+      z: 24.5,
+      rotY: 2.82,
+      width: 6.8,
+      depth: 5.4,
+      wallHeight: 3.2,
+      roofHeight: 3.0,
+      wallTint: '#845a3d',
+      hasChimney: true,
+    },
+    // South-Center Lodge
+    {
+      x: -1.5,
+      z: 25.5,
+      rotY: 3.12,
+      width: 7.2,
+      depth: 5.4,
       wallHeight: 3.3,
       roofHeight: 3.1,
+      wallTint: '#7f583d',
+      hasChimney: true,
+    },
+    // East-North Craft Chalet
+    {
+      x: 38.5,
+      z: -12.0,
+      rotY: -1.18,
+      width: 6.8,
+      depth: 5.4,
+      wallHeight: 3.4,
+      roofHeight: 3.2,
       wallTint: '#8d6546',
       hasChimney: true,
     },
-    // South-Center Cozy Lodge (shifted left to leave a graceful SE vista)
+    // East-Center Chalet facing the east hockey goal
     {
-      x: -2.4,
-      z: 17.8,
-      rotY: 3.08,
-      width: 6.4,
-      depth: 5.2,
-      wallHeight: 3.2,
-      roofHeight: 3.0,
-      wallTint: '#7f583d',
+      x: 40.5,
+      z: 3.5,
+      rotY: -1.62,
+      width: 7.2,
+      depth: 5.6,
+      wallHeight: 3.4,
+      roofHeight: 3.2,
+      wallTint: '#913c36',
       hasChimney: true,
     },
   ];
@@ -663,25 +686,25 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
   // Two Festive Market Stalls (Hot Glögi / Cocoa & Skate Rental)
   const awningTex = createAwningTexture();
   const stallA = buildMarketStall(assets, awningTex, sharedMats);
-  stallA.position.set(17.5, getTerrainHeight(17.5, 8.6), 8.6);
+  stallA.position.set(32.5, getTerrainHeight(32.5, 15.8), 15.8);
   stallA.rotation.y = -2.25;
   group.add(stallA);
 
   const stallB = buildMarketStall(assets, awningTex, sharedMats);
-  stallB.position.set(-15.5, getTerrainHeight(-15.5, 8.2), 8.2);
-  stallB.rotation.y = 2.15;
+  stallB.position.set(-31.5, getTerrainHeight(-31.5, 15.0), 15.0);
+  stallB.rotation.y = 2.18;
   group.add(stallB);
 
   // Two Cheerful Snowmen welcoming visitors to the square
   const sm1 = buildSnowman(sharedMats.snow);
-  sm1.position.set(14.2, getTerrainHeight(14.2, 12.6), 12.6);
+  sm1.position.set(28.2, getTerrainHeight(28.2, 18.8), 18.8);
   sm1.rotation.y = -2.4;
   group.add(sm1);
 
   const sm2 = buildSnowman(sharedMats.snow);
-  sm2.position.set(-14.6, getTerrainHeight(-14.6, -10.8), -10.8);
+  sm2.position.set(-29.2, getTerrainHeight(-29.2, -16.8), -16.8);
   sm2.rotation.y = 0.7;
-  sm2.scale.setScalar(0.88);
+  sm2.scale.setScalar(0.92);
   group.add(sm2);
 
   return { group, chimneyTops, lightAnchors };

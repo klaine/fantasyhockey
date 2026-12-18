@@ -31,13 +31,13 @@ export class Engine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#040814');
-    this.scene.fog = new THREE.FogExp2('#081326', 0.0082);
+    this.scene.fog = new THREE.FogExp2('#081326', 0.0052);
 
     this.camera = new THREE.PerspectiveCamera(
-      46,
+      48,
       window.innerWidth / window.innerHeight,
-      0.2,
-      460
+      0.25,
+      650
     );
 
     const renderTarget = new THREE.WebGLRenderTarget(

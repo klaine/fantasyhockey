@@ -176,17 +176,20 @@ export function createDecorations(
     roughness: 0.2,
   });
 
-  // 1. Ornate Nordic Lampposts framing the square walkways
+  // 1. Ornate Nordic Lampposts framing the expanded 60m x 28m square walkways
   const lampCoords: [number, number][] = [
-    [-15.2, -3.4],
-    [-15.2, 3.6],
-    [15.4, -3.4],
-    [15.4, 3.6],
-    [-8.5, 11.6],
-    [8.5, 11.6],
-    [0.0, 12.2],
-    [10.2, -11.8],
-    [-10.2, -11.8],
+    [-33.2, -5.8], // 0: West-North
+    [-33.2, 5.8], // 1: West-South
+    [33.2, -5.8], // 2: East-North
+    [33.2, 5.8], // 3: East-South
+    [-22.0, 18.2], // 4: South-West
+    [-7.5, 18.8], // 5: South-Center-W
+    [7.5, 18.8], // 6: South-Center-E
+    [22.0, 18.2], // 7: South-East
+    [23.0, -18.2], // 8: North-East
+    [10.5, -18.8], // 9: North-Center-E
+    [-10.5, -18.8], // 10: North-Center-W
+    [-23.5, -18.2], // 11: North-West
   ];
 
   const lampAnchors: THREE.Vector3[] = [];
@@ -200,9 +203,9 @@ export function createDecorations(
 
   // 2. Glowing Wood-Fire Braziers on the Square
   const brazierCoords: [number, number][] = [
-    [14.8, 9.8],
-    [-14.6, 9.6],
-    [14.5, -10.5],
+    [31.0, 17.5],
+    [-30.5, 17.2],
+    [29.5, -18.2],
   ];
   brazierCoords.forEach(([bx, bz], idx) => {
     const built = buildBrazier(assets, ironMat, stoneMat);
@@ -213,27 +216,33 @@ export function createDecorations(
     animatedFlames.push({ flame: built.flameMesh, halo: built.halo, seed: idx * 2.1 });
   });
 
-  // 3. Catenary Festive Fairy Light Strands strung across the square
+  // 3. Catenary Festive Fairy Light Strands strung across the expanded square
   const wirePairs: [THREE.Vector3, THREE.Vector3][] = [
     // Perimeter ring connecting lampposts around the square
     [lampAnchors[0], lampAnchors[1]],
     [lampAnchors[1], lampAnchors[4]],
-    [lampAnchors[4], lampAnchors[6]],
-    [lampAnchors[6], lampAnchors[5]],
-    [lampAnchors[5], lampAnchors[3]],
+    [lampAnchors[4], lampAnchors[5]],
+    [lampAnchors[5], lampAnchors[6]],
+    [lampAnchors[6], lampAnchors[7]],
+    [lampAnchors[7], lampAnchors[3]],
     [lampAnchors[3], lampAnchors[2]],
-    [lampAnchors[2], lampAnchors[7]],
-    [lampAnchors[7], lampAnchors[8]],
-    [lampAnchors[8], lampAnchors[0]],
+    [lampAnchors[2], lampAnchors[8]],
+    [lampAnchors[8], lampAnchors[9]],
+    [lampAnchors[9], lampAnchors[10]],
+    [lampAnchors[10], lampAnchors[11]],
+    [lampAnchors[11], lampAnchors[0]],
     // Cross-strands tying chalets into the lamppost network
-    ...(villageLightAnchors.length >= 6
+    ...(villageLightAnchors.length >= 9
       ? ([
-          [villageLightAnchors[0], lampAnchors[7]],
-          [villageLightAnchors[1], lampAnchors[8]],
+          [villageLightAnchors[0], lampAnchors[8]],
+          [villageLightAnchors[1], lampAnchors[10]],
+          [villageLightAnchors[2], lampAnchors[11]],
           [villageLightAnchors[3], lampAnchors[0]],
-          [villageLightAnchors[4], lampAnchors[4]],
-          [villageLightAnchors[5], lampAnchors[2]],
-          [villageLightAnchors[6], lampAnchors[6]],
+          [villageLightAnchors[4], lampAnchors[1]],
+          [villageLightAnchors[5], lampAnchors[4]],
+          [villageLightAnchors[6], lampAnchors[5]],
+          [villageLightAnchors[7], lampAnchors[2]],
+          [villageLightAnchors[8], lampAnchors[3]],
         ] as [THREE.Vector3, THREE.Vector3][])
       : []),
   ];

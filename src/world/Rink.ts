@@ -81,7 +81,6 @@ function createNetTexture(): THREE.CanvasTexture {
   ctx.strokeStyle = 'rgba(235, 244, 255, 0.85)';
   ctx.lineWidth = 4;
 
-  // Crisp hockey net diamond mesh
   for (let i = -size; i <= size * 2; i += 22) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
@@ -109,18 +108,15 @@ function createScoreboardTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#121928';
   ctx.fillRect(0, 0, 512, 256);
 
-  // Brass ornate inner border
   ctx.strokeStyle = '#c8923e';
   ctx.lineWidth = 8;
   ctx.strokeRect(10, 10, 492, 236);
 
-  // Header
   ctx.fillStyle = '#f8e6bd';
   ctx.font = 'bold 26px Georgia, serif';
   ctx.textAlign = 'center';
   ctx.fillText('KORVATUNTURI CLASSIC', 256, 48);
 
-  // Period clock box
   ctx.fillStyle = '#090d16';
   ctx.fillRect(184, 64, 144, 58);
   ctx.strokeStyle = '#53739e';
@@ -130,7 +126,6 @@ function createScoreboardTexture(): THREE.CanvasTexture {
   ctx.font = 'bold 38px monospace';
   ctx.fillText('08:24', 256, 105);
 
-  // Home & Guest scores
   ctx.fillStyle = '#8ef5d0';
   ctx.font = 'bold 22px sans-serif';
   ctx.fillText('ELVES', 102, 148);
@@ -156,11 +151,15 @@ function createScoreboardTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * Regulation IIHF / NHL Ice Hockey Goal:
+ * 1.83 m (6 ft) mouth width × 1.22 m (4 ft) height × 1.12 m (44 in) depth
+ */
 function buildHockeyGoal(netTex: THREE.CanvasTexture): THREE.Group {
   const goal = new THREE.Group();
-  const w = 1.88; // goal mouth width (Z)
-  const h = 1.24; // crossbar height (Y)
-  const depth = 1.05; // back depth (X)
+  const w = 1.83;
+  const h = 1.22;
+  const depth = 1.12;
 
   const pipeMat = new THREE.MeshStandardMaterial({
     color: '#c82430',
@@ -183,7 +182,6 @@ function buildHockeyGoal(netTex: THREE.CanvasTexture): THREE.Group {
   crossbar.position.set(0, h, 0);
   crossbar.castShadow = true;
 
-  // Curved top and bottom back frame bars
   const makeArchTube = (y: number, d: number, radius = 0.028) => {
     const curve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, y, -w / 2),
@@ -212,7 +210,6 @@ function buildHockeyGoal(netTex: THREE.CanvasTexture): THREE.Group {
     pipeMat
   );
 
-  // Draped netting shell
   const netMat = new THREE.MeshStandardMaterial({
     map: netTex,
     alphaMap: netTex,
@@ -224,7 +221,6 @@ function buildHockeyGoal(netTex: THREE.CanvasTexture): THREE.Group {
     depthWrite: false,
   });
 
-  // Back wall curved mesh
   const netPts: THREE.Vector2[] = [
     new THREE.Vector2(0, -w / 2),
     new THREE.Vector2(-depth * 0.72, -w * 0.46),
@@ -235,7 +231,6 @@ function buildHockeyGoal(netTex: THREE.CanvasTexture): THREE.Group {
   const backNetGeo = buildExtrudedWallAlongPoints(netPts, 0.04, h - 0.06, false, false);
   const backNet = new THREE.Mesh(backNetGeo, netMat);
 
-  // Top roof netting
   const roofNetGeo = new THREE.PlaneGeometry(depth * 0.75, w * 0.95);
   roofNetGeo.rotateX(-Math.PI / 2);
   const roofNet = new THREE.Mesh(roofNetGeo, netMat);
@@ -250,12 +245,12 @@ function buildHockeyStick(): THREE.Group {
   const woodMat = new THREE.MeshStandardMaterial({ color: '#a8713e', roughness: 0.65 });
   const tapeMat = new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.85 });
 
-  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.032, 1.48, 0.02), woodMat);
-  shaft.position.y = 0.74;
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.032, 1.52, 0.02), woodMat);
+  shaft.position.y = 0.76;
   shaft.castShadow = true;
 
   const grip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.16, 0.024), tapeMat);
-  grip.position.y = 1.4;
+  grip.position.y = 1.44;
 
   const blade = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.065, 0.016), tapeMat);
   blade.position.set(0.12, 0.035, 0.012);
@@ -285,7 +280,7 @@ function buildFloodlightTower(assets: AssetFactory): THREE.Group {
   const bulbMat = new THREE.MeshStandardMaterial({
     color: '#fff5d6',
     emissive: '#ffbf63',
-    emissiveIntensity: 3.4,
+    emissiveIntensity: 3.2,
     roughness: 0.15,
   });
   const snowMat = new THREE.MeshStandardMaterial({
@@ -293,46 +288,44 @@ function buildFloodlightTower(assets: AssetFactory): THREE.Group {
     roughness: 0.72,
   });
 
-  // Stone base plinth
   const plinth = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.32, 0.42, 0.55, 8),
+    new THREE.CylinderGeometry(0.36, 0.48, 0.6, 8),
     new THREE.MeshStandardMaterial({
       map: assets.textures.stoneColor,
       roughness: 0.9,
     })
   );
-  plinth.position.y = 0.275;
+  plinth.position.y = 0.3;
   plinth.castShadow = true;
   plinth.receiveShadow = true;
   tower.add(plinth);
 
-  // Main sturdy timber post
-  const poleH = 7.4;
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, poleH, 10), poleMat);
+  // Tall stadium-proportioned Nordic timber pole (9.6m tall for a 60m rink)
+  const poleH = 9.6;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.24, poleH, 10), poleMat);
   pole.position.y = poleH / 2 + 0.35;
   pole.castShadow = true;
   tower.add(pole);
 
-  // Decorative Nordic wooden cross-brace & snow-topped cap
-  const crossArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 1.55), poleMat);
-  crossArm.position.set(0.12, poleH - 0.1, 0);
+  // Crossbar, angled lamp hoods, lenses, and halos built facing local +Z so tower.lookAt() aims them cleanly onto the ice
+  const crossArm = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.22, 0.2), poleMat);
+  crossArm.position.set(0, poleH - 0.1, 0.14);
   crossArm.castShadow = true;
   tower.add(crossArm);
 
-  const armSnow = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.09, 1.58), snowMat);
-  armSnow.position.set(0.12, poleH + 0.02, 0);
+  const armSnow = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.1, 0.24), snowMat);
+  armSnow.position.set(0, poleH + 0.04, 0.14);
   tower.add(armSnow);
 
-  // Dual angled vintage stadium lamp housings
-  for (const dz of [-0.48, 0.48]) {
+  for (const dx of [-0.62, 0.62]) {
     const housing = new THREE.Group();
-    housing.position.set(0.32, poleH - 0.22, dz);
-    housing.rotation.z = -0.58;
+    housing.position.set(dx, poleH - 0.22, 0.38);
+    // Positive X rotation tilts local +Z downward toward the ice surface
+    housing.rotation.x = 0.54;
 
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.42), ironMat);
-    const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.3), bulbMat);
-    lens.rotation.y = Math.PI / 2;
-    lens.position.x = 0.185;
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.28, 0.42), ironMat);
+    const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.34), bulbMat);
+    lens.position.z = 0.215;
 
     const halo = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -344,8 +337,8 @@ function buildFloodlightTower(assets: AssetFactory): THREE.Group {
         depthWrite: false,
       })
     );
-    halo.position.set(0.35, -0.04, 0);
-    halo.scale.set(2.8, 2.8, 1);
+    halo.position.set(0, -0.04, 0.4);
+    halo.scale.set(3.4, 3.4, 1);
 
     housing.add(hood, lens, halo);
     tower.add(housing);
@@ -356,20 +349,22 @@ function buildFloodlightTower(assets: AssetFactory): THREE.Group {
 
 export function createHockeyRink(assets: AssetFactory): THREE.Group {
   const group = new THREE.Group();
-  const { length, width, cornerRadius, boardHeight, glassHeight, iceY } = RINK_DIMENSIONS;
+  const { length, width, cornerRadius, goalLineOffset, boardHeight, glassHeight, iceY } =
+    RINK_DIMENSIONS;
+  const hw = length / 2;
+  const hh = width / 2;
 
-  // 1. Base Ice Layer with Painted Markings (embedded visually below the clearcoat ice)
+  // 1. Base Ice Layer with Exact Regulation Markings
   const iceShape = createRoundedRectShape(length, width, cornerRadius);
-  const baseIceGeo = new THREE.ShapeGeometry(iceShape, 20);
+  const baseIceGeo = new THREE.ShapeGeometry(iceShape, 28);
   baseIceGeo.rotateX(-Math.PI / 2);
 
-  // Normalize UVs cleanly across the exact rink bounding box [-length/2..length/2, -width/2..width/2]
   const posAttr = baseIceGeo.attributes.position;
   const uvAttr = baseIceGeo.attributes.uv;
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
     const z = posAttr.getZ(i);
-    uvAttr.setXY(i, (x + length / 2) / length, 1 - (z + width / 2) / width);
+    uvAttr.setXY(i, (x + hw) / length, 1 - (z + hh) / width);
   }
 
   const baseIceMat = new THREE.MeshStandardMaterial({
@@ -378,7 +373,7 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
     metalness: 0.08,
   });
   const baseIceMesh = new THREE.Mesh(baseIceGeo, baseIceMat);
-  baseIceMesh.position.y = iceY - 0.03;
+  baseIceMesh.position.y = iceY - 0.04;
   baseIceMesh.receiveShadow = true;
   group.add(baseIceMesh);
 
@@ -386,7 +381,7 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   const topIceGeo = baseIceGeo.clone();
   const topIceMat = new THREE.MeshPhysicalMaterial({
     color: '#d8f0ff',
-    roughness: 0.24,
+    roughness: 0.22,
     roughnessMap: assets.textures.iceScratchRoughness,
     bumpMap: assets.textures.iceScratchBump,
     bumpScale: 0.025,
@@ -395,24 +390,24 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
     clearcoatRoughness: 0.14,
     reflectivity: 0.96,
     transparent: true,
-    opacity: 0.46,
+    opacity: 0.38,
+    depthWrite: false,
   });
   const topIceMesh = new THREE.Mesh(topIceGeo, topIceMat);
   topIceMesh.position.y = iceY;
   topIceMesh.receiveShadow = true;
   group.add(topIceMesh);
 
-  // 3. Continuous Rounded Dasher Boards (inner white scuffed wall + outer rustic timber cladding + top rail)
-  const boardThickness = 0.24;
-  const innerPoints = iceShape.getSpacedPoints(88);
+  // 3. Continuous Rounded Dasher Boards (regulation 1.07m height, 8.5m corner radius)
+  const boardThickness = 0.26;
+  const innerPoints = iceShape.getSpacedPoints(140);
   const outerShape = createRoundedRectShape(
     length + boardThickness * 2,
     width + boardThickness * 2,
     cornerRadius + boardThickness
   );
-  const outerPoints = outerShape.getSpacedPoints(88);
+  const outerPoints = outerShape.getSpacedPoints(140);
 
-  // Inner white scuffed rink boards
   const innerWallGeo = buildExtrudedWallAlongPoints(innerPoints, 0.02, boardHeight, true, true);
   const innerBoardMat = new THREE.MeshStandardMaterial({
     map: assets.textures.boardWoodColor,
@@ -424,7 +419,6 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   innerWallMesh.receiveShadow = true;
   group.add(innerWallMesh);
 
-  // Outer Nordic spruce plank cladding
   const outerWallGeo = buildExtrudedWallAlongPoints(outerPoints, 0.0, boardHeight, true, false);
   const outerBoardMat = new THREE.MeshStandardMaterial({
     map: assets.textures.timberColor,
@@ -438,7 +432,6 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   outerWallMesh.receiveShadow = true;
   group.add(outerWallMesh);
 
-  // Top dasher cap rail (extruded flat ribbon ring)
   const capShape = createRoundedRectShape(
     length + boardThickness * 2.15,
     width + boardThickness * 2.15,
@@ -458,13 +451,13 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   capMesh.receiveShadow = true;
   group.add(capMesh);
 
-  // 4. Festive Pine Garland & Warm Fairy Lights wrapped around exterior boards
+  // 4. Festive Pine Garland & Mini Warm Fairy Lights draped around the 160m exterior boards
   const garlandPoints3D = outerPoints.map((p, i) => {
-    const sag = Math.abs(Math.sin(i * 0.45)) * 0.14;
-    return new THREE.Vector3(p.x * 1.008, boardHeight - 0.18 - sag, p.y * 1.008);
+    const sag = Math.abs(Math.sin(i * 0.42)) * 0.14;
+    return new THREE.Vector3(p.x * 1.004, boardHeight - 0.16 - sag, p.y * 1.008);
   });
   const garlandCurve = new THREE.CatmullRomCurve3(garlandPoints3D, true);
-  const garlandGeo = new THREE.TubeGeometry(garlandCurve, 132, 0.085, 7, true);
+  const garlandGeo = new THREE.TubeGeometry(garlandCurve, 220, 0.085, 7, true);
   const garlandMat = new THREE.MeshStandardMaterial({
     color: '#1b472b',
     roughness: 0.92,
@@ -473,9 +466,8 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   garlandMesh.castShadow = true;
   group.add(garlandMesh);
 
-  // Instanced miniature warm bulbs embedded along the rink garland
-  const bulbCount = 96;
-  const bulbGeo = new THREE.SphereGeometry(0.042, 6, 6);
+  const bulbCount = 176;
+  const bulbGeo = new THREE.SphereGeometry(0.048, 6, 6);
   const bulbMat = new THREE.MeshStandardMaterial({
     color: '#fff4cf',
     emissive: '#ffb84d',
@@ -487,7 +479,7 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   for (let i = 0; i < bulbCount; i++) {
     const pt = garlandCurve.getPointAt(i / bulbCount);
     const outDir = new THREE.Vector3(pt.x, 0, pt.z).normalize();
-    dummy.position.copy(pt).addScaledVector(outDir, 0.075);
+    dummy.position.copy(pt).addScaledVector(outDir, 0.08);
     dummy.scale.setScalar(0.85 + (i % 3) * 0.14);
     dummy.updateMatrix();
     bulbInst.setMatrixAt(i, dummy.matrix);
@@ -495,14 +487,14 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   bulbInst.instanceMatrix.needsUpdate = true;
   group.add(bulbInst);
 
-  // 5. End-Zone Protective Acrylic Glass & Stanchions (at East & West ends)
+  // 5. Regulation End-Zone Protective Glass & Stanchions wrapping smoothly around both 8.5m curved ends
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: '#cbe8ff',
     roughness: 0.14,
     metalness: 0.05,
     transmission: 0.55,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.3,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -511,53 +503,53 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
     roughness: 0.42,
     metalness: 0.72,
   });
-  const stanchionGeo = new THREE.BoxGeometry(0.06, glassHeight + 0.08, 0.06);
+  const stanchionGeo = new THREE.BoxGeometry(0.065, glassHeight + 0.08, 0.065);
 
-  // Extract the two end-zone arcs (|x| >= 6.8)
   const buildEndGlass = (sign: 1 | -1) => {
     const endPts: THREE.Vector2[] = [];
-    const total = innerPoints.length;
-    // Sample monotonically along the end arc
-    for (let i = 0; i <= 32; i++) {
-      const t = i / 32; // -1 to +1 along Z
-      const angle = (t - 0.5) * Math.PI;
-      const hw = length / 2;
-      const hh = width / 2;
-      const r = cornerRadius;
-      let px: number;
-      let pz: number;
-      if (Math.abs(angle) < Math.PI * 0.25) {
-        // Straight end boards
-        px = sign * (hw + 0.08);
-        pz = Math.tan(angle) * (hh - r);
-      } else {
-        // Rounded corner into side wall
-        const zSign = angle > 0 ? 1 : -1;
-        const cornerT = (Math.abs(angle) - Math.PI * 0.25) / (Math.PI * 0.25);
-        const cornerA = cornerT * (Math.PI * 0.5);
-        px = sign * (hw - r + Math.cos(cornerA) * (r + 0.08));
-        pz = zSign * (hh - r + Math.sin(cornerA) * (r + 0.08));
-      }
+    const r = cornerRadius + 0.1;
+    const straightHalfZ = hh - cornerRadius; // 5.5m
+    const cornerCenterX = sign * (hw - cornerRadius); // ±21.5m
+
+    // Build exact smooth arc: south corner -> straight end wall -> north corner
+    const cornerSteps = 14;
+    // South rounded corner (from side wall to end wall)
+    for (let i = 0; i <= cornerSteps; i++) {
+      const a = (i / cornerSteps) * (Math.PI / 2); // 0 = side wall (z=+hh), PI/2 = end wall (x=±hw)
+      const px = cornerCenterX + sign * Math.sin(a) * r;
+      const pz = straightHalfZ + Math.cos(a) * r;
       endPts.push(new THREE.Vector2(px, pz));
     }
-    void total;
+    // Straight end boards behind the goal
+    const endSteps = 8;
+    for (let i = 1; i < endSteps; i++) {
+      const t = i / endSteps;
+      const pz = THREE.MathUtils.lerp(straightHalfZ, -straightHalfZ, t);
+      endPts.push(new THREE.Vector2(sign * (hw + 0.1), pz));
+    }
+    // North rounded corner (from end wall to side wall)
+    for (let i = 0; i <= cornerSteps; i++) {
+      const a = (i / cornerSteps) * (Math.PI / 2);
+      const px = cornerCenterX + sign * Math.cos(a) * r;
+      const pz = -straightHalfZ - Math.sin(a) * r;
+      endPts.push(new THREE.Vector2(px, pz));
+    }
 
     const glassGeo = buildExtrudedWallAlongPoints(
       endPts,
       boardHeight + 0.06,
       boardHeight + 0.06 + glassHeight,
       false,
-      sign < 0
+      sign > 0
     );
     const glassMesh = new THREE.Mesh(glassGeo, glassMat);
     group.add(glassMesh);
 
-    // Stanchion posts spaced cleanly along the glass
-    for (let i = 0; i < endPts.length; i += 4) {
+    for (let i = 0; i < endPts.length; i += 3) {
       const pt = endPts[i];
       const post = new THREE.Mesh(stanchionGeo, stanchionMat);
       post.position.set(pt.x, boardHeight + 0.06 + glassHeight / 2, pt.y);
-      post.lookAt(0, post.position.y, 0);
+      post.lookAt(cornerCenterX, post.position.y, 0);
       group.add(post);
     }
   };
@@ -565,33 +557,37 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   buildEndGlass(1);
   buildEndGlass(-1);
 
-  // 6. Two Detailed Ice Hockey Goals
+  // 6. Two Regulation Hockey Goals seated EXACTLY on the 4.0m goal lines (x = ±26.0m)
   const netTex = createNetTexture();
+  const goalLineX = hw - goalLineOffset;
+
   const westGoal = buildHockeyGoal(netTex);
-  westGoal.position.set(-10.1, iceY, 0);
+  westGoal.position.set(-goalLineX, iceY, 0);
   group.add(westGoal);
 
   const eastGoal = buildHockeyGoal(netTex);
-  eastGoal.position.set(10.1, iceY, 0);
+  eastGoal.position.set(goalLineX, iceY, 0);
   eastGoal.rotation.y = Math.PI;
   group.add(eastGoal);
 
-  // 7. Four Rustic Timber Floodlight Towers at Rink Corners
-  const towerPositions: [number, number][] = [
-    [-11.8, -7.8],
-    [11.8, -7.8],
-    [-11.8, 7.8],
-    [11.8, 7.8],
+  // 7. Six Stadium-Spaced Timber Floodlight Towers along the North & South Rink Sides
+  const towerConfigs: { pos: [number, number]; aimX: number }[] = [
+    { pos: [-21.5, -15.4], aimX: -17.5 },
+    { pos: [0.0, -15.8], aimX: 0.0 },
+    { pos: [21.5, -15.4], aimX: 17.5 },
+    { pos: [-21.5, 15.4], aimX: -17.5 },
+    { pos: [0.0, 15.8], aimX: 0.0 },
+    { pos: [21.5, 15.4], aimX: 17.5 },
   ];
-  for (const [tx, tz] of towerPositions) {
+  for (const { pos: [tx, tz], aimX } of towerConfigs) {
     const tower = buildFloodlightTower(assets);
     tower.position.set(tx, 0, tz);
-    // Point light hoods directly toward center of the ice
-    tower.rotation.y = Math.atan2(-tz, -tx);
+    // Aim local +Z directly inward toward each tower's zone on the ice
+    tower.lookAt(aimX, 0, 0);
     group.add(tower);
   }
 
-  // 8. Covered Wooden Player Benches + Rustic Scoreboard along North Rinkside
+  // 8. Regulation-Scale Covered Wooden Player Benches + Rustic Scoreboard along North Rinkside
   const timberMat = new THREE.MeshStandardMaterial({
     map: assets.textures.timberColor,
     bumpMap: assets.textures.timberBump,
@@ -607,57 +603,56 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
     roughness: 0.68,
   });
 
-  for (const sideX of [-4.2, 4.2]) {
+  // Two 9.0m covered player benches flanking center ice on the north side
+  for (const sideX of [-8.8, 8.8]) {
     const benchGroup = new THREE.Group();
-    benchGroup.position.set(sideX, 0, -8.55);
+    benchGroup.position.set(sideX, 0, -hh - 1.35);
 
-    // Back wall & seat
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.2, 0.16), timberMat);
-    backWall.position.set(0, 1.1, -0.62);
+    const benchW = 9.0;
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(benchW, 2.25, 0.18), timberMat);
+    backWall.position.set(0, 1.12, -0.75);
     backWall.castShadow = true;
     backWall.receiveShadow = true;
 
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.1, 0.45), timberMat);
-    seat.position.set(0, 0.48, -0.25);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(benchW - 0.3, 0.12, 0.5), timberMat);
+    seat.position.set(0, 0.48, -0.32);
 
-    // Side posts
-    for (const px of [-2.05, 2.05]) {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.35, 0.14), timberMat);
-      p.position.set(px, 1.18, 0.45);
+    for (const px of [-benchW / 2 + 0.2, 0, benchW / 2 - 0.2]) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.15, 2.4, 0.15), timberMat);
+      p.position.set(px, 1.2, 0.55);
       p.castShadow = true;
       benchGroup.add(p);
     }
 
-    // Sloped roof + thick snow pillow
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.14, 1.65), timberMat);
-    roof.position.set(0, 2.42, -0.05);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(benchW + 0.5, 0.15, 1.85), timberMat);
+    roof.position.set(0, 2.48, -0.08);
     roof.rotation.x = -0.18;
     roof.castShadow = true;
 
-    const roofSnow = new THREE.Mesh(new THREE.BoxGeometry(4.85, 0.22, 1.72), snowRoofMat);
-    roofSnow.position.set(0, 2.57, -0.05);
+    const roofSnow = new THREE.Mesh(new THREE.BoxGeometry(benchW + 0.6, 0.24, 1.92), snowRoofMat);
+    roofSnow.position.set(0, 2.65, -0.08);
     roofSnow.rotation.x = -0.18;
 
     benchGroup.add(backWall, seat, roof, roofSnow);
     group.add(benchGroup);
   }
 
-  // Rustic Fantasy Lapland Scoreboard between the benches
+  // Grand Rustic Fantasy Lapland Scoreboard centered between the two benches
   const sbGroup = new THREE.Group();
-  sbGroup.position.set(0, 0, -8.75);
-  for (const px of [-1.45, 1.45]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 4.6, 8), timberMat);
-    post.position.set(px, 2.3, 0);
+  sbGroup.position.set(0, 0, -hh - 1.7);
+  for (const px of [-2.2, 2.2]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 5.8, 8), timberMat);
+    post.position.set(px, 2.9, 0);
     post.castShadow = true;
     sbGroup.add(post);
   }
-  const sbFrame = new THREE.Mesh(new THREE.BoxGeometry(3.55, 1.85, 0.28), timberMat);
-  sbFrame.position.set(0, 3.35, 0);
+  const sbFrame = new THREE.Mesh(new THREE.BoxGeometry(5.2, 2.6, 0.34), timberMat);
+  sbFrame.position.set(0, 4.25, 0);
   sbFrame.castShadow = true;
 
   const sbTex = createScoreboardTexture();
   const sbFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.25, 1.58),
+    new THREE.PlaneGeometry(4.8, 2.25),
     new THREE.MeshStandardMaterial({
       map: sbTex,
       emissiveMap: sbTex,
@@ -666,28 +661,28 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
       roughness: 0.3,
     })
   );
-  sbFace.position.set(0, 3.35, 0.15);
+  sbFace.position.set(0, 4.25, 0.18);
 
-  // Snow-capped peaked mini gable roof over the scoreboard
-  const sbRoofL = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.72), snowRoofMat);
-  sbRoofL.position.set(-0.92, 4.54, 0);
+  const sbRoofL = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.16, 0.92), snowRoofMat);
+  sbRoofL.position.set(-1.32, 5.9, 0);
   sbRoofL.rotation.z = 0.28;
-  const sbRoofR = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.72), snowRoofMat);
-  sbRoofR.position.set(0.92, 4.54, 0);
+  const sbRoofR = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.16, 0.92), snowRoofMat);
+  sbRoofR.position.set(1.32, 5.9, 0);
   sbRoofR.rotation.z = -0.28;
 
   sbGroup.add(sbFrame, sbFace, sbRoofL, sbRoofR);
   group.add(sbGroup);
 
-  // 9. On-Ice Props: Pucks & Leaned Hockey Sticks
+  // 9. On-Ice Props: Pucks & Leaned Hockey Sticks scaled cleanly to the 60m rink
   const puckGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.025, 12);
   const puckMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.45 });
   const puckCoords: [number, number][] = [
-    [0.12, -0.05],
-    [-6.2, 2.4],
-    [-8.4, -0.8],
-    [7.5, 1.9],
-    [9.1, -0.6],
+    [0.0, 0.0],
+    [-20.0, 7.0],
+    [-22.5, -1.2],
+    [20.0, -7.0],
+    [23.2, 0.9],
+    [5.64, 7.0],
   ];
   for (const [px, pz] of puckCoords) {
     const puck = new THREE.Mesh(puckGeo, puckMat);
@@ -695,19 +690,18 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
     group.add(puck);
   }
 
-  // Hockey sticks leaned casually against boards & benches
   const stick1 = buildHockeyStick();
-  stick1.position.set(-3.1, iceY, -7.2);
+  stick1.position.set(-6.4, iceY, -hh + 0.28);
   stick1.rotation.set(-0.22, 0.4, 0.14);
   group.add(stick1);
 
   const stick2 = buildHockeyStick();
-  stick2.position.set(-2.65, iceY, -7.15);
+  stick2.position.set(-5.8, iceY, -hh + 0.32);
   stick2.rotation.set(-0.26, -0.35, -0.18);
   group.add(stick2);
 
   const stick3 = buildHockeyStick();
-  stick3.position.set(5.4, iceY, 7.12);
+  stick3.position.set(11.4, iceY, hh - 0.3);
   stick3.rotation.set(0.24, 2.6, 0.12);
   group.add(stick3);
 

@@ -9,9 +9,10 @@ export interface ChristmasTreeSystem {
 
 export function createChristmasTree(assets: AssetFactory): ChristmasTreeSystem {
   const group = new THREE.Group();
-  const tx = -17.6;
-  const tz = -9.6;
+  const tx = -34.0;
+  const tz = -17.5;
   group.position.set(tx, getTerrainHeight(tx, tz), tz);
+  group.scale.setScalar(1.22);
 
   // 1. Thick Spruce Trunk & Stone Ring Planter
   const planter = new THREE.Mesh(

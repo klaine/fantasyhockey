@@ -55,38 +55,54 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
   overview: {
     id: 'overview',
     label: 'Village Overview',
-    position: new THREE.Vector3(26.5, 12.2, 29.0),
-    target: new THREE.Vector3(-1.5, 4.6, -4.5),
+    position: new THREE.Vector3(44.0, 21.0, 48.0),
+    target: new THREE.Vector3(-1.5, 4.5, -5.0),
     fov: 48,
   },
   rinkside: {
     id: 'rinkside',
     label: 'Rinkside Ice',
-    position: new THREE.Vector3(11.4, 2.45, 5.4),
-    target: new THREE.Vector3(-8.2, 2.35, -3.4),
+    position: new THREE.Vector3(28.8, 3.05, 8.6),
+    target: new THREE.Vector3(-18.0, 2.2, -1.5),
     fov: 52,
   },
   square: {
     id: 'square',
     label: 'Market Square',
-    position: new THREE.Vector3(22.0, 3.6, 15.6),
-    target: new THREE.Vector3(-3.5, 3.4, -3.5),
-    fov: 49,
+    position: new THREE.Vector3(36.5, 5.2, 27.5),
+    target: new THREE.Vector3(-5.0, 3.8, -4.5),
+    fov: 50,
   },
   aurora: {
     id: 'aurora',
     label: 'Aurora Vista',
-    position: new THREE.Vector3(11.5, 5.2, 24.0),
-    target: new THREE.Vector3(-2.5, 13.5, -26.0),
+    position: new THREE.Vector3(19.0, 6.8, 38.5),
+    target: new THREE.Vector3(-3.0, 19.5, -46.0),
     fov: 54,
   },
 };
 
+/**
+ * Real regulation IIHF / Finnish Liiga ice hockey rink dimensions (1 unit = 1 meter):
+ * - 60.0 m length × 28.0 m width (modern IIHF / Liiga standard)
+ * - 8.5 m corner radius
+ * - 4.0 m behind each goal line (goal lines at x = ±26.0 m)
+ * - 22.86 m from end boards to blue lines (blue lines at x = ±7.14 m, neutral zone 14.28 m)
+ * - 4.5 m faceoff circle radius, 1.80 m goal crease radius
+ * - 1.07 m dasher board height, 2.1 m protective end glass
+ */
 export const RINK_DIMENSIONS = {
-  length: 26, // X axis (-13 to +13)
-  width: 15, // Z axis (-7.5 to +7.5)
-  cornerRadius: 3.6,
-  boardHeight: 1.15,
-  glassHeight: 1.25,
-  iceY: 0.08,
+  length: 60.0,
+  width: 28.0,
+  cornerRadius: 8.5,
+  goalLineOffset: 4.0, // from end boards -> goal line at ±26.0m
+  blueLineFromEnd: 22.86, // from end boards -> blue line at ±7.14m
+  faceoffCircleRadius: 4.5,
+  faceoffDotFromGoal: 6.0, // x = ±20.0m
+  faceoffDotOffsetZ: 7.0, // z = ±7.0m
+  neutralDotFromBlue: 1.5, // x = ±5.64m
+  creaseRadius: 1.8,
+  boardHeight: 1.07,
+  glassHeight: 2.1,
+  iceY: 0.14,
 };

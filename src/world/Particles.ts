@@ -75,10 +75,11 @@ export function createParticleSystems(
 ): ParticleSystems {
   const group = new THREE.Group();
 
-  // 1. GPU-Driven Winter Snowfall
-  const maxSnowCount = 2600;
-  const volumeW = 84;
-  const volumeH = 34;
+  // 1. GPU-Driven Winter Snowfall covering the full 60m regulation rink & square
+  const maxSnowCount = 3400;
+  const volumeW = 136;
+  const volumeD = 104;
+  const volumeH = 44;
 
   const snowPositions = new Float32Array(maxSnowCount * 3);
   const snowScales = new Float32Array(maxSnowCount);
@@ -88,7 +89,7 @@ export function createParticleSystems(
   for (let i = 0; i < maxSnowCount; i++) {
     snowPositions[i * 3] = (Math.random() - 0.5) * volumeW;
     snowPositions[i * 3 + 1] = Math.random() * volumeH;
-    snowPositions[i * 3 + 2] = (Math.random() - 0.5) * volumeW;
+    snowPositions[i * 3 + 2] = (Math.random() - 0.5) * volumeD;
     snowScales[i] = 0.75 + Math.random() * 1.45;
     snowSpeeds[i] = 1.15 + Math.random() * 1.65;
     snowPhases[i] = Math.random() * Math.PI * 2;

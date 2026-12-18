@@ -27,8 +27,8 @@ export class CameraRig {
     this.controls.rotateSpeed = 0.65;
     this.controls.panSpeed = 0.65;
     this.controls.zoomSpeed = 0.85;
-    this.controls.minDistance = 6.5;
-    this.controls.maxDistance = 66;
+    this.controls.minDistance = 8.0;
+    this.controls.maxDistance = 122;
     this.controls.minPolarAngle = 0.14;
     this.controls.maxPolarAngle = Math.PI * 0.485;
     this.controls.autoRotateSpeed = 0.42;
@@ -94,9 +94,9 @@ export class CameraRig {
     }
 
     // Clamp target within the village square so panning never drifts underground or outside fells
-    this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -30, 30);
-    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -58, 30);
-    this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.5, 28);
+    this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -52, 52);
+    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -76, 48);
+    this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.5, 34);
 
     // Keep camera safely above snow
     if (this.camera.position.y < 1.3) {

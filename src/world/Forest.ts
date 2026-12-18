@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { AssetFactory } from '../core/AssetFactory';
-import { getTerrainHeight } from './Terrain';
+import { getSquareNormalizedRadius, getTerrainHeight } from './Terrain';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -17,36 +17,30 @@ export function createForest(assets: AssetFactory): THREE.Group {
   const group = new THREE.Group();
   const rand = mulberry32(2026);
 
-  // Collect valid tree placements in concentric Lapland forest rings around the village
+  // Collect valid tree placements in concentric Lapland forest rings outside the expanded 60m square
   const trees: { x: number; y: number; z: number; scale: number; rotY: number; tiltX: number; tiltZ: number }[] = [];
-  const targetCount = 310;
+  const targetCount = 420;
   let attempts = 0;
 
-  while (trees.length < targetCount && attempts < 2400) {
+  while (trees.length < targetCount && attempts < 3600) {
     attempts++;
     const angle = rand() * Math.PI * 2;
-    // Biased radial distribution: lush treeline right behind cottages, fading into distant fells
-    const radius = 25.5 + Math.pow(rand(), 1.15) * 95;
+    const radius = 32.0 + Math.pow(rand(), 1.1) * 145;
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
 
+    // Stay strictly outside the elliptical village square & chalet perimeter
+    if (getSquareNormalizedRadius(x, z) < 1.14) continue;
+
     // Keep immediate south-east overview camera corridor airy and unobstructed
-    if (x > 10 && x < 34 && z > 12 && z < 38) continue;
-    // Keep clear of chalet footprints
-    if (Math.hypot(x - 11.5, z + 16.8) < 8.5) continue;
-    if (Math.hypot(x + 3.2, z + 18.2) < 7.2) continue;
-    if (Math.hypot(x + 23.5, z + 13.5) < 7.0) continue;
-    if (Math.hypot(x + 22.2, z - 1.5) < 7.2) continue;
-    if (Math.hypot(x + 16.2, z - 15.8) < 6.8) continue;
-    if (Math.hypot(x - 22.8, z + 4.2) < 6.8) continue;
-    if (Math.hypot(x + 2.4, z - 17.8) < 6.8) continue;
+    if (x > 20 && x < 56 && z > 20 && z < 60) continue;
 
     // Minimum spacing between nearby trees
     let tooClose = false;
-    for (let i = Math.max(0, trees.length - 45); i < trees.length; i++) {
+    for (let i = Math.max(0, trees.length - 55); i < trees.length; i++) {
       const dx = trees[i].x - x;
       const dz = trees[i].z - z;
-      if (dx * dx + dz * dz < 11.5) {
+      if (dx * dx + dz * dz < 14.5) {
         tooClose = true;
         break;
       }
@@ -54,7 +48,7 @@ export function createForest(assets: AssetFactory): THREE.Group {
     if (tooClose) continue;
 
     const y = getTerrainHeight(x, z);
-    const scale = 0.72 + rand() * 0.92;
+    const scale = 0.8 + rand() * 1.05;
     trees.push({
       x,
       y,
@@ -154,10 +148,10 @@ export function createForest(assets: AssetFactory): THREE.Group {
 
   // Distant cozy silhouette hillside cabins perched on the snowy Lapland fells
   const distantCabins: [number, number, number][] = [
-    [-58, -68, 0.6],
-    [46, -82, -0.45],
-    [-82, -26, 1.15],
-    [76, -42, -1.0],
+    [-86, -104, 0.58],
+    [68, -118, -0.45],
+    [-116, -38, 1.15],
+    [108, -58, -1.0],
   ];
   const distWallMat = new THREE.MeshStandardMaterial({ color: '#3b261a', roughness: 0.92 });
   const distWinMat = new THREE.MeshStandardMaterial({
