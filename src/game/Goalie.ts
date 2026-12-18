@@ -478,9 +478,15 @@ export class Goalie {
     this.rig.root.rotation.y = this.yaw;
   }
 
-  public getReplayExtras(): { barrierVisible: boolean; mirrorVisible: boolean; stunVisible: boolean } {
+  public getReplayExtras(): {
+    barrierVisible: boolean;
+    barrierScaleY: number;
+    mirrorVisible: boolean;
+    stunVisible: boolean;
+  } {
     return {
       barrierVisible: this.barrierMesh.visible,
+      barrierScaleY: this.barrierMesh.scale.y,
       mirrorVisible: this.mirrorCloneGroup.visible,
       stunVisible: this.stunStars.visible,
     };
@@ -495,6 +501,7 @@ export class Goalie {
     anim: 'goalie_idle' | 'goalie_save' | 'stun',
     auraOpacity: number,
     barrierVisible: boolean,
+    barrierScaleY: number,
     mirrorVisible: boolean,
     stunVisible: boolean,
     animDelta: number,
@@ -505,8 +512,28 @@ export class Goalie {
     this.rig.modelRoot.position.y = modelY;
     const auraMat = this.rig.auraMesh.material as THREE.MeshBasicMaterial;
     auraMat.opacity = auraOpacity;
+    if (auraOpacity > 0.05 && animDelta > 0) {
+      this.rig.auraMesh.rotation.z += animDelta * 3.8;
+    }
+
     this.barrierMesh.visible = barrierVisible;
+    if (barrierVisible) {
+      this.barrierMesh.position.set(
+        this.defendedNetX + this.forwardDirX * 1.55,
+        RINK_DIMENSIONS.iceY,
+        0
+      );
+      this.barrierMesh.scale.set(1, Math.max(0.05, barrierScaleY), 1);
+    }
+
     this.mirrorCloneGroup.visible = mirrorVisible;
+    if (mirrorVisible) {
+      this.mirrorCloneGroup.position.set(x, RINK_DIMENSIONS.iceY, -z * 0.92);
+      this.mirrorCloneGroup.rotation.y = this.forwardDirX > 0 ? 0 : Math.PI;
+      const mRing = this.mirrorCloneGroup.getObjectByName('mirror_ring');
+      if (mRing && animDelta > 0) mRing.rotation.z += animDelta * 5.0;
+    }
+
     this.stunStars.visible = stunVisible;
     if (stunVisible) {
       this.stunStars.position.set(x, RINK_DIMENSIONS.iceY + 2.08 * this.spec.heightScale, z);

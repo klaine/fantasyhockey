@@ -18,6 +18,7 @@ import { GameController } from './game/GameController';
 import { Overlay } from './ui/Overlay';
 import { MatchHUD } from './ui/MatchHUD';
 import { PhoneHostBridge } from './controller/PhoneHostBridge';
+import type { ReplayExportHooks } from './game/ReplayExporter';
 import type { QualityLevel } from './config/settings';
 
 export async function bootstrapDesktop(): Promise<void> {
@@ -104,7 +105,54 @@ export async function bootstrapDesktop(): Promise<void> {
     onQualityChange: setQuality,
   });
 
-  const matchHud = new MatchHUD(game, phoneBridge);
+  let isExportingReplay = false;
+  let savedExportState: ReturnType<typeof game.replay.getTrimState> | null = null;
+  let elapsed = 0;
+
+  const replayExportHooks: ReplayExportHooks = {
+    beginExport: (width, height, trimStartSec) => {
+      isExportingReplay = true;
+      savedExportState = game.replay.getTrimState();
+      engine.setRenderOverride(width, height);
+      game.replay.setPlaying(false);
+      game.seekReplay(trimStartSec);
+      const camMode = game.replay.getCameraMode();
+      cameraRig.setReplayCameraMode(camMode, camMode !== 'free_orbit');
+    },
+    renderFrame: (dt) => {
+      if (dt > 0) elapsed += dt;
+      game.stepReplayExportFrame(dt);
+
+      const boostedAurora = auroraIntensity + game.coachManager.auroraBoostAmount;
+      const effectiveAurora =
+        boostedAurora *
+        THREE.MathUtils.lerp(0.14, 1.0, THREE.MathUtils.smoothstep(timeOfDay, 0.16, 0.78));
+      const effectiveSnow = snowIntensity + game.coachManager.snowBoostAmount;
+
+      cameraRig.update(dt > 0 ? dt : 0.001);
+      sky.update(elapsed, effectiveAurora, timeOfDay);
+      aurora.update(elapsed, effectiveAurora);
+      lighting.update(elapsed, boostedAurora, timeOfDay, engine.scene);
+      christmasTree.update(elapsed);
+      decorations.update(elapsed);
+      forest.update(elapsed);
+      particles.update(elapsed, dt, effectiveSnow);
+      engine.render();
+
+      return { sourceCanvas: engine.canvas, snapshot: game.getHUDSnapshot() };
+    },
+    endExport: () => {
+      engine.clearRenderOverride();
+      if (savedExportState) {
+        game.seekReplay(savedExportState.playheadSec);
+        game.replay.setPlaying(savedExportState.wasPlaying);
+        savedExportState = null;
+      }
+      isExportingReplay = false;
+    },
+  };
+
+  const matchHud = new MatchHUD(game, phoneBridge, replayExportHooks);
 
   const initialQuality = engine.getQuality();
   setQuality(initialQuality);
@@ -117,11 +165,10 @@ export async function bootstrapDesktop(): Promise<void> {
   let firstFrameDone = false;
   let frameCount = 0;
   let fpsAccum = 0;
-  let elapsed = 0;
 
   const animate = () => {
     requestAnimationFrame(animate);
-    if (document.hidden) {
+    if (document.hidden || isExportingReplay) {
       clock.getDelta();
       return;
     }

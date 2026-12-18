@@ -1476,7 +1476,8 @@ function createRigController(
   stickMount: THREE.Group | null,
   initialAnim: RigAnimState,
   stickHandBoneOverride?: THREE.Object3D | null,
-  isRightHanded = false
+  isRightHanded = false,
+  twoHandedStick = false
 ): ArticulatedRig {
   const mixer = new THREE.AnimationMixer(animRoot);
   const actions = new Map<string, THREE.AnimationAction>();
@@ -1485,10 +1486,35 @@ function createRigController(
 
   const handRightBone = stickHandBoneOverride ?? getBone(bones, 'handslot.r') ?? null;
   const bladeSideSign = isRightHanded ? -1 : 1;
+  // Two-handed stick arm bone chains:
+  // Left-shot (isRightHanded=false): top hand = Right (-X), bottom hand = Left (+X)
+  // Right-shot (isRightHanded=true): top hand = Left (+X), bottom hand = Right (-X)
+  const chestBone = getBone(bones, 'chest') ?? null;
+  const topSideSuffix = isRightHanded ? 'l' : 'r';
+  const offSideSuffix = isRightHanded ? 'r' : 'l';
+  const topUpperArm = getBone(bones, `upperarm.${topSideSuffix}`) ?? null;
+  const topLowerArm = getBone(bones, `lowerarm.${topSideSuffix}`) ?? null;
+  const offUpperArm = getBone(bones, `upperarm.${offSideSuffix}`) ?? null;
+  const offLowerArm = getBone(bones, `lowerarm.${offSideSuffix}`) ?? null;
+  const offHandBone = getBone(bones, `handslot.${offSideSuffix}`) ?? null;
+  const hasTwoHandChains = Boolean(
+    twoHandedStick &&
+      chestBone &&
+      topUpperArm &&
+      topLowerArm &&
+      handRightBone &&
+      offUpperArm &&
+      offLowerArm &&
+      offHandBone
+  );
+  let smoothedGripBlend = hasTwoHandChains ? 0.92 : 0;
+  let strideSwayTime = 0;
+
   const tmpHandWorld = new THREE.Vector3();
   const tmpHandScale = new THREE.Vector3();
   const tmpHandQuat = new THREE.Quaternion();
   const tmpRootQuat = new THREE.Quaternion();
+  const tmpChestQuat = new THREE.Quaternion();
   const tmpTargetWorld = new THREE.Vector3();
   const tmpTipWorld = new THREE.Vector3();
   const tmpWorldDir = new THREE.Vector3();
@@ -1500,8 +1526,102 @@ function createRigController(
   const tmpInvQuat = new THREE.Quaternion();
   const tmpTargetQuat = new THREE.Quaternion();
   const tmpSwingQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.35, 0, 0));
+  // Pre-allocated scratch math for 2-bone analytical arm IK
+  const tmpTopHandTarget = new THREE.Vector3();
+  const tmpGripWorld = new THREE.Vector3();
+  const tmpPoleWorld = new THREE.Vector3();
+  const tmpShaftDir = new THREE.Vector3();
+  const tmpOffShoulder = new THREE.Vector3();
+  const tmpOffElbow = new THREE.Vector3();
+  const tmpOffHandPos = new THREE.Vector3();
+  const tmpShoulderRel = new THREE.Vector3();
+  const ikS = new THREE.Vector3();
+  const ikE = new THREE.Vector3();
+  const ikH = new THREE.Vector3();
+  const ikToT = new THREE.Vector3();
+  const ikDirT = new THREE.Vector3();
+  const ikBendDir = new THREE.Vector3();
+  const ikCurDir = new THREE.Vector3();
+  const ikDesiredUpper = new THREE.Vector3();
+  const ikDesiredLower = new THREE.Vector3();
+  const ikDeltaQuat = new THREE.Quaternion();
+  const ikBoneWorldQ = new THREE.Quaternion();
+  const ikParentWorldQ = new THREE.Quaternion();
+  const ikParentInvQ = new THREE.Quaternion();
+  const ikTargetLocalQ = new THREE.Quaternion();
   const STICK_LOCAL_LEN = 1.48;
   const ICE_BLADE_FLOOR_Y = RINK_DIMENSIONS.iceY + 0.055;
+
+  const solveTwoBoneArmIK = (
+    upperArm: THREE.Object3D,
+    lowerArm: THREE.Object3D,
+    handBone: THREE.Object3D,
+    targetWorld: THREE.Vector3,
+    poleWorld: THREE.Vector3,
+    blend: number
+  ): void => {
+    if (blend <= 0.005 || !upperArm.parent) return;
+
+    upperArm.getWorldPosition(ikS);
+    lowerArm.getWorldPosition(ikE);
+    handBone.getWorldPosition(ikH);
+
+    const a = ikS.distanceTo(ikE);
+    const b = ikE.distanceTo(ikH);
+    if (a < 1e-4 || b < 1e-4) return;
+
+    ikToT.subVectors(targetWorld, ikS);
+    const rawDist = ikToT.length();
+    if (rawDist < 1e-4) return;
+    ikDirT.copy(ikToT).divideScalar(rawDist);
+
+    const minReach = Math.abs(a - b) + 0.015;
+    const maxReach = (a + b) * 0.985;
+    const d = THREE.MathUtils.clamp(rawDist, minReach, maxReach);
+
+    const cosAlpha = THREE.MathUtils.clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+    const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+
+    ikBendDir.copy(poleWorld).addScaledVector(ikDirT, -poleWorld.dot(ikDirT));
+    if (ikBendDir.lengthSq() < 1e-6) {
+      ikBendDir.set(0, -1, 0).addScaledVector(ikDirT, ikDirT.y);
+      if (ikBendDir.lengthSq() < 1e-6) ikBendDir.set(1, 0, 0);
+    }
+    ikBendDir.normalize();
+
+    ikDesiredUpper
+      .copy(ikDirT)
+      .multiplyScalar(cosAlpha)
+      .addScaledVector(ikBendDir, sinAlpha)
+      .normalize();
+
+    ikCurDir.subVectors(ikE, ikS);
+    if (ikCurDir.lengthSq() < 1e-6) return;
+    ikCurDir.normalize();
+    ikDeltaQuat.setFromUnitVectors(ikCurDir, ikDesiredUpper);
+    upperArm.getWorldQuaternion(ikBoneWorldQ);
+    upperArm.parent.getWorldQuaternion(ikParentWorldQ);
+    ikParentInvQ.copy(ikParentWorldQ).invert();
+    ikTargetLocalQ.copy(ikParentInvQ).multiply(ikDeltaQuat).multiply(ikBoneWorldQ);
+    upperArm.quaternion.slerp(ikTargetLocalQ, blend);
+    upperArm.updateMatrixWorld(true);
+
+    lowerArm.getWorldPosition(ikE);
+    handBone.getWorldPosition(ikH);
+    ikCurDir.subVectors(ikH, ikE);
+    ikDesiredLower.subVectors(targetWorld, ikE);
+    if (ikCurDir.lengthSq() < 1e-6 || ikDesiredLower.lengthSq() < 1e-6) return;
+    ikCurDir.normalize();
+    ikDesiredLower.normalize();
+
+    ikDeltaQuat.setFromUnitVectors(ikCurDir, ikDesiredLower);
+    lowerArm.getWorldQuaternion(ikBoneWorldQ);
+    upperArm.getWorldQuaternion(ikParentWorldQ);
+    ikParentInvQ.copy(ikParentWorldQ).invert();
+    ikTargetLocalQ.copy(ikParentInvQ).multiply(ikDeltaQuat).multiply(ikBoneWorldQ);
+    lowerArm.quaternion.slerp(ikTargetLocalQ, blend);
+    lowerArm.updateMatrixWorld(true);
+  };
 
   // Builds a local stickMount quaternion whose +Y points along worldDir and whose blade plane
   // (bladeSideSign * +X) aligns with bladeHintWorld so the hockey blade never flips or twists randomly.
@@ -1575,6 +1695,84 @@ function createRigController(
     // while preventing penetration into the ice floor, boards, goals, puck, or other players!
     if (stickMount && handRightBone) {
       root.updateMatrixWorld(true);
+      strideSwayTime += delta;
+
+      // Determine desired two-handed hockey stick grip strength:
+      // - 1.0 locked grip whenever carrying the puck, winding up, shooting, or deking
+      // - Strong athletic two-handed ready grip during normal skating / idle / checking
+      // - Releases bottom hand naturally for one-handed pokes, celebrations, knockdowns, penalty bench
+      const hasPuck = ignorePuckCollision;
+      let targetGripBlend = 0;
+      if (hasTwoHandChains) {
+        if (windupCharge > 0.02 || currentState === 'shoot') {
+          targetGripBlend = 1.0;
+        } else if (
+          currentState === 'poke' ||
+          currentState === 'sweep' ||
+          currentState === 'knockdown' ||
+          currentState === 'stun' ||
+          currentState === 'celebrate' ||
+          currentState === 'penalty_sit' ||
+          currentState === 'spin'
+        ) {
+          targetGripBlend = 0;
+        } else if (hasPuck) {
+          targetGripBlend = 1.0;
+        } else if (currentState === 'check') {
+          targetGripBlend = 0.72;
+        } else if (currentState === 'sprint') {
+          targetGripBlend = 0.82;
+        } else {
+          targetGripBlend = 0.94;
+        }
+      }
+      const gripAlpha = delta > 0 ? Math.min(1, delta * 14) : 1;
+      smoothedGripBlend = THREE.MathUtils.lerp(smoothedGripBlend, targetGripBlend, gripAlpha);
+
+      // Phase 1: Position the top hand via 2-bone IK into an athletic hockey grip in front of the hip/torso
+      // (stops the Running_A/B arm swing from whipping the stick wildly while skating or carrying the puck!)
+      if (hasTwoHandChains && smoothedGripBlend > 0.02 && chestBone && topUpperArm && topLowerArm) {
+        chestBone.getWorldQuaternion(tmpChestQuat);
+        const topSideSign = -bladeSideSign;
+        const swayAmp = hasPuck ? 0.022 : currentState === 'skate' || currentState === 'sprint' ? 0.036 : 0.012;
+        const swayX = Math.sin(strideSwayTime * 7.2) * swayAmp;
+        const swayY = Math.cos(strideSwayTime * 7.2) * swayAmp * 0.55;
+
+        if (windupCharge > 0.02) {
+          const c = THREE.MathUtils.clamp(windupCharge, 0, 1);
+          tmpTopHandTarget.set(
+            THREE.MathUtils.lerp(topSideSign * 0.16, bladeSideSign * 0.14, c),
+            THREE.MathUtils.lerp(-0.02, 0.12, c),
+            THREE.MathUtils.lerp(0.32, 0.2, c)
+          );
+        } else if (currentState === 'shoot') {
+          tmpTopHandTarget.set(topSideSign * 0.2, 0.06, 0.42);
+        } else if (currentState === 'dodge_left') {
+          tmpTopHandTarget.set(topSideSign * 0.14 + 0.12, -0.04, 0.34);
+        } else if (currentState === 'dodge_right') {
+          tmpTopHandTarget.set(topSideSign * 0.14 - 0.12, -0.04, 0.34);
+        } else if (hasPuck) {
+          // Tight, low, controlled two-handed puck-handling stance
+          tmpTopHandTarget.set(topSideSign * 0.15 + swayX, -0.04 + swayY, 0.34);
+        } else {
+          tmpTopHandTarget.set(topSideSign * 0.17 + swayX, 0.01 + swayY, 0.32);
+        }
+        tmpTopHandTarget.applyMatrix4(chestBone.matrixWorld);
+
+        tmpPoleWorld
+          .set(topSideSign * 0.85, -0.35, -0.45)
+          .normalize()
+          .applyQuaternion(tmpChestQuat);
+        solveTwoBoneArmIK(
+          topUpperArm,
+          topLowerArm,
+          handRightBone,
+          tmpTopHandTarget,
+          tmpPoleWorld,
+          smoothedGripBlend
+        );
+      }
+
       handRightBone.getWorldPosition(tmpHandWorld);
       handRightBone.getWorldScale(tmpHandScale);
       handRightBone.getWorldQuaternion(tmpHandQuat);
@@ -1753,6 +1951,59 @@ function createRigController(
       ) {
         tmpWorldDir.subVectors(tmpTipWorld, tmpHandWorld).normalize();
         computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, stickMount.quaternion);
+      }
+
+      // Phase 2: Lock the bottom hand onto the constrained hockey stick shaft via analytical 2-bone IK!
+      if (hasTwoHandChains && smoothedGripBlend > 0.02 && chestBone && offUpperArm && offLowerArm && offHandBone) {
+        stickMount.updateMatrixWorld(true);
+        handRightBone.getWorldPosition(tmpHandWorld);
+        tmpTipWorld.set(0, STICK_LOCAL_LEN, 0).applyMatrix4(stickMount.matrixWorld);
+        tmpShaftDir.subVectors(tmpTipWorld, tmpHandWorld);
+        const shaftLen = tmpShaftDir.length();
+        if (shaftLen > 0.05) {
+          tmpShaftDir.divideScalar(shaftLen);
+
+          offUpperArm.getWorldPosition(tmpOffShoulder);
+          offLowerArm.getWorldPosition(tmpOffElbow);
+          offHandBone.getWorldPosition(tmpOffHandPos);
+          const armReach =
+            (tmpOffShoulder.distanceTo(tmpOffElbow) + tmpOffElbow.distanceTo(tmpOffHandPos)) * 0.95;
+
+          const minGrip = 0.2 * boneScale;
+          const maxGrip = 0.46 * boneScale;
+          let prefGrip = (windupCharge > 0.02 ? 0.36 : hasPuck ? 0.33 : 0.31) * boneScale;
+
+          // Keep grip point within bottom arm's physical reach by sliding cleanly along the shaft if needed
+          tmpShoulderRel.subVectors(tmpOffShoulder, tmpHandWorld);
+          const sClosest = tmpShoulderRel.dot(tmpShaftDir);
+          const perpSq = Math.max(0, tmpShoulderRel.lengthSq() - sClosest * sClosest);
+          const maxReachSq = armReach * armReach;
+          if (perpSq + (prefGrip - sClosest) * (prefGrip - sClosest) > maxReachSq) {
+            const halfChord = Math.sqrt(Math.max(0, maxReachSq - perpSq));
+            prefGrip = THREE.MathUtils.clamp(
+              prefGrip,
+              sClosest - halfChord,
+              sClosest + halfChord
+            );
+          }
+          const finalGrip = THREE.MathUtils.clamp(prefGrip, minGrip, maxGrip);
+          tmpGripWorld.copy(tmpHandWorld).addScaledVector(tmpShaftDir, finalGrip);
+
+          chestBone.getWorldQuaternion(tmpChestQuat);
+          tmpPoleWorld
+            .set(bladeSideSign * 0.85, -0.35, -0.45)
+            .normalize()
+            .applyQuaternion(tmpChestQuat);
+
+          solveTwoBoneArmIK(
+            offUpperArm,
+            offLowerArm,
+            offHandBone,
+            tmpGripWorld,
+            tmpPoleWorld,
+            smoothedGripBlend
+          );
+        }
       }
     }
   };
@@ -2015,7 +2266,8 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     stickMount,
     isGoalie ? 'goalie_idle' : 'idle',
     stickHandBone,
-    isRightHanded
+    isRightHanded,
+    !isGoalie
   );
 }
 

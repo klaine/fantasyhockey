@@ -108,6 +108,7 @@ export class GameController {
   public readonly awayInput = new RemotePlayerInput();
   public readonly coachManager = new CoachManager();
   public readonly hazards = new HazardsAndVFX();
+  private readonly replayHazards = new HazardsAndVFX();
   public readonly replay = new ReplayManager();
 
   private readonly puck = new Puck();
@@ -183,12 +184,19 @@ export class GameController {
     this.input = new InputManager(canvas, camera);
 
     this.awayMarkers.setVisible(false);
+    this.replayHazards.group.visible = false;
+    this.hazards.eventRecorder = (ev) => {
+      if (this.isActiveMatchPhase(this.phase)) {
+        this.replay.recordVfxEvent(ev);
+      }
+    };
     this.group.add(
       this.actorsGroup,
       this.puck.group,
       this.referee.group,
       this.coachManager.group,
       this.hazards.group,
+      this.replayHazards.group,
       this.markers.group,
       this.awayMarkers.group,
       this.lineupGallery.group
@@ -330,6 +338,7 @@ export class GameController {
     }
     this.setMatchActorsVisible(true);
     this.hazards.group.visible = false;
+    this.replayHazards.group.visible = true;
     this.lineupGallery.setVisible(false);
     this.rink.setPropsVisible(false);
     this.markers.setVisible(false);
@@ -345,6 +354,8 @@ export class GameController {
 
   private cleanupReplayVisuals(): void {
     this.replay.stopReplay();
+    this.replayHazards.clearAll(false);
+    this.replayHazards.group.visible = false;
     this.cameraRig.setReplayCameraMode(null);
     const allSkaters = [...this.homeSkaters, ...this.awaySkaters];
     this.rebuildStickObstacles(allSkaters);
@@ -353,6 +364,7 @@ export class GameController {
     this.awayGoalie?.restoreLivePose(this.stickObstacles);
     this.referee.restoreLivePose();
     this.puck.restoreLivePose();
+    this.coachManager.restoreLiveState();
     this.hazards.group.visible = true;
   }
 
@@ -420,7 +432,34 @@ export class GameController {
     }
   }
 
-  private stepReplayVisuals(delta: number): void {
+  public setReplayTrimStart(sec: number): void {
+    this.replay.setTrimStart(sec);
+    if (this.phase === 'replay') {
+      this.stepReplayVisuals(0);
+    }
+  }
+
+  public setReplayTrimEnd(sec: number): void {
+    this.replay.setTrimEnd(sec);
+    if (this.phase === 'replay') {
+      this.stepReplayVisuals(0);
+    }
+  }
+
+  public resetReplayTrim(): void {
+    this.replay.resetTrim();
+  }
+
+  public stepReplayExportFrame(delta: number): void {
+    if (this.phase !== 'replay') return;
+    if (delta > 0) {
+      this.rink.update(delta);
+      this.crowd.update(performance.now() * 0.001, delta);
+    }
+    this.stepReplayVisuals(delta, true);
+  }
+
+  private stepReplayVisuals(delta: number, exportStep = false): void {
     const allSkaters = [...this.homeSkaters, ...this.awaySkaters];
     const sample = this.replay.updatePlayback(
       delta,
@@ -428,7 +467,13 @@ export class GameController {
       [this.homeGoalie, this.awayGoalie],
       this.referee,
       this.puck,
-      []
+      this.coachManager,
+      this.replayHazards,
+      [],
+      (netSide, duration) => {
+        this.rink.triggerGoalLight(netSide, duration);
+      },
+      exportStep
     );
     if (sample) {
       this.cameraRig.setReplayFocus(
@@ -444,6 +489,7 @@ export class GameController {
 
   private recordReplaySample(delta: number): void {
     const allSkaters = [...this.homeSkaters, ...this.awaySkaters];
+    const homeAura = this.coachManager.getTeamAura('home');
     this.replay.recordStep(
       delta,
       this.period,
@@ -453,7 +499,16 @@ export class GameController {
       allSkaters,
       [this.homeGoalie, this.awayGoalie],
       this.referee,
-      this.puck
+      this.puck,
+      this.coachManager,
+      {
+        windForceX: homeAura.windForceX,
+        auroraActive: this.coachManager.isAuroraSurgeActive(),
+        drumbeatSide: this.coachManager.getActiveDrumbeatSide(),
+        refCharmActive: this.referee.charmTimer > 0,
+        refX: this.referee.pos.x,
+        refZ: this.referee.pos.z,
+      }
     );
   }
 
@@ -715,7 +770,9 @@ export class GameController {
     this.rink.update(delta);
     const isActiveMatch = this.isActiveMatchPhase(this.phase);
     this.crowd.update(elapsed, delta);
-    this.coachManager.update(delta, elapsed, isActiveMatch);
+    if (this.phase !== 'replay') {
+      this.coachManager.update(delta, elapsed, isActiveMatch);
+    }
 
     if ((isActiveMatch || this.phase === 'finished') && this.bannerTimer > 0) {
       this.bannerTimer = Math.max(0, this.bannerTimer - delta);
@@ -2764,6 +2821,7 @@ export class GameController {
     for (const s of scorers) s.triggerCelebration(3.2);
 
     this.rink.triggerGoalLight(netSide, 3.6);
+    this.replay.recordVfxEvent({ kind: 'goal_light', netSide, duration: 3.6 });
     this.referee.signalGoal(netSide === 'east' ? getGoalLineX() : -getGoalLineX());
     this.sound.playGoalHorn();
     this.crowd.boostExcitement(1.0, true);

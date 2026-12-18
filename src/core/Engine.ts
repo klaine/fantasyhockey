@@ -20,6 +20,7 @@ export class Engine {
   public readonly diagnostics: RendererDiagnostics;
   private quality: QualityLevel = 'high';
   private useComposer = true;
+  private renderOverride: { width: number; height: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -196,7 +197,28 @@ export class Engine {
     return this.quality;
   }
 
+  public setRenderOverride(width: number, height: number): void {
+    this.renderOverride = { width, height };
+    this.renderer.setPixelRatio(1);
+    this.composer.setPixelRatio(1);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height, false);
+    this.composer.setSize(width, height);
+    this.bloomPass.resolution.set(width, height);
+  }
+
+  public clearRenderOverride(): void {
+    this.renderOverride = null;
+    const cfg = QUALITY_PRESETS[this.quality];
+    const pr = Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap);
+    this.renderer.setPixelRatio(pr);
+    this.composer.setPixelRatio(pr);
+    this.resize();
+  }
+
   public resize(): void {
+    if (this.renderOverride) return;
     const width = window.innerWidth;
     const height = window.innerHeight;
     this.camera.aspect = width / height;

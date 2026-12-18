@@ -3,12 +3,14 @@ import { TEAMS, TEAM_ORDER, type TeamId } from '../config/teams';
 import type { HostBridgeStatus, PhoneHostBridge } from '../controller/PhoneHostBridge';
 import { buildControllerUrl } from '../controller/protocol';
 import type { DifficultyLevel, GameController, MatchHUDSnapshot } from '../game/GameController';
+import type { ReplayExportHooks } from '../game/ReplayExporter';
 import type { ReplayCameraMode, ReplaySpeed } from '../game/ReplayManager';
 import type { LineupFocusId, LineupPoseId } from '../visuals/LineupGallery';
 
 export class MatchHUD {
   private readonly controller: GameController;
   private readonly phoneBridge: PhoneHostBridge;
+  private readonly replayExportHooks: ReplayExportHooks | null;
   private readonly root: HTMLElement;
 
   // Menu state
@@ -45,15 +47,30 @@ export class MatchHUD {
   private rpClipsEl!: HTMLElement;
   private rpTimeCurEl!: HTMLElement;
   private rpTimeDurEl!: HTMLElement;
+  private rpScrubberWrapEl!: HTMLElement;
   private rpScrubberEl!: HTMLInputElement;
+  private rpTrimDimLeftEl!: HTMLElement;
+  private rpTrimDimRightEl!: HTMLElement;
+  private rpTrimWindowEl!: HTMLElement;
+  private rpTrimInEl!: HTMLElement;
+  private rpTrimOutEl!: HTMLElement;
+  private rpTrimSummaryEl!: HTMLElement;
+  private rpExportBtn!: HTMLButtonElement;
+  private rpExportProgressEl!: HTMLElement;
+  private rpExportFillEl!: HTMLElement;
+  private rpExportStatusEl!: HTMLElement;
+  private rpExportCancelBtn!: HTMLButtonElement;
   private rpGoalMarkerEl!: HTMLElement;
   private rpPlayBtn!: HTMLButtonElement;
   private rpFreeOrbitHintEl!: HTMLElement;
   private rpCamBtns: HTMLButtonElement[] = [];
   private rpSpeedBtns: HTMLButtonElement[] = [];
   private isScrubbingReplay = false;
+  private draggingTrimHandle: 'in' | 'out' | null = null;
+  private replayExportAbort: AbortController | null = null;
   private lastReplayClipsSig = '';
   private lastReplayDuration = 0;
+  private lastReplayPlayhead = 0;
 
   // Scorebug refs
   private sbHomeName!: HTMLElement;
@@ -116,9 +133,14 @@ export class MatchHUD {
   private coachMeterPct!: HTMLElement;
   private spellBtns: HTMLButtonElement[] = [];
 
-  constructor(controller: GameController, phoneBridge: PhoneHostBridge) {
+  constructor(
+    controller: GameController,
+    phoneBridge: PhoneHostBridge,
+    replayExportHooks: ReplayExportHooks | null = null
+  ) {
     this.controller = controller;
     this.phoneBridge = phoneBridge;
+    this.replayExportHooks = replayExportHooks;
     this.root = document.getElementById('game-ui-root')!;
     this.phoneBaseUrl = `${window.location.origin}${window.location.pathname}`;
     this.buildDOM();
@@ -151,18 +173,24 @@ export class MatchHUD {
           </div>
 
           <div class="team-pickers">
-            <div class="picker-col">
-              <div class="picker-top-row">
-                <div class="picker-label">YOUR TEAM (HOME)</div>
-                <div class="team-grid" id="home-team-grid"></div>
+            <div class="picker-col" id="home-picker-col">
+              <div class="picker-header-band">
+                <div class="picker-side-block">
+                  <span class="picker-side-badge home">HOME · P1</span>
+                  <div class="team-grid" id="home-team-grid"></div>
+                </div>
+                <div class="picker-team-summary" id="home-team-summary"></div>
               </div>
               <div class="team-preview" id="home-team-preview"></div>
             </div>
             <div class="picker-vs"><span>VS</span></div>
-            <div class="picker-col">
-              <div class="picker-top-row">
-                <div class="picker-label" id="away-picker-label">OPPONENT (AWAY)</div>
-                <div class="team-grid" id="away-team-grid"></div>
+            <div class="picker-col" id="away-picker-col">
+              <div class="picker-header-band">
+                <div class="picker-side-block">
+                  <span class="picker-side-badge away" id="away-picker-label">AWAY · AI</span>
+                  <div class="team-grid" id="away-team-grid"></div>
+                </div>
+                <div class="picker-team-summary" id="away-team-summary"></div>
               </div>
               <div class="team-preview" id="away-team-preview"></div>
             </div>
@@ -395,11 +423,37 @@ export class MatchHUD {
 
           <div class="replay-timeline-row">
             <span class="replay-time" id="rp-time-cur">00:00.0</span>
-            <div class="replay-scrubber-wrap">
+            <div class="replay-scrubber-wrap" id="rp-scrubber-wrap">
+              <div class="rp-trim-dim left" id="rp-trim-dim-left"></div>
+              <div class="rp-trim-dim right" id="rp-trim-dim-right"></div>
+              <div class="rp-trim-window" id="rp-trim-window"></div>
               <input type="range" id="rp-scrubber" class="replay-scrubber" min="0" max="1000" step="1" value="0" />
               <div class="replay-goal-marker hidden" id="rp-goal-marker" title="Goal Moment"></div>
+              <div class="rp-trim-handle in" id="rp-trim-in" title="Drag Trim In marker (or press [)"><span>[</span></div>
+              <div class="rp-trim-handle out" id="rp-trim-out" title="Drag Trim Out marker (or press ])"><span>]</span></div>
             </div>
             <span class="replay-time" id="rp-time-dur">00:30.0</span>
+          </div>
+
+          <div class="replay-trim-row">
+            <div class="replay-trim-tools">
+              <span class="replay-row-label">TRIM</span>
+              <button class="rp-mini-btn" id="btn-rp-set-in" title="Set Trim In at current playhead ([)">Set In [</button>
+              <button class="rp-mini-btn" id="btn-rp-set-out" title="Set Trim Out at current playhead (])">Set Out ]</button>
+              <button class="rp-mini-btn" id="btn-rp-trim-reset" title="Reset trim markers to full clip">Reset</button>
+              <span class="replay-trim-summary" id="rp-trim-summary">00:00.0 – 00:30.0 (30.0s)</span>
+            </div>
+
+            <div class="replay-export-tools">
+              <div class="rp-export-progress hidden" id="rp-export-progress">
+                <div class="rp-export-bar"><div class="rp-export-fill" id="rp-export-fill"></div></div>
+                <span class="rp-export-status" id="rp-export-status">Encoding 720p MP4…</span>
+                <button class="rp-mini-btn rp-cancel-btn" id="btn-rp-cancel-export">Cancel</button>
+              </div>
+              <button class="rp-btn rp-btn-export" id="btn-rp-export" title="Render & download trimmed clip as 1280×720 4 Mbps 30p MP4">
+                💾 Save 720p MP4
+              </button>
+            </div>
           </div>
 
           <div class="replay-transport-row">
@@ -512,7 +566,19 @@ export class MatchHUD {
     this.rpClipsEl = document.getElementById('rp-clips-list')!;
     this.rpTimeCurEl = document.getElementById('rp-time-cur')!;
     this.rpTimeDurEl = document.getElementById('rp-time-dur')!;
+    this.rpScrubberWrapEl = document.getElementById('rp-scrubber-wrap')!;
     this.rpScrubberEl = document.getElementById('rp-scrubber') as HTMLInputElement;
+    this.rpTrimDimLeftEl = document.getElementById('rp-trim-dim-left')!;
+    this.rpTrimDimRightEl = document.getElementById('rp-trim-dim-right')!;
+    this.rpTrimWindowEl = document.getElementById('rp-trim-window')!;
+    this.rpTrimInEl = document.getElementById('rp-trim-in')!;
+    this.rpTrimOutEl = document.getElementById('rp-trim-out')!;
+    this.rpTrimSummaryEl = document.getElementById('rp-trim-summary')!;
+    this.rpExportBtn = document.getElementById('btn-rp-export') as HTMLButtonElement;
+    this.rpExportProgressEl = document.getElementById('rp-export-progress')!;
+    this.rpExportFillEl = document.getElementById('rp-export-fill')!;
+    this.rpExportStatusEl = document.getElementById('rp-export-status')!;
+    this.rpExportCancelBtn = document.getElementById('btn-rp-cancel-export') as HTMLButtonElement;
     this.rpGoalMarkerEl = document.getElementById('rp-goal-marker')!;
     this.rpPlayBtn = document.getElementById('btn-rp-play') as HTMLButtonElement;
     this.rpFreeOrbitHintEl = document.getElementById('rp-orbit-hint')!;
@@ -710,17 +776,74 @@ export class MatchHUD {
       this.controller.skipReplay(5);
     });
     document.getElementById('btn-rp-exit')!.addEventListener('click', () => {
+      if (this.replayExportAbort) {
+        this.replayExportAbort.abort();
+      }
       this.controller.exitReplay();
     });
     this.rpScrubberEl.addEventListener('pointerdown', () => {
+      if (this.replayExportAbort) return;
       this.isScrubbingReplay = true;
     });
+    const updateTrimFromPointer = (clientX: number, handle: 'in' | 'out') => {
+      const rect = this.rpScrubberWrapEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const sec = frac * this.lastReplayDuration;
+      if (handle === 'in') this.controller.setReplayTrimStart(sec);
+      else this.controller.setReplayTrimEnd(sec);
+    };
+    const bindTrimHandle = (el: HTMLElement, handle: 'in' | 'out') => {
+      el.addEventListener('pointerdown', (e) => {
+        if (this.replayExportAbort) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.draggingTrimHandle = handle;
+        el.classList.add('dragging');
+        if (el.setPointerCapture) {
+          try {
+            el.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore synthetic events
+          }
+        }
+        updateTrimFromPointer(e.clientX, handle);
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (this.draggingTrimHandle === handle) {
+          updateTrimFromPointer(e.clientX, handle);
+        }
+      });
+    };
+    bindTrimHandle(this.rpTrimInEl, 'in');
+    bindTrimHandle(this.rpTrimOutEl, 'out');
     window.addEventListener('pointerup', () => {
       this.isScrubbingReplay = false;
+      if (this.draggingTrimHandle) {
+        this.rpTrimInEl.classList.remove('dragging');
+        this.rpTrimOutEl.classList.remove('dragging');
+        this.draggingTrimHandle = null;
+      }
     });
     this.rpScrubberEl.addEventListener('input', () => {
+      if (this.replayExportAbort) return;
       const frac = Number(this.rpScrubberEl.value) / 1000;
       this.controller.seekReplay(frac * this.lastReplayDuration);
+    });
+    document.getElementById('btn-rp-set-in')!.addEventListener('click', () => {
+      if (!this.replayExportAbort) this.controller.setReplayTrimStart(this.lastReplayPlayhead);
+    });
+    document.getElementById('btn-rp-set-out')!.addEventListener('click', () => {
+      if (!this.replayExportAbort) this.controller.setReplayTrimEnd(this.lastReplayPlayhead);
+    });
+    document.getElementById('btn-rp-trim-reset')!.addEventListener('click', () => {
+      if (!this.replayExportAbort) this.controller.resetReplayTrim();
+    });
+    this.rpExportBtn.addEventListener('click', () => {
+      void this.startReplayVideoExport();
+    });
+    this.rpExportCancelBtn.addEventListener('click', () => {
+      this.replayExportAbort?.abort();
     });
 
     // Phone Controller modal triggers
@@ -741,6 +864,10 @@ export class MatchHUD {
         }
         if (this.controller.phase === 'replay') {
           e.preventDefault();
+          if (this.replayExportAbort) {
+            this.replayExportAbort.abort();
+            return;
+          }
           this.controller.exitReplay();
           return;
         }
@@ -753,12 +880,19 @@ export class MatchHUD {
       if (!this.phoneModalEl.classList.contains('hidden')) return;
 
       if (this.controller.phase === 'replay') {
+        if (this.replayExportAbort) return;
         if (e.code === 'KeyR' && !e.repeat) {
           e.preventDefault();
           this.controller.exitReplay();
         } else if (e.code === 'Space' && !e.repeat) {
           e.preventDefault();
           this.controller.toggleReplayPlayPause();
+        } else if (e.code === 'BracketLeft' && !e.repeat) {
+          e.preventDefault();
+          this.controller.setReplayTrimStart(this.lastReplayPlayhead);
+        } else if (e.code === 'BracketRight' && !e.repeat) {
+          e.preventDefault();
+          this.controller.setReplayTrimEnd(this.lastReplayPlayhead);
         } else if (e.code === 'KeyC' && !e.repeat) {
           e.preventDefault();
           this.controller.cycleReplayCamera();
@@ -917,9 +1051,7 @@ export class MatchHUD {
     }
 
     // Update Main Menu Away Label & Phone Buttons
-    this.awayPickerLabelEl.textContent = is2P
-      ? 'PLAYER 2 · PHONE (AWAY)'
-      : 'OPPONENT (AWAY)';
+    this.awayPickerLabelEl.textContent = is2P ? 'AWAY · P2 PHONE' : 'AWAY · AI';
     this.awayPickerLabelEl.classList.toggle('p2-active', is2P);
 
     if (hasHomePhone && hasAwayPhone) {
@@ -975,11 +1107,22 @@ export class MatchHUD {
   }
 
   private renderTeamPreview(): void {
-    const syncCol = (gridId: string, previewId: string, chosenId: TeamId) => {
+    const syncCol = (
+      colId: string,
+      gridId: string,
+      summaryId: string,
+      previewId: string,
+      chosenId: TeamId
+    ) => {
       document.querySelectorAll<HTMLButtonElement>(`#${gridId} .team-chip`).forEach((b) => {
         b.classList.toggle('active', b.dataset.team === chosenId);
       });
       const t = TEAMS[chosenId];
+      const col = document.getElementById(colId)!;
+      col.style.setProperty('--team-primary', t.primaryColor);
+      col.style.setProperty('--team-accent', t.accentColor);
+
+      const summary = document.getElementById(summaryId)!;
       const preview = document.getElementById(previewId)!;
 
       const avg = (pick: (s: (typeof t.roster)[number]['stats']) => number): number => {
@@ -994,6 +1137,26 @@ export class MatchHUD {
         { label: 'CHK', val: avg((s) => s.checking) },
         { label: 'TRK', val: avg((s) => s.trickiness) },
       ];
+
+      summary.innerHTML = `
+        <div class="tp-identity">
+          <div class="tp-name" style="color:${t.accentColor}">${t.name}</div>
+          <div class="tp-tag">${t.tagline}</div>
+        </div>
+        <div class="tp-team-ratings">
+          ${teamRatings
+            .map(
+              (r) => `
+            <div class="tp-rating-pill">
+              <span class="tp-rating-k">${r.label}</span>
+              <span class="tp-rating-bar"><span style="width:${Math.min(100, r.val * 10)}%;background:${t.accentColor}"></span></span>
+              <span class="tp-rating-v">${r.val.toFixed(1)}</span>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      `;
 
       const spellsHtml = t.coach.spells
         .map(
@@ -1014,7 +1177,7 @@ export class MatchHUD {
         .map((c) => {
           const isGoalie = c.role === 'G';
           const triggerLabel = isGoalie ? 'AUTO' : 'Q';
-          const statBadges = [
+          const statItems = [
             { k: 'SPD', v: c.stats.speed },
             { k: 'SHT', v: c.stats.shotPower },
             { k: 'PAS', v: c.stats.passing },
@@ -1023,7 +1186,7 @@ export class MatchHUD {
           ]
             .map(
               (st) =>
-                `<span class="tp-stat-chip${st.v >= 9 ? ' high' : ''}">${st.k} <b>${st.v}</b></span>`
+                `<span class="tp-stat-item${st.v >= 9 ? ' high' : ''}">${st.k} <b>${st.v}</b></span>`
             )
             .join('');
 
@@ -1035,7 +1198,7 @@ export class MatchHUD {
                 <span class="tp-player-name">${c.name}</span>
                 <span class="tp-player-arch">${c.archetype} · ${c.handedness}</span>
               </div>
-              <div class="tp-player-stats">${statBadges}</div>
+              <div class="tp-player-stats">${statItems}</div>
               <div class="tp-player-skill">
                 <div class="tp-player-skill-head">
                   <span class="tp-trigger-tag${isGoalie ? ' auto' : ''}">${triggerLabel}</span>
@@ -1050,29 +1213,6 @@ export class MatchHUD {
         .join('');
 
       preview.innerHTML = `
-        <div class="tp-header" style="--team-primary:${t.primaryColor};--team-accent:${t.accentColor}">
-          <div class="tp-header-top">
-            <span class="tp-crest-dot" style="background:${t.primaryColor};border-color:${t.accentColor}"></span>
-            <div>
-              <div class="tp-name" style="color:${t.accentColor}">${t.name}</div>
-              <div class="tp-tag">${t.tagline}</div>
-            </div>
-          </div>
-          <div class="tp-team-ratings">
-            ${teamRatings
-              .map(
-                (r) => `
-              <div class="tp-rating-pill">
-                <span class="tp-rating-k">${r.label}</span>
-                <span class="tp-rating-bar"><span style="width:${Math.min(100, r.val * 10)}%;background:${t.accentColor}"></span></span>
-                <span class="tp-rating-v">${r.val.toFixed(1)}</span>
-              </div>
-            `
-              )
-              .join('')}
-          </div>
-        </div>
-
         <div class="tp-dossier">
           <div class="tp-section tp-coach-section">
             <div class="tp-section-title">
@@ -1092,8 +1232,8 @@ export class MatchHUD {
         </div>
       `;
     };
-    syncCol('home-team-grid', 'home-team-preview', this.selectedHome);
-    syncCol('away-team-grid', 'away-team-preview', this.selectedAway);
+    syncCol('home-picker-col', 'home-team-grid', 'home-team-summary', 'home-team-preview', this.selectedHome);
+    syncCol('away-picker-col', 'away-team-grid', 'away-team-summary', 'away-team-preview', this.selectedAway);
   }
 
   public sync(snap: MatchHUDSnapshot): void {
@@ -1273,9 +1413,60 @@ export class MatchHUD {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${tenths}`;
   }
 
+  private async startReplayVideoExport(): Promise<void> {
+    if (this.replayExportAbort || !this.replayExportHooks) return;
+    const trim = this.controller.replay.getTrimState();
+    const abort = new AbortController();
+    this.replayExportAbort = abort;
+
+    this.rpExportBtn.disabled = true;
+    this.rpExportProgressEl.classList.remove('hidden');
+    this.rpExportFillEl.style.width = '2%';
+    this.rpExportStatusEl.textContent = 'Preparing 720p MP4 encoder…';
+
+    try {
+      const { exportReplayClipToMP4 } = await import('../game/ReplayExporter');
+      const result = await exportReplayClipToMP4(this.replayExportHooks, {
+        trimStartSec: trim.startSec,
+        trimEndSec: trim.endSec,
+        speed: trim.speed,
+        clipTitle: trim.clipTitle,
+        signal: abort.signal,
+        onProgress: (p) => {
+          this.rpExportFillEl.style.width = `${p.percent}%`;
+          this.rpExportStatusEl.textContent = p.statusText;
+        },
+      });
+      this.rpExportFillEl.style.width = '100%';
+      this.rpExportStatusEl.textContent = `Saved ${result.ext.toUpperCase()} (${(result.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`;
+      setTimeout(() => {
+        if (!this.replayExportAbort) {
+          this.rpExportProgressEl.classList.add('hidden');
+        }
+      }, 2800);
+    } catch (err) {
+      const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      if (isAbort) {
+        this.rpExportProgressEl.classList.add('hidden');
+      } else {
+        this.rpExportStatusEl.textContent =
+          err instanceof Error ? err.message : 'Replay export failed.';
+        setTimeout(() => {
+          if (!this.replayExportAbort) {
+            this.rpExportProgressEl.classList.add('hidden');
+          }
+        }, 4000);
+      }
+    } finally {
+      this.replayExportAbort = null;
+      this.rpExportBtn.disabled = false;
+    }
+  }
+
   private syncReplayHUD(snap: MatchHUDSnapshot): void {
     const rp = snap.replay;
     this.lastReplayDuration = Math.max(0.05, rp.durationSec);
+    this.lastReplayPlayhead = rp.playheadSec;
 
     this.rpTitleEl.textContent = rp.clipTitle;
     this.rpTitleEl.style.color = rp.clipAccent;
@@ -1294,6 +1485,22 @@ export class MatchHUD {
       const frac = Math.max(0, Math.min(1, rp.playheadSec / this.lastReplayDuration));
       this.rpScrubberEl.value = String(Math.round(frac * 1000));
     }
+
+    // Update draggable trim markers & active trim highlight window
+    const inPct = Math.max(0, Math.min(100, (rp.trimStartSec / this.lastReplayDuration) * 100));
+    const outPct = Math.max(inPct, Math.min(100, (rp.trimEndSec / this.lastReplayDuration) * 100));
+    this.rpTrimDimLeftEl.style.width = `${inPct}%`;
+    this.rpTrimDimRightEl.style.width = `${100 - outPct}%`;
+    this.rpTrimWindowEl.style.left = `${inPct}%`;
+    this.rpTrimWindowEl.style.width = `${Math.max(0.5, outPct - inPct)}%`;
+    this.rpTrimInEl.style.left = `${inPct}%`;
+    this.rpTrimOutEl.style.left = `${outPct}%`;
+
+    const spanSec = Math.max(0.1, rp.trimEndSec - rp.trimStartSec);
+    const outVideoSec = spanSec / Math.max(0.25, rp.speed);
+    const speedNote = rp.speed !== 1 ? ` → ${outVideoSec.toFixed(1)}s @ ${rp.speed}×` : '';
+    this.rpTrimSummaryEl.textContent = `${this.formatReplayTime(rp.trimStartSec)} – ${this.formatReplayTime(rp.trimEndSec)} (${spanSec.toFixed(1)}s${speedNote})`;
+    this.rpExportBtn.classList.toggle('hidden', this.replayExportHooks === null);
 
     if (rp.goalMarkerSec !== null && rp.durationSec > 0.05) {
       const pct = Math.max(0, Math.min(100, (rp.goalMarkerSec / rp.durationSec) * 100));

@@ -5,6 +5,87 @@ import type { IceModifierSample, Skater } from './Skater';
 
 export type IcePatchKind = 'frost_ribbon' | 'molasses' | 'mucus' | 'snot_slush' | 'stink_cloud';
 
+export type ReplayVfxEvent =
+  | { kind: 'clear' }
+  | { kind: 'melt_patches'; side: 'home' | 'away'; cx: number; cz: number; radius: number }
+  | {
+      kind: 'ice_patch';
+      patchKind: IcePatchKind;
+      ownerSide: 'home' | 'away';
+      x: number;
+      z: number;
+      radius: number;
+      duration: number;
+    }
+  | {
+      kind: 'gift_barrage';
+      ownerSide: 'home' | 'away';
+      positions: Array<{ x: number; z: number }>;
+    }
+  | { kind: 'consume_gift'; x: number; z: number; isFriendly: boolean }
+  | { kind: 'reindeer'; ownerSide: 'home' | 'away' }
+  | { kind: 'sleigh'; ownerSide: 'home' | 'away' }
+  | { kind: 'stinky_fish'; x: number; z: number; duration: number; ownerSide: 'home' | 'away' }
+  | { kind: 'decoy_puck'; x: number; z: number; vx: number; vz: number }
+  | {
+      kind: 'ring_burst';
+      x: number;
+      z: number;
+      color: string;
+      maxScale: number;
+      life: number;
+      count: number;
+      yOffset: number;
+    }
+  | {
+      kind: 'tether';
+      fromX: number;
+      fromY: number;
+      fromZ: number;
+      toX: number;
+      toY: number;
+      toZ: number;
+      color: string;
+      life: number;
+      radius: number;
+      withLoop: boolean;
+    }
+  | {
+      kind: 'energy_pillar';
+      x: number;
+      z: number;
+      color: string;
+      radius: number;
+      maxHeight: number;
+      life: number;
+    }
+  | {
+      kind: 'directional_cone';
+      x: number;
+      z: number;
+      yaw: number;
+      color: string;
+      maxLen: number;
+      width: number;
+      life: number;
+    }
+  | { kind: 'steam_cloud'; x: number; z: number; spread: number; count: number; color: string }
+  | { kind: 'jingle_bells'; x: number; z: number; count: number }
+  | { kind: 'afterimage'; x: number; z: number; yaw: number; color: string }
+  | { kind: 'firework_burst'; x: number; y: number; z: number; primary: string }
+  | { kind: 'quake'; x: number; z: number }
+  | {
+      kind: 'sparks';
+      x: number;
+      y: number;
+      z: number;
+      color: string;
+      count: number;
+      speed: number;
+      gravity: number;
+    }
+  | { kind: 'goal_light'; netSide: 'west' | 'east'; duration: number };
+
 export interface ActiveCoachVfxContext {
   windForceX: number;
   auroraActive: boolean;
@@ -311,6 +392,15 @@ export class HazardsAndVFX {
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
 
+  public eventRecorder: ((ev: ReplayVfxEvent) => void) | null = null;
+  private suppressRecording = false;
+
+  private recordEmit(ev: ReplayVfxEvent): void {
+    if (this.eventRecorder && !this.suppressRecording) {
+      this.eventRecorder(ev);
+    }
+  }
+
   constructor() {
     this.sleighGroup = buildMiniSantaSleigh();
     this.sleighGroup.visible = false;
@@ -403,11 +493,16 @@ export class HazardsAndVFX {
     this.group.add(this.refCharmHalo);
   }
 
-  public clearAll(): void {
+  public clearAll(recordEvent = true): void {
+    if (recordEvent) this.recordEmit({ kind: 'clear' });
     for (const p of this.patches) this.group.remove(p.group);
     this.patches.length = 0;
     for (const g of this.gifts) this.group.remove(g.mesh);
     this.gifts.length = 0;
+    for (const r of this.rings) this.group.remove(r.mesh);
+    this.rings.length = 0;
+    for (const sp of this.sparks) this.group.remove(sp.mesh);
+    this.sparks.length = 0;
     for (const r of this.reindeer) this.group.remove(r.mesh);
     this.reindeer.length = 0;
     for (const b of this.beams) this.group.remove(b.group);
@@ -456,6 +551,9 @@ export class HazardsAndVFX {
   }
 
   public meltEnemyPatches(cleanserSide: 'home' | 'away', cx: number, cz: number, radius: number): number {
+    this.recordEmit({ kind: 'melt_patches', side: cleanserSide, cx, cz, radius });
+    const prevSup = this.suppressRecording;
+    this.suppressRecording = true;
     let melted = 0;
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const p = this.patches[i];
@@ -467,6 +565,7 @@ export class HazardsAndVFX {
         melted++;
       }
     }
+    this.suppressRecording = prevSup;
     return melted;
   }
 
@@ -478,6 +577,7 @@ export class HazardsAndVFX {
     radius: number,
     duration: number
   ): void {
+    this.recordEmit({ kind: 'ice_patch', patchKind: kind, ownerSide, x, z, radius, duration });
     // Clamp center cleanly inside rounded rink boards so patches never spill outside the ice!
     this.tmpVecA.set(x, RINK_DIMENSIONS.iceY, z);
     this.tmpVecB.set(0, 0, 0);
@@ -658,19 +758,32 @@ export class HazardsAndVFX {
     });
   }
 
-  public spawnGiftBarrage(ownerSide: 'home' | 'away'): void {
+  public spawnGiftBarrage(
+    ownerSide: 'home' | 'away',
+    presetPositions?: Array<{ x: number; z: number }>
+  ): void {
     const colors = ['#d42032', '#1d783d', '#2466bf', '#e6a622', '#a82a7a'];
     const coachX = ownerSide === 'home' ? -8.8 : 8.8;
     const coachZ = -(RINK_DIMENSIONS.width / 2) - 0.8;
+    const positions: Array<{ x: number; z: number }> = [];
 
-    for (let i = 0; i < 5; i++) {
-      // Keep gifts cleanly inside the ice and outside goal creases
-      this.tmpVecA.set((Math.random() - 0.5) * 34, RINK_DIMENSIONS.iceY, (Math.random() - 0.5) * 18);
-      this.tmpVecB.set(0, 0, 0);
-      resolveRinkBounds(this.tmpVecA, this.tmpVecB, 1.4, 0, false);
-      resolveSkaterGoalCageCollision(this.tmpVecA, this.tmpVecB, 2.2);
-      const x = this.tmpVecA.x;
-      const z = this.tmpVecA.z;
+    const count = presetPositions ? presetPositions.length : 5;
+    for (let i = 0; i < count; i++) {
+      let x: number;
+      let z: number;
+      if (presetPositions) {
+        x = presetPositions[i].x;
+        z = presetPositions[i].z;
+      } else {
+        // Keep gifts cleanly inside the ice and outside goal creases
+        this.tmpVecA.set((Math.random() - 0.5) * 34, RINK_DIMENSIONS.iceY, (Math.random() - 0.5) * 18);
+        this.tmpVecB.set(0, 0, 0);
+        resolveRinkBounds(this.tmpVecA, this.tmpVecB, 1.4, 0, false);
+        resolveSkaterGoalCageCollision(this.tmpVecA, this.tmpVecB, 2.2);
+        x = this.tmpVecA.x;
+        z = this.tmpVecA.z;
+      }
+      positions.push({ x, z });
 
       const boxGroup = new THREE.Group();
       const box = new THREE.Mesh(
@@ -709,9 +822,11 @@ export class HazardsAndVFX {
         mesh: boxGroup,
       });
     }
+    this.recordEmit({ kind: 'gift_barrage', ownerSide, positions });
   }
 
   public spawnReindeerStampede(ownerSide: 'home' | 'away'): void {
+    this.recordEmit({ kind: 'reindeer', ownerSide });
     for (const r of this.reindeer) this.group.remove(r.mesh);
     this.reindeer.length = 0;
     this.reindeerOwnerSide = ownerSide;
@@ -738,6 +853,7 @@ export class HazardsAndVFX {
   }
 
   public spawnSleighFlyby(ownerSide: 'home' | 'away'): void {
+    this.recordEmit({ kind: 'sleigh', ownerSide });
     this.sleighDir = ownerSide === 'home' ? 1 : -1;
     this.sleighTimer = 3.8;
     this.sleighGroup.visible = true;
@@ -746,6 +862,7 @@ export class HazardsAndVFX {
   }
 
   public spawnStinkyFish(x: number, z: number, duration: number, ownerSide: 'home' | 'away' = 'away'): void {
+    this.recordEmit({ kind: 'stinky_fish', x, z, duration, ownerSide });
     this.stinkyFishTimer = duration;
     this.stinkyFishGroup.visible = true;
     const coachX = ownerSide === 'home' ? -8.8 : 8.8;
@@ -757,6 +874,7 @@ export class HazardsAndVFX {
   }
 
   public spawnDecoyPuck(x: number, z: number, vx: number, vz: number): void {
+    this.recordEmit({ kind: 'decoy_puck', x, z, vx, vz });
     if (this.decoy) this.group.remove(this.decoy.group);
     const g = new THREE.Group();
     const mesh = new THREE.Mesh(
@@ -805,6 +923,7 @@ export class HazardsAndVFX {
     count = 1,
     yOffset = 0.038
   ): void {
+    this.recordEmit({ kind: 'ring_burst', x, z, color, maxScale, life, count, yOffset });
     for (let i = 0; i < count; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color,
@@ -841,6 +960,19 @@ export class HazardsAndVFX {
     radius = 0.065,
     withLoop = false
   ): void {
+    this.recordEmit({
+      kind: 'tether',
+      fromX: from.x,
+      fromY: from.y,
+      fromZ: from.z,
+      toX: to.x,
+      toY: to.y,
+      toZ: to.z,
+      color,
+      life,
+      radius,
+      withLoop,
+    });
     const start = new THREE.Vector3(from.x, from.y + 0.72, from.z);
     const end = new THREE.Vector3(to.x, to.y + 0.28, to.z);
     const dir = new THREE.Vector3().subVectors(end, start);
@@ -890,6 +1022,7 @@ export class HazardsAndVFX {
 
   /** Glowing translucent vertical light pillar erupting skyward! */
   public spawnEnergyPillar(x: number, z: number, color: string, radius = 0.85, maxHeight = 5.5, life = 0.65): void {
+    this.recordEmit({ kind: 'energy_pillar', x, z, color, radius, maxHeight, life });
     const geo = new THREE.CylinderGeometry(radius * 0.72, radius, 1, 16, 1, true);
     geo.translate(0, 0.5, 0);
     const mat = new THREE.MeshBasicMaterial({
@@ -916,6 +1049,7 @@ export class HazardsAndVFX {
     width = 2.6,
     life = 0.6
   ): void {
+    this.recordEmit({ kind: 'directional_cone', x, z, yaw, color, maxLen, width, life });
     const g = new THREE.Group();
     g.position.set(x, RINK_DIMENSIONS.iceY + 0.75, z);
     g.rotation.y = yaw;
@@ -954,6 +1088,7 @@ export class HazardsAndVFX {
 
   /** Billowing warm steam clouds (Sauna Löyly Burst, Sauna Aura, melted hazards) */
   public spawnSteamCloud(x: number, z: number, spread = 2.4, count = 8, color = '#fff2df'): void {
+    this.recordEmit({ kind: 'steam_cloud', x, z, spread, count, color });
     if (this.props.length > 90) return;
     for (let i = 0; i < count; i++) {
       const mat = new THREE.MeshBasicMaterial({
@@ -987,6 +1122,7 @@ export class HazardsAndVFX {
 
   /** Expanding festive orbiting golden bells for Jingle-Bell Shock! */
   public spawnJingleBells(x: number, z: number, count = 6): void {
+    this.recordEmit({ kind: 'jingle_bells', x, z, count });
     const bellMat = new THREE.MeshBasicMaterial({ color: '#ffe464', transparent: true, opacity: 0.95 });
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2;
@@ -1008,6 +1144,7 @@ export class HazardsAndVFX {
 
   /** Shimmering holographic skater afterimage (Aurora Blink-Deke!) */
   public spawnAfterimage(x: number, z: number, yaw: number, color = '#46f2b5'): void {
+    this.recordEmit({ kind: 'afterimage', x, z, yaw, color });
     const g = new THREE.Group();
     const mat = new THREE.MeshBasicMaterial({
       color,
@@ -1037,17 +1174,25 @@ export class HazardsAndVFX {
 
   /** Festive multi-color firework detonation (Christmas Cracker Slap & Jack-in-the-Box!) */
   public spawnFireworkBurst(x: number, y: number, z: number, primary = '#ff5247'): void {
+    this.recordEmit({ kind: 'firework_burst', x, y, z, primary });
+    const prevSup = this.suppressRecording;
+    this.suppressRecording = true;
     this.spawnRingBurst(x, z, primary, 4.4, 0.52, 2);
     this.spawnRingBurst(x, z, '#ffe066', 3.2, 0.42, 1, 0.14);
     this.spawnSparks(x, y, z, primary, 14, 8.2);
     this.spawnSparks(x, y, z, '#ffe466', 12, 7.2);
     this.spawnSparks(x, y, z, '#66f2ff', 8, 6.4);
+    this.suppressRecording = prevSup;
   }
 
   /** Seismic ice-crack star + flying ice chunks + triple quake rings (Troll-Stomp Quake!) */
   public spawnQuakeEffects(x: number, z: number): void {
+    this.recordEmit({ kind: 'quake', x, z });
+    const prevSup = this.suppressRecording;
+    this.suppressRecording = true;
     this.spawnRingBurst(x, z, '#c4ff4d', 16.0, 0.85, 3);
     this.spawnEnergyPillar(x, z, '#9af538', 1.4, 8.0, 0.75);
+    this.suppressRecording = prevSup;
 
     // Popping jagged ice chunks across the rink
     const chunkMat = new THREE.MeshBasicMaterial({ color: '#d4f6ff', transparent: true, opacity: 0.92 });
@@ -1080,6 +1225,7 @@ export class HazardsAndVFX {
     speed = 5.5,
     gravity = 9.5
   ): void {
+    this.recordEmit({ kind: 'sparks', x, y, z, color, count, speed, gravity });
     if (this.sparks.length > 220) return;
     const mat = new THREE.MeshBasicMaterial({ color });
     for (let i = 0; i < count; i++) {
@@ -1155,6 +1301,94 @@ export class HazardsAndVFX {
     return 1.0;
   }
 
+  public applyReplayEvent(ev: ReplayVfxEvent): void {
+    const prevSup = this.suppressRecording;
+    this.suppressRecording = true;
+    switch (ev.kind) {
+      case 'clear':
+        this.clearAll(false);
+        break;
+      case 'melt_patches':
+        this.meltEnemyPatches(ev.side, ev.cx, ev.cz, ev.radius);
+        break;
+      case 'ice_patch':
+        this.spawnIcePatch(ev.patchKind, ev.ownerSide, ev.x, ev.z, ev.radius, ev.duration);
+        break;
+      case 'gift_barrage':
+        this.spawnGiftBarrage(ev.ownerSide, ev.positions);
+        break;
+      case 'consume_gift': {
+        let bestIdx = -1;
+        let bestDist = 2.5;
+        for (let i = 0; i < this.gifts.length; i++) {
+          const d = Math.hypot(this.gifts[i].x - ev.x, this.gifts[i].z - ev.z);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx >= 0) {
+          this.group.remove(this.gifts[bestIdx].mesh);
+          this.gifts.splice(bestIdx, 1);
+        }
+        if (ev.isFriendly) {
+          this.spawnRingBurst(ev.x, ev.z, '#ffe070', 3.4, 0.5, 2);
+          this.spawnSparks(ev.x, RINK_DIMENSIONS.iceY + 0.6, ev.z, '#ffe878', 16, 6.8);
+        } else {
+          this.spawnFireworkBurst(ev.x, RINK_DIMENSIONS.iceY + 0.7, ev.z, '#ff4258');
+        }
+        break;
+      }
+      case 'reindeer':
+        this.spawnReindeerStampede(ev.ownerSide);
+        break;
+      case 'sleigh':
+        this.spawnSleighFlyby(ev.ownerSide);
+        break;
+      case 'stinky_fish':
+        this.spawnStinkyFish(ev.x, ev.z, ev.duration, ev.ownerSide);
+        break;
+      case 'decoy_puck':
+        this.spawnDecoyPuck(ev.x, ev.z, ev.vx, ev.vz);
+        break;
+      case 'ring_burst':
+        this.spawnRingBurst(ev.x, ev.z, ev.color, ev.maxScale, ev.life, ev.count, ev.yOffset);
+        break;
+      case 'tether':
+        this.tmpVecA.set(ev.fromX, ev.fromY, ev.fromZ);
+        this.tmpVecB.set(ev.toX, ev.toY, ev.toZ);
+        this.spawnTether(this.tmpVecA, this.tmpVecB, ev.color, ev.life, ev.radius, ev.withLoop);
+        break;
+      case 'energy_pillar':
+        this.spawnEnergyPillar(ev.x, ev.z, ev.color, ev.radius, ev.maxHeight, ev.life);
+        break;
+      case 'directional_cone':
+        this.spawnDirectionalCone(ev.x, ev.z, ev.yaw, ev.color, ev.maxLen, ev.width, ev.life);
+        break;
+      case 'steam_cloud':
+        this.spawnSteamCloud(ev.x, ev.z, ev.spread, ev.count, ev.color);
+        break;
+      case 'jingle_bells':
+        this.spawnJingleBells(ev.x, ev.z, ev.count);
+        break;
+      case 'afterimage':
+        this.spawnAfterimage(ev.x, ev.z, ev.yaw, ev.color);
+        break;
+      case 'firework_burst':
+        this.spawnFireworkBurst(ev.x, ev.y, ev.z, ev.primary);
+        break;
+      case 'quake':
+        this.spawnQuakeEffects(ev.x, ev.z);
+        break;
+      case 'sparks':
+        this.spawnSparks(ev.x, ev.y, ev.z, ev.color, ev.count, ev.speed, ev.gravity);
+        break;
+      case 'goal_light':
+        break;
+    }
+    this.suppressRecording = prevSup;
+  }
+
   public update(
     delta: number,
     elapsed: number,
@@ -1163,6 +1397,8 @@ export class HazardsAndVFX {
     onReindeerHit: (skater: Skater) => void,
     coachCtx?: ActiveCoachVfxContext
   ): void {
+    const prevSup = this.suppressRecording;
+    this.suppressRecording = true;
     // 1. Update Ice Patches (with animated bubbles, stink swirl & frost glints!)
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const p = this.patches[i];
@@ -1241,6 +1477,9 @@ export class HazardsAndVFX {
         if (Math.hypot(s.pos.x - g.x, s.pos.z - g.z) < 1.02) {
           const isFriendly = s.side === g.ownerSide;
           onGiftTrigger(s, isFriendly);
+          if (this.eventRecorder) {
+            this.eventRecorder({ kind: 'consume_gift', x: g.x, z: g.z, isFriendly });
+          }
           if (isFriendly) {
             this.spawnRingBurst(g.x, g.z, '#ffe070', 3.4, 0.5, 2);
             this.spawnSparks(g.x, RINK_DIMENSIONS.iceY + 0.6, g.z, '#ffe878', 16, 6.8);
@@ -1555,5 +1794,6 @@ export class HazardsAndVFX {
         sp.mesh.rotation.y += delta * 10;
       }
     }
+    this.suppressRecording = prevSup;
   }
 }

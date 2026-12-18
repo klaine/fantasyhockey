@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import type { RigAnimState } from '../visuals/CharacterBuilder';
+import type { CoachManager } from './CoachManager';
 import type { Goalie } from './Goalie';
+import type { ActiveCoachVfxContext, HazardsAndVFX, ReplayVfxEvent } from './HazardsAndVFX';
+import type { StickObstacle } from './Physics';
 import type { Puck } from './Puck';
 import type { Referee } from './Referee';
 import type { Skater } from './Skater';
-import type { StickObstacle } from './Physics';
 
 export type ReplayCameraMode =
   | 'broadcast'
@@ -26,6 +28,9 @@ export interface ReplaySkaterSample {
   anim: RigAnimState;
   windup: number;
   auraOpacity: number;
+  auraColor: string;
+  vfxFlags: number;
+  orbColor: string;
   hasPuck: boolean;
 }
 
@@ -38,6 +43,7 @@ export interface ReplayGoalieSample {
   anim: 'goalie_idle' | 'goalie_save' | 'stun';
   auraOpacity: number;
   barrierVisible: boolean;
+  barrierScaleY: number;
   mirrorVisible: boolean;
   stunVisible: boolean;
 }
@@ -63,6 +69,19 @@ export interface ReplayFrame {
   refZ: number;
   refYaw: number;
   refAnim: RigAnimState;
+  homeCoachCast: boolean;
+  awayCoachCast: boolean;
+  auroraBoost: number;
+  snowBoost: number;
+  windForceX: number;
+  auroraActive: boolean;
+  drumbeatSide: 'home' | 'away' | null;
+  refCharmActive: boolean;
+}
+
+interface TimestampedVfxEvent {
+  t: number;
+  ev: ReplayVfxEvent;
 }
 
 export interface GoalReplayMeta {
@@ -87,6 +106,7 @@ interface StoredGoalClip {
   meta: GoalReplayMeta;
   goalRecordTime: number;
   frames: ReplayFrame[];
+  events: TimestampedVfxEvent[];
 }
 
 export interface ReplayHUDSnapshot {
@@ -99,6 +119,8 @@ export interface ReplayHUDSnapshot {
   clipAccent: string;
   playheadSec: number;
   durationSec: number;
+  trimStartSec: number;
+  trimEndSec: number;
   goalMarkerSec: number | null;
   playing: boolean;
   speed: ReplaySpeed;
@@ -121,9 +143,13 @@ export interface ReplayCameraSample {
 
 const SAMPLE_INTERVAL = 1 / 30; // 30 Hz smooth capture
 const MAX_ROLLING_SEC = 30.2;
+const VFX_PREWARM_SEC = 11.5; // Keep extra 11.5s of hazard/spell spawns so ice patches & gifts exist at clip start
 const GOAL_PRE_ROLL_SEC = 8.0;
 const GOAL_POST_ROLL_SEC = 2.2;
 const MAX_STORED_GOALS = 20;
+
+const NOOP_GIFT = () => {};
+const NOOP_REINDEER = () => {};
 
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = b - a;
@@ -142,6 +168,7 @@ function cloneFrame(src: ReplayFrame): ReplayFrame {
 
 export class ReplayManager {
   private rollingFrames: ReplayFrame[] = [];
+  private rollingEvents: TimestampedVfxEvent[] = [];
   private recordTime = 0;
   private sampleAccum = 0;
 
@@ -153,6 +180,9 @@ export class ReplayManager {
   // Active playback state
   public active = false;
   private playbackFrames: ReplayFrame[] = [];
+  private playbackEvents: TimestampedVfxEvent[] = [];
+  private playbackEventCursor = 0;
+  private needsVfxRebuild = true;
   private activeClipKey = 'last30';
   private activeClipTitle = 'LAST 30 SECONDS';
   private activeClipSubtitle = 'Live Match Highlight';
@@ -161,6 +191,8 @@ export class ReplayManager {
   private activeFocusNet: 'west' | 'east' = 'east';
 
   private playheadSec = 0;
+  private trimStartSec = 0;
+  private trimEndSec = 0;
   private playing = true;
   private speed: ReplaySpeed = 0.5;
   private cameraMode: ReplayCameraMode = 'broadcast';
@@ -180,8 +212,18 @@ export class ReplayManager {
     focusNetSide: 'east',
   };
 
+  private readonly tmpCoachCtx: ActiveCoachVfxContext = {
+    windForceX: 0,
+    auroraActive: false,
+    drumbeatSide: null,
+    refCharmActive: false,
+    refX: 0,
+    refZ: 0,
+  };
+
   public clearMatchHistory(): void {
     this.rollingFrames = [];
+    this.rollingEvents = [];
     this.goalClips = [];
     this.recordTime = 0;
     this.sampleAccum = 0;
@@ -190,6 +232,9 @@ export class ReplayManager {
     this.pendingGoalCaptureUntil = 0;
     this.active = false;
     this.playbackFrames = [];
+    this.playbackEvents = [];
+    this.playbackEventCursor = 0;
+    this.needsVfxRebuild = true;
     this.playheadSec = 0;
   }
 
@@ -213,6 +258,14 @@ export class ReplayManager {
     return this.goalClips.map((c) => c.meta);
   }
 
+  public recordVfxEvent(ev: ReplayVfxEvent): void {
+    this.rollingEvents.push({ t: this.recordTime, ev });
+    const cutoff = this.recordTime - (MAX_ROLLING_SEC + VFX_PREWARM_SEC);
+    while (this.rollingEvents.length > 0 && this.rollingEvents[0].t < cutoff) {
+      this.rollingEvents.shift();
+    }
+  }
+
   public recordStep(
     delta: number,
     period: number,
@@ -222,7 +275,9 @@ export class ReplayManager {
     skaters: readonly Skater[],
     goalies: readonly Goalie[],
     referee: Referee,
-    puck: Puck
+    puck: Puck,
+    coachManager: CoachManager,
+    coachCtx: ActiveCoachVfxContext
   ): void {
     this.recordTime += delta;
     this.sampleAccum += delta;
@@ -240,13 +295,20 @@ export class ReplayManager {
       skaters,
       goalies,
       referee,
-      puck
+      puck,
+      coachManager,
+      coachCtx
     );
 
     this.rollingFrames.push(frame);
     const cutoff = this.recordTime - MAX_ROLLING_SEC;
     while (this.rollingFrames.length > 2 && this.rollingFrames[0].t < cutoff) {
       this.rollingFrames.shift();
+    }
+
+    const evCutoff = this.recordTime - (MAX_ROLLING_SEC + VFX_PREWARM_SEC);
+    while (this.rollingEvents.length > 0 && this.rollingEvents[0].t < evCutoff) {
+      this.rollingEvents.shift();
     }
 
     // Keep extending a freshly scored goal clip through its brief celebration window
@@ -297,6 +359,7 @@ export class ReplayManager {
       },
       goalRecordTime: this.recordTime,
       frames: [],
+      events: [],
     };
 
     this.goalClips.push(clip);
@@ -335,11 +398,27 @@ export class ReplayManager {
       0,
       clip.meta.durationSec
     );
+
+    // Snapshot all VFX/spell events in [startT - VFX_PREWARM_SEC, endT]
+    const evMinT = startT - VFX_PREWARM_SEC;
+    const evSlice: TimestampedVfxEvent[] = [];
+    for (let i = 0; i < this.rollingEvents.length; i++) {
+      const item = this.rollingEvents[i];
+      if (item.t >= evMinT && item.t <= endT) {
+        evSlice.push(item);
+      }
+    }
+    clip.events = evSlice;
   }
 
   public startLast30Replay(initialCam?: ReplayCameraMode): boolean {
     if (this.rollingFrames.length < 2) return false;
     this.playbackFrames = this.rollingFrames.map(cloneFrame);
+    const startT = this.playbackFrames[0].t;
+    const endT = this.playbackFrames[this.playbackFrames.length - 1].t;
+    this.playbackEvents = this.rollingEvents.filter(
+      (e) => e.t >= startT - VFX_PREWARM_SEC && e.t <= endT
+    );
     const dur = this.getPlaybackDuration();
     this.activeClipKey = 'last30';
     this.activeClipTitle = `LAST ${Math.min(30, Math.max(1, Math.round(dur)))} SECONDS`;
@@ -349,11 +428,14 @@ export class ReplayManager {
     const lastF = this.playbackFrames[this.playbackFrames.length - 1];
     this.activeFocusNet = lastF.puckX >= 0 ? 'east' : 'west';
     this.playheadSec = 0;
+    this.trimStartSec = 0;
+    this.trimEndSec = dur;
     this.playing = true;
     this.speed = 1;
     if (initialCam) this.cameraMode = initialCam;
     this.active = true;
     this.needsTrailReset = true;
+    this.needsVfxRebuild = true;
     return true;
   }
 
@@ -365,6 +447,7 @@ export class ReplayManager {
     if (!clip || clip.frames.length < 2) return false;
 
     this.playbackFrames = clip.frames;
+    this.playbackEvents = clip.events;
     this.activeClipKey = `goal:${clip.meta.id}`;
     this.activeClipTitle = `GOAL #${clip.meta.id} · ${clip.meta.teamShort}`;
     this.activeClipSubtitle = `#${clip.meta.scorerNum} ${clip.meta.scorerName} · ${clip.meta.homeScore} – ${clip.meta.awayScore}`;
@@ -372,18 +455,24 @@ export class ReplayManager {
     this.activeGoalMarkerSec = clip.meta.goalTimeOffset;
     this.activeFocusNet = clip.meta.netSide;
     this.playheadSec = 0;
+    this.trimStartSec = 0;
+    this.trimEndSec = this.getPlaybackDuration();
     this.playing = true;
     this.speed = 0.5; // Dramatic broadcast slow-mo default for goal replays!
     this.cameraMode = initialCam;
     this.active = true;
     this.needsTrailReset = true;
+    this.needsVfxRebuild = true;
     return true;
   }
 
   public stopReplay(): void {
     this.active = false;
     this.playbackFrames = [];
+    this.playbackEvents = [];
+    this.playbackEventCursor = 0;
     this.needsTrailReset = true;
+    this.needsVfxRebuild = true;
   }
 
   public togglePlayPause(): void {
@@ -424,10 +513,57 @@ export class ReplayManager {
     const dur = this.getPlaybackDuration();
     this.playheadSec = THREE.MathUtils.clamp(sec, 0, dur);
     this.needsTrailReset = true;
+    this.needsVfxRebuild = true;
   }
 
   public skipBy(deltaSec: number): void {
-    this.seekTo(this.playheadSec + deltaSec);
+    const next = THREE.MathUtils.clamp(
+      this.playheadSec + deltaSec,
+      this.trimStartSec,
+      this.trimEndSec
+    );
+    this.seekTo(next);
+  }
+
+  public setTrimStart(sec: number): void {
+    const dur = this.getPlaybackDuration();
+    const minSpan = Math.min(0.4, dur);
+    this.trimStartSec = THREE.MathUtils.clamp(sec, 0, Math.max(0, this.trimEndSec - minSpan));
+    if (this.playheadSec < this.trimStartSec) {
+      this.seekTo(this.trimStartSec);
+    }
+  }
+
+  public setTrimEnd(sec: number): void {
+    const dur = this.getPlaybackDuration();
+    const minSpan = Math.min(0.4, dur);
+    this.trimEndSec = THREE.MathUtils.clamp(sec, Math.min(dur, this.trimStartSec + minSpan), dur);
+    if (this.playheadSec > this.trimEndSec) {
+      this.seekTo(this.trimEndSec);
+    }
+  }
+
+  public resetTrim(): void {
+    this.trimStartSec = 0;
+    this.trimEndSec = this.getPlaybackDuration();
+  }
+
+  public getTrimState(): {
+    startSec: number;
+    endSec: number;
+    speed: ReplaySpeed;
+    clipTitle: string;
+    wasPlaying: boolean;
+    playheadSec: number;
+  } {
+    return {
+      startSec: this.trimStartSec,
+      endSec: this.trimEndSec,
+      speed: this.speed,
+      clipTitle: this.activeClipTitle,
+      wasPlaying: this.playing,
+      playheadSec: this.playheadSec,
+    };
   }
 
   public getPlaybackDuration(): number {
@@ -437,29 +573,99 @@ export class ReplayManager {
     return Math.max(0.05, endT - startT);
   }
 
+  /**
+   * Rebuilds the replay VFX scene cleanly up to `targetT` when starting, looping, or scrubbing,
+   * so already-active ice patches, gift drops, reindeer, sleigh flybys, and spells are visible immediately!
+   */
+  private rebuildVfxToTime(
+    targetT: number,
+    replayHazards: HazardsAndVFX,
+    coachCtx: ActiveCoachVfxContext,
+    onGoalLight?: (netSide: 'west' | 'east', duration: number) => void
+  ): void {
+    replayHazards.clearAll(false);
+    const events = this.playbackEvents;
+    const minRelevantT = targetT - VFX_PREWARM_SEC;
+
+    let idx = 0;
+    while (idx < events.length && events[idx].t < minRelevantT) {
+      idx++;
+    }
+
+    let simT = idx < events.length ? Math.min(events[idx].t, targetT) : targetT;
+    const maxStep = 0.06;
+
+    while (idx < events.length && events[idx].t <= targetT) {
+      const nextT = events[idx].t;
+      while (simT < nextT) {
+        const dt = Math.min(maxStep, nextT - simT);
+        simT += dt;
+        replayHazards.update(dt, simT, [], NOOP_GIFT, NOOP_REINDEER);
+      }
+      const ev = events[idx].ev;
+      if (ev.kind === 'goal_light') {
+        const rem = ev.duration - (targetT - events[idx].t);
+        if (rem > 0.1 && onGoalLight) onGoalLight(ev.netSide, rem);
+      } else {
+        // Skip ephemeral tiny sparks from >1.2s ago during fast-forward pre-warm to keep scrubbing snappy
+        const age = targetT - events[idx].t;
+        if (ev.kind !== 'sparks' || age < 1.1) {
+          replayHazards.applyReplayEvent(ev);
+        }
+      }
+      idx++;
+    }
+
+    // Advance remaining delta to exact targetT
+    while (simT < targetT) {
+      const dt = Math.min(maxStep, targetT - simT);
+      simT += dt;
+      replayHazards.update(dt, simT, [], NOOP_GIFT, NOOP_REINDEER, simT >= targetT - 0.001 ? coachCtx : undefined);
+    }
+    // Apply ambient coach context at the exact frame (wind streaks, aurora curtains, ref charm halo)
+    replayHazards.update(0.001, targetT, [], NOOP_GIFT, NOOP_REINDEER, coachCtx);
+
+    this.playbackEventCursor = idx;
+    this.needsVfxRebuild = false;
+  }
+
   public updatePlayback(
     delta: number,
     skaters: readonly Skater[],
     goalies: readonly Goalie[],
     referee: Referee,
     puck: Puck,
-    stickObstacles: readonly StickObstacle[]
+    coachManager: CoachManager,
+    replayHazards: HazardsAndVFX,
+    stickObstacles: readonly StickObstacle[],
+    onGoalLight?: (netSide: 'west' | 'east', duration: number) => void,
+    exportStep = false
   ): ReplayCameraSample | null {
     if (!this.active || this.playbackFrames.length < 2) return null;
 
     const dur = this.getPlaybackDuration();
-    if (this.playing) {
+    const rangeStart = THREE.MathUtils.clamp(this.trimStartSec, 0, dur);
+    const rangeEnd = THREE.MathUtils.clamp(this.trimEndSec, rangeStart, dur);
+
+    if (exportStep) {
+      this.playheadSec = THREE.MathUtils.clamp(
+        this.playheadSec + delta * this.speed,
+        rangeStart,
+        rangeEnd
+      );
+    } else if (this.playing) {
       this.playheadSec += delta * this.speed;
-      if (this.playheadSec >= dur) {
-        this.playheadSec = 0;
+      if (this.playheadSec < rangeStart || this.playheadSec >= rangeEnd) {
+        this.playheadSec = rangeStart;
         this.needsTrailReset = true;
+        this.needsVfxRebuild = true;
       }
     }
 
     const startT = this.playbackFrames[0].t;
     const targetT = startT + this.playheadSec;
 
-    // Binary search for bracketing frames [idxA, idxB]
+    // Binary search for bracketing frames [lo, hi]
     let lo = 0;
     let hi = this.playbackFrames.length - 1;
     while (lo + 1 < hi) {
@@ -472,10 +678,11 @@ export class ReplayManager {
     const fB = this.playbackFrames[hi];
     const span = Math.max(1e-5, fB.t - fA.t);
     const alpha = THREE.MathUtils.clamp((targetT - fA.t) / span, 0, 1);
+    const useFrame = alpha < 0.5 ? fA : fB;
 
-    const animDelta = this.playing ? delta * this.speed : 0;
+    const animDelta = exportStep || this.playing ? delta * this.speed : 0;
 
-    // Interpolate skaters
+    // Interpolate skaters + per-skater 3D skill VFX
     const skCount = Math.min(skaters.length, fA.skaters.length, fB.skaters.length);
     for (let i = 0; i < skCount; i++) {
       const a = fA.skaters[i];
@@ -491,13 +698,16 @@ export class ReplayManager {
         use.anim,
         THREE.MathUtils.lerp(a.windup, b.windup, alpha),
         THREE.MathUtils.lerp(a.auraOpacity, b.auraOpacity, alpha),
+        use.auraColor,
+        use.vfxFlags,
+        use.orbColor,
         use.hasPuck,
         animDelta,
         stickObstacles
       );
     }
 
-    // Interpolate goalies
+    // Interpolate goalies + crease barriers / aurora mirror clone
     const gCount = Math.min(goalies.length, fA.goalies.length, fB.goalies.length);
     for (let i = 0; i < gCount; i++) {
       const a = fA.goalies[i];
@@ -512,6 +722,7 @@ export class ReplayManager {
         use.anim,
         THREE.MathUtils.lerp(a.auraOpacity, b.auraOpacity, alpha),
         use.barrierVisible,
+        THREE.MathUtils.lerp(a.barrierScaleY, b.barrierScaleY, alpha),
         use.mirrorVisible,
         use.stunVisible,
         animDelta,
@@ -520,14 +731,54 @@ export class ReplayManager {
     }
 
     // Interpolate referee
+    const refX = THREE.MathUtils.lerp(fA.refX, fB.refX, alpha);
+    const refY = THREE.MathUtils.lerp(fA.refY, fB.refY, alpha);
+    const refZ = THREE.MathUtils.lerp(fA.refZ, fB.refZ, alpha);
     referee.applyReplayPose(
-      THREE.MathUtils.lerp(fA.refX, fB.refX, alpha),
-      THREE.MathUtils.lerp(fA.refY, fB.refY, alpha),
-      THREE.MathUtils.lerp(fA.refZ, fB.refZ, alpha),
+      refX,
+      refY,
+      refZ,
       lerpAngle(fA.refYaw, fB.refYaw, alpha),
-      alpha < 0.5 ? fA.refAnim : fB.refAnim,
+      useFrame.refAnim,
       animDelta
     );
+
+    // Sync bench coach animations & sky/snow spell boosts
+    coachManager.applyReplayState(
+      useFrame.homeCoachCast,
+      useFrame.awayCoachCast,
+      THREE.MathUtils.lerp(fA.auroraBoost, fB.auroraBoost, alpha),
+      THREE.MathUtils.lerp(fA.snowBoost, fB.snowBoost, alpha),
+      animDelta
+    );
+
+    // Sync rink-wide spells, hazards, fireworks, sleigh, reindeer, ice patches & particles!
+    this.tmpCoachCtx.windForceX = useFrame.windForceX;
+    this.tmpCoachCtx.auroraActive = useFrame.auroraActive;
+    this.tmpCoachCtx.drumbeatSide = useFrame.drumbeatSide;
+    this.tmpCoachCtx.refCharmActive = useFrame.refCharmActive;
+    this.tmpCoachCtx.refX = refX;
+    this.tmpCoachCtx.refZ = refZ;
+
+    if (this.needsVfxRebuild) {
+      this.rebuildVfxToTime(targetT, replayHazards, this.tmpCoachCtx, onGoalLight);
+    } else {
+      while (
+        this.playbackEventCursor < this.playbackEvents.length &&
+        this.playbackEvents[this.playbackEventCursor].t <= targetT
+      ) {
+        const ev = this.playbackEvents[this.playbackEventCursor].ev;
+        if (ev.kind === 'goal_light') {
+          if (onGoalLight) onGoalLight(ev.netSide, ev.duration);
+        } else {
+          replayHazards.applyReplayEvent(ev);
+        }
+        this.playbackEventCursor++;
+      }
+      if (animDelta > 0) {
+        replayHazards.update(animDelta, targetT, [], NOOP_GIFT, NOOP_REINDEER, this.tmpCoachCtx);
+      }
+    }
 
     // Interpolate puck
     const puckX = THREE.MathUtils.lerp(fA.puckX, fB.puckX, alpha);
@@ -536,7 +787,6 @@ export class ReplayManager {
     const puckVx = THREE.MathUtils.lerp(fA.puckVx, fB.puckVx, alpha);
     const puckVy = THREE.MathUtils.lerp(fA.puckVy, fB.puckVy, alpha);
     const puckVz = THREE.MathUtils.lerp(fA.puckVz, fB.puckVz, alpha);
-    const useFrame = alpha < 0.5 ? fA : fB;
 
     puck.applyReplayPose(
       puckX,
@@ -580,6 +830,8 @@ export class ReplayManager {
       clipAccent: this.activeClipAccent,
       playheadSec: this.playheadSec,
       durationSec: this.getPlaybackDuration(),
+      trimStartSec: this.trimStartSec,
+      trimEndSec: this.trimEndSec,
       goalMarkerSec: this.activeGoalMarkerSec,
       playing: this.playing,
       speed: this.speed,
@@ -601,12 +853,15 @@ export class ReplayManager {
     skaters: readonly Skater[],
     goalies: readonly Goalie[],
     referee: Referee,
-    puck: Puck
+    puck: Puck,
+    coachManager: CoachManager,
+    coachCtx: ActiveCoachVfxContext
   ): ReplayFrame {
     const skaterSamples: ReplaySkaterSample[] = new Array(skaters.length);
     for (let i = 0; i < skaters.length; i++) {
       const s = skaters[i];
       const auraMat = s.rig.auraMesh.material as THREE.MeshBasicMaterial;
+      const vfxState = s.getReplayVfxState();
       skaterSamples[i] = {
         x: s.pos.x,
         y: s.pos.y,
@@ -617,6 +872,9 @@ export class ReplayManager {
         anim: s.rig.getAnimState(),
         windup: s.windupCharge,
         auraOpacity: auraMat.opacity,
+        auraColor: vfxState.auraColor,
+        vfxFlags: vfxState.vfxFlags,
+        orbColor: vfxState.orbColor,
         hasPuck: puck.owner?.id === s.id,
       };
     }
@@ -638,10 +896,13 @@ export class ReplayManager {
         anim: gAnim,
         auraOpacity: auraMat.opacity,
         barrierVisible: extras.barrierVisible,
+        barrierScaleY: extras.barrierScaleY,
         mirrorVisible: extras.mirrorVisible,
         stunVisible: extras.stunVisible,
       };
     }
+
+    const coachState = coachManager.getReplayState();
 
     return {
       t,
@@ -664,6 +925,14 @@ export class ReplayManager {
       refZ: referee.pos.z,
       refYaw: referee.yaw,
       refAnim: referee.rig.getAnimState(),
+      homeCoachCast: coachState.homeCast,
+      awayCoachCast: coachState.awayCast,
+      auroraBoost: coachState.auroraBoost,
+      snowBoost: coachState.snowBoost,
+      windForceX: coachCtx.windForceX,
+      auroraActive: coachCtx.auroraActive,
+      drumbeatSide: coachCtx.drumbeatSide,
+      refCharmActive: coachCtx.refCharmActive,
     };
   }
 }

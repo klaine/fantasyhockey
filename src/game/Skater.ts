@@ -7,6 +7,18 @@ import type { PuckOwnerRef } from './Puck';
 
 export type TrickType = 'none' | 'toedrag_left' | 'toedrag_right' | 'spin' | 'airflip';
 
+export const SKATER_VFX_FLAG = {
+  BOULDER: 1 << 0,
+  RIBBON: 1 << 1,
+  STAG: 1 << 2,
+  OWL: 1 << 3,
+  VALKYRIE: 1 << 4,
+  WARP: 1 << 5,
+  CROWN: 1 << 6,
+  STUN: 1 << 7,
+  ORB: 1 << 8,
+} as const;
+
 export interface IceModifierSample {
   speedMult: number;
   gripMult: number;
@@ -1013,6 +1025,28 @@ export class Skater implements PuckOwnerRef {
     this.tmpVec.set(0, 0, 0);
   }
 
+  public getReplayVfxState(): { vfxFlags: number; auraColor: string; orbColor: string } {
+    const vfx = this.vfx;
+    let flags = 0;
+    if (vfx.boulderShell?.visible) flags |= SKATER_VFX_FLAG.BOULDER;
+    if (vfx.ribbonStorm?.visible) flags |= SKATER_VFX_FLAG.RIBBON;
+    if (vfx.stagAntlers?.visible) flags |= SKATER_VFX_FLAG.STAG;
+    if (vfx.owlWings?.visible) flags |= SKATER_VFX_FLAG.OWL;
+    if (vfx.valkyrieShield?.visible) flags |= SKATER_VFX_FLAG.VALKYRIE;
+    if (vfx.warpRing?.visible) flags |= SKATER_VFX_FLAG.WARP;
+    if (vfx.sisuCrown.visible) flags |= SKATER_VFX_FLAG.CROWN;
+    if (vfx.stunStars.visible) flags |= SKATER_VFX_FLAG.STUN;
+    if (vfx.chargedOrb.visible) flags |= SKATER_VFX_FLAG.ORB;
+
+    const auraMat = this.rig.auraMesh.material as THREE.MeshBasicMaterial;
+    const orbMat = vfx.chargedOrb.material as THREE.MeshBasicMaterial;
+    return {
+      vfxFlags: flags,
+      auraColor: `#${auraMat.color.getHexString()}`,
+      orbColor: `#${orbMat.color.getHexString()}`,
+    };
+  }
+
   public applyReplayPose(
     x: number,
     y: number,
@@ -1023,6 +1057,9 @@ export class Skater implements PuckOwnerRef {
     anim: RigAnimState,
     windup: number,
     auraOpacity: number,
+    auraColor: string,
+    vfxFlags: number,
+    orbColor: string,
     hasPuck: boolean,
     animDelta: number,
     stickObstacles?: readonly StickObstacle[]
@@ -1031,11 +1068,68 @@ export class Skater implements PuckOwnerRef {
     this.group.rotation.y = yaw;
     this.rig.modelRoot.position.y = modelY;
     this.rig.modelRoot.rotation.x = modelRotX;
+
     const auraMat = this.rig.auraMesh.material as THREE.MeshBasicMaterial;
+    auraMat.color.set(auraColor);
     auraMat.opacity = auraOpacity;
     if (auraOpacity > 0.05 && animDelta > 0) {
-      this.rig.auraMesh.rotation.z += animDelta * 3.5;
+      this.rig.auraMesh.rotation.z += animDelta * 4.0;
     }
+
+    const now = performance.now() * 0.001;
+    const vfx = this.vfx;
+    if (vfx.boulderShell) {
+      const show = (vfxFlags & SKATER_VFX_FLAG.BOULDER) !== 0;
+      vfx.boulderShell.visible = show;
+      if (show && animDelta > 0) {
+        vfx.boulderShell.rotation.x += animDelta * 15;
+      }
+    }
+    if (vfx.ribbonStorm) {
+      const show = (vfxFlags & SKATER_VFX_FLAG.RIBBON) !== 0;
+      vfx.ribbonStorm.visible = show;
+      if (show && animDelta > 0) {
+        vfx.ribbonStorm.rotation.y += animDelta * 14;
+        vfx.ribbonStorm.children[0].rotation.z += animDelta * 6;
+        vfx.ribbonStorm.children[1].rotation.z -= animDelta * 7.5;
+      }
+    }
+    if (vfx.stagAntlers) {
+      vfx.stagAntlers.visible = (vfxFlags & SKATER_VFX_FLAG.STAG) !== 0;
+    }
+    if (vfx.owlWings) {
+      const show = (vfxFlags & SKATER_VFX_FLAG.OWL) !== 0;
+      vfx.owlWings.visible = show;
+      if (show) {
+        const flap = Math.sin(now * 14) * 0.3;
+        if (vfx.owlWings.children[0]) vfx.owlWings.children[0].rotation.y = -0.15 + flap;
+        if (vfx.owlWings.children[1]) vfx.owlWings.children[1].rotation.y = 0.15 - flap;
+      }
+    }
+    if (vfx.valkyrieShield) {
+      vfx.valkyrieShield.visible = (vfxFlags & SKATER_VFX_FLAG.VALKYRIE) !== 0;
+    }
+    if (vfx.warpRing) {
+      const show = (vfxFlags & SKATER_VFX_FLAG.WARP) !== 0;
+      vfx.warpRing.visible = show;
+      if (show && animDelta > 0) {
+        vfx.warpRing.rotation.y += animDelta * 10;
+      }
+    }
+    vfx.sisuCrown.visible = (vfxFlags & SKATER_VFX_FLAG.CROWN) !== 0;
+    if (vfx.sisuCrown.visible && animDelta > 0) {
+      vfx.sisuCrown.rotation.z += animDelta * 3.5;
+    }
+    vfx.stunStars.visible = (vfxFlags & SKATER_VFX_FLAG.STUN) !== 0;
+    if (vfx.stunStars.visible && animDelta > 0) {
+      vfx.stunStars.rotation.y += animDelta * 6.5;
+    }
+    vfx.chargedOrb.visible = (vfxFlags & SKATER_VFX_FLAG.ORB) !== 0;
+    if (vfx.chargedOrb.visible) {
+      (vfx.chargedOrb.material as THREE.MeshBasicMaterial).color.set(orbColor);
+      vfx.chargedOrb.position.set(this.rig.bladeTipLocal.x, 0.22, this.rig.bladeTipLocal.z);
+    }
+
     const alignStick =
       anim === 'idle' ||
       anim === 'skate' ||
@@ -1050,6 +1144,6 @@ export class Skater implements PuckOwnerRef {
     this.syncTransform();
     this.rig.modelRoot.rotation.x = this.isBoulderRolling ? this.boulderRollAngle : 0;
     this.rig.modelRoot.position.y = this.isBoulderRolling ? 0.58 : 0;
-    this.rig.updateAnimation(0, !this.inPenaltyBox, null, stickObstacles, this.id, false, this.windupCharge);
+    this.animateRig(0, 0, false, stickObstacles);
   }
 }

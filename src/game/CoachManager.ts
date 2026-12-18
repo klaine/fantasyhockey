@@ -179,4 +179,71 @@ export class CoachManager {
     this.auroraBoostAmount = THREE.MathUtils.lerp(this.auroraBoostAmount, auroraTarget, delta * 2.2);
     this.snowBoostAmount = THREE.MathUtils.lerp(this.snowBoostAmount, snowTarget, delta * 2.2);
   }
+
+  private savedLiveAuroraBoost: number | null = null;
+  private savedLiveSnowBoost: number | null = null;
+
+  public getReplayState(): {
+    homeCast: boolean;
+    awayCast: boolean;
+    auroraBoost: number;
+    snowBoost: number;
+  } {
+    return {
+      homeCast: (this.home?.castAnimTimer ?? 0) > 0,
+      awayCast: (this.away?.castAnimTimer ?? 0) > 0,
+      auroraBoost: this.auroraBoostAmount,
+      snowBoost: this.snowBoostAmount,
+    };
+  }
+
+  public applyReplayState(
+    homeCast: boolean,
+    awayCast: boolean,
+    auroraBoost: number,
+    snowBoost: number,
+    animDelta: number
+  ): void {
+    if (this.savedLiveAuroraBoost === null) {
+      this.savedLiveAuroraBoost = this.auroraBoostAmount;
+      this.savedLiveSnowBoost = this.snowBoostAmount;
+    }
+    this.auroraBoostAmount = auroraBoost;
+    this.snowBoostAmount = snowBoost;
+
+    const pairs: Array<[CoachActor | undefined, boolean]> = [
+      [this.home, homeCast],
+      [this.away, awayCast],
+    ];
+    for (const [actor, casting] of pairs) {
+      if (!actor) continue;
+      const auraMat = actor.rig.auraMesh.material as THREE.MeshBasicMaterial;
+      if (casting) {
+        actor.rig.setAnimState('coach_cast');
+        auraMat.opacity = 0.72;
+        if (animDelta > 0) actor.rig.auraMesh.rotation.z += animDelta * 3.5;
+      } else {
+        actor.rig.setAnimState('coach_idle');
+        auraMat.opacity = 0;
+      }
+      actor.rig.updateAnimation(animDelta, false);
+    }
+  }
+
+  public restoreLiveState(): void {
+    if (this.savedLiveAuroraBoost !== null) {
+      this.auroraBoostAmount = this.savedLiveAuroraBoost;
+      this.snowBoostAmount = this.savedLiveSnowBoost ?? 0;
+      this.savedLiveAuroraBoost = null;
+      this.savedLiveSnowBoost = null;
+    }
+    for (const actor of [this.home, this.away]) {
+      if (!actor) continue;
+      const auraMat = actor.rig.auraMesh.material as THREE.MeshBasicMaterial;
+      const casting = actor.castAnimTimer > 0;
+      actor.rig.setAnimState(casting ? 'coach_cast' : 'coach_idle');
+      auraMat.opacity = casting ? 0.72 : 0;
+      actor.rig.updateAnimation(0, false);
+    }
+  }
 }
