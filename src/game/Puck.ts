@@ -449,6 +449,129 @@ export class Puck {
     }
   }
 
+  public getMagicMode(): 0 | 1 | 2 | 3 | 4 {
+    if (this.cometTimer > 0) return 1;
+    if (this.crackerBlast) return 2;
+    if (this.ricochetTimer > 0) return 3;
+    if (this.auroraCurveTimer > 0) return 4;
+    return 0;
+  }
+
+  public applyReplayPose(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    magicMode: 0 | 1 | 2 | 3 | 4,
+    hasOwner: boolean,
+    resetTrail: boolean
+  ): void {
+    if (resetTrail) {
+      for (let i = 0; i < this.trailCount; i++) {
+        this.trailHistory[i].set(x, y, z);
+      }
+    } else {
+      for (let i = this.trailCount - 1; i > 0; i--) {
+        this.trailHistory[i].copy(this.trailHistory[i - 1]);
+      }
+      this.trailHistory[0].set(x, y, z);
+    }
+
+    const speed = Math.hypot(vx, vz);
+    const haloMat = this.glowHalo.material as THREE.MeshBasicMaterial;
+    const coreMat = this.magicCore.material as THREE.MeshBasicMaterial;
+    const pulse = 1 + Math.sin(performance.now() * 0.018) * 0.18;
+
+    let ribbonWidth = 0.12;
+    if (magicMode === 1) {
+      this.baseMat.emissive.set('#ff8824');
+      this.baseMat.emissiveIntensity = 3.6;
+      haloMat.color.set('#ffca4a');
+      haloMat.opacity = 0.92;
+      this.glowHalo.scale.setScalar(1.35 * pulse);
+      this.magicCore.visible = true;
+      coreMat.color.set('#ff9933');
+      coreMat.opacity = 0.52;
+      this.magicCore.scale.setScalar(1.25 * pulse);
+      this.trailMat.color.set('#ffaa38');
+      this.trailMat.opacity = 0.85;
+      ribbonWidth = 0.34;
+    } else if (magicMode === 2) {
+      this.baseMat.emissive.set('#ff4558');
+      this.baseMat.emissiveIntensity = 3.2;
+      haloMat.color.set('#ff7d47');
+      haloMat.opacity = 0.88;
+      this.glowHalo.scale.setScalar(1.28 * pulse);
+      this.magicCore.visible = true;
+      coreMat.color.set('#ff5247');
+      coreMat.opacity = 0.48;
+      this.magicCore.scale.setScalar(1.15 * pulse);
+      this.trailMat.color.set('#ff6b4a');
+      this.trailMat.opacity = 0.84;
+      ribbonWidth = 0.28;
+    } else if (magicMode === 3) {
+      this.baseMat.emissive.set('#8ff527');
+      this.baseMat.emissiveIntensity = 2.8;
+      haloMat.color.set('#a8ff45');
+      haloMat.opacity = 0.82;
+      this.glowHalo.scale.setScalar(1.22 * pulse);
+      this.magicCore.visible = true;
+      coreMat.color.set('#96ff33');
+      coreMat.opacity = 0.42;
+      this.magicCore.scale.setScalar(1.1 * pulse);
+      this.trailMat.color.set('#96f538');
+      this.trailMat.opacity = 0.78;
+      ribbonWidth = 0.24;
+    } else if (magicMode === 4) {
+      this.baseMat.emissive.set('#40f2b8');
+      this.baseMat.emissiveIntensity = 2.8;
+      haloMat.color.set('#7cffd8');
+      haloMat.opacity = 0.84;
+      this.glowHalo.scale.setScalar(1.24 * pulse);
+      this.magicCore.visible = true;
+      coreMat.color.set('#8878ff');
+      coreMat.opacity = 0.45;
+      this.magicCore.scale.setScalar(1.12 * pulse);
+      this.trailMat.color.set('#52ffd2');
+      this.trailMat.opacity = 0.82;
+      ribbonWidth = 0.26;
+    } else {
+      this.baseMat.emissive.set('#000000');
+      this.baseMat.emissiveIntensity = 0;
+      haloMat.color.set('#ffffff');
+      haloMat.opacity = hasOwner ? 0.14 : 0.34;
+      this.glowHalo.scale.setScalar(1.0);
+      this.magicCore.visible = false;
+      this.trailMat.color.set('#8cd8ff');
+      this.trailMat.opacity = !hasOwner && speed > 8 ? Math.min(0.62, (speed - 7.5) / 16) : 0;
+      ribbonWidth = 0.16;
+    }
+
+    this.trailMesh.visible = !resetTrail && this.trailMat.opacity > 0.02;
+    if (this.trailMesh.visible) {
+      this.rebuildRibbon(ribbonWidth);
+    }
+
+    void vy;
+    this.mesh.position.set(x, y, z);
+    this.magicCore.position.set(x, y, z);
+    this.glowHalo.position.set(x, RINK_DIMENSIONS.iceY + 0.012, z);
+    const heightAboveIce = Math.max(0, y - RINK_DIMENSIONS.iceY);
+    const shadowScale = Math.max(0.45, 1 - heightAboveIce * 0.28);
+    this.shadowMesh.position.set(x, RINK_DIMENSIONS.iceY + 0.004, z);
+    this.shadowMesh.scale.setScalar(shadowScale);
+  }
+
+  public restoreLivePose(): void {
+    for (let i = 0; i < this.trailCount; i++) {
+      this.trailHistory[i].copy(this.pos);
+    }
+    this.updateTrailAndVisuals();
+    this.syncMeshes();
+  }
+
   private syncMeshes(): void {
     this.mesh.position.copy(this.pos);
     this.magicCore.position.copy(this.pos);

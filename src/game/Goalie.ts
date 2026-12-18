@@ -477,4 +477,55 @@ export class Goalie {
     this.rig.root.position.copy(this.pos);
     this.rig.root.rotation.y = this.yaw;
   }
+
+  public getReplayExtras(): { barrierVisible: boolean; mirrorVisible: boolean; stunVisible: boolean } {
+    return {
+      barrierVisible: this.barrierMesh.visible,
+      mirrorVisible: this.mirrorCloneGroup.visible,
+      stunVisible: this.stunStars.visible,
+    };
+  }
+
+  public applyReplayPose(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    modelY: number,
+    anim: 'goalie_idle' | 'goalie_save' | 'stun',
+    auraOpacity: number,
+    barrierVisible: boolean,
+    mirrorVisible: boolean,
+    stunVisible: boolean,
+    animDelta: number,
+    stickObstacles?: readonly StickObstacle[]
+  ): void {
+    this.rig.root.position.set(x, y, z);
+    this.rig.root.rotation.y = yaw;
+    this.rig.modelRoot.position.y = modelY;
+    const auraMat = this.rig.auraMesh.material as THREE.MeshBasicMaterial;
+    auraMat.opacity = auraOpacity;
+    this.barrierMesh.visible = barrierVisible;
+    this.mirrorCloneGroup.visible = mirrorVisible;
+    this.stunStars.visible = stunVisible;
+    if (stunVisible) {
+      this.stunStars.position.set(x, RINK_DIMENSIONS.iceY + 2.08 * this.spec.heightScale, z);
+      this.stunStars.rotation.y += animDelta * 6.5;
+    }
+    this.rig.setAnimState(anim);
+    this.rig.updateAnimation(animDelta, anim !== 'stun', null, stickObstacles, this.id);
+  }
+
+  public restoreLivePose(stickObstacles?: readonly StickObstacle[]): void {
+    this.syncRig();
+    const barrierActive =
+      this.skillActiveTimer > 0 &&
+      (this.spec.skill.id === 'frost_crease_barrier' || this.spec.skill.id === 'wrapped_gift_wall');
+    const mirrorActive = this.skillActiveTimer > 0 && this.spec.skill.id === 'aurora_mirror';
+    this.barrierMesh.visible = barrierActive;
+    this.mirrorCloneGroup.visible = mirrorActive;
+    this.stunStars.visible = this.stunTimer > 0;
+    this.rig.modelRoot.position.y = this.butterflyTimer > 0 ? -0.22 : 0;
+    this.rig.updateAnimation(0, this.stunTimer <= 0, null, stickObstacles, this.id);
+  }
 }

@@ -37,20 +37,37 @@ export class SoundEngine {
     this.noiseBuffer = buffer;
   }
 
-  public playPass(): void {
+  public playPass(charge = 0): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const c = Math.max(0, Math.min(1, charge));
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(110, now + 0.065);
-    gain.gain.setValueAtTime(0.18, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    osc.type = c > 0.45 ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(340 + c * 240, now);
+    osc.frequency.exponentialRampToValueAtTime(110 + c * 35, now + 0.065 + c * 0.02);
+    gain.gain.setValueAtTime(0.18 + c * 0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07 + c * 0.025);
     osc.connect(gain).connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.075);
+    osc.stop(now + 0.1);
+
+    // Crisp tape-whip crack on charged bullet passes
+    if (c > 0.15 && this.noiseBuffer) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1600 + c * 1100, now);
+      filter.Q.setValueAtTime(1.4, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.12 * c, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      noise.connect(filter).connect(ng).connect(ctx.destination);
+      noise.start(now);
+      noise.stop(now + 0.075);
+    }
   }
 
   public playShot(isSlapShot: boolean): void {

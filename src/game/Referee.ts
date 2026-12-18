@@ -203,4 +203,23 @@ export class Referee {
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
   }
+
+  public applyReplayPose(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    anim: import('../visuals/CharacterBuilder').RigAnimState,
+    animDelta: number
+  ): void {
+    this.group.position.set(x, y, z);
+    this.group.rotation.y = yaw;
+    this.rig.setAnimState(anim);
+    this.rig.updateAnimation(animDelta, false);
+  }
+
+  public restoreLivePose(): void {
+    this.sync();
+    this.rig.updateAnimation(0, false);
+  }
 }

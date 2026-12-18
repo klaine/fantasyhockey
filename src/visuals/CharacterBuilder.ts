@@ -1447,6 +1447,7 @@ export interface ArticulatedRig {
   bladeTipLocal: THREE.Vector3;
   handRightBone: THREE.Object3D | null;
   stickMount: THREE.Group | null;
+  getAnimState: () => RigAnimState;
   setAnimState: (state: RigAnimState, speedScale?: number) => void;
   updateAnimation: (
     delta: number,
@@ -1768,6 +1769,7 @@ function createRigController(
     bladeTipLocal,
     handRightBone,
     stickMount,
+    getAnimState: () => currentState ?? initialAnim,
     setAnimState,
     updateAnimation,
   };

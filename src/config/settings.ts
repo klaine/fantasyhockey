@@ -132,6 +132,8 @@ export const MATCH_CONFIG = {
   faceoffSetupSec: 1.6,
   slapShotThresholdSec: 0.22,
   slapShotMaxChargeSec: 0.92,
+  passChargeStartSec: 0.12,
+  passMaxChargeSec: 0.78,
   saucerThresholdSec: 0.24,
   skaterRadius: 0.46,
   goalieRadius: 0.56,

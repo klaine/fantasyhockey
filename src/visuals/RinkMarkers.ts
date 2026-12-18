@@ -175,7 +175,8 @@ export class RinkMarkers {
     hasPuck: boolean,
     shootCharge: number,
     passTarget: { x: number; z: number } | null,
-    mouseAimPoint?: { x: number; z: number } | null
+    mouseAimPoint?: { x: number; z: number } | null,
+    passCharge = 0
   ): void {
     const pulse = 1 + Math.sin(elapsed * 6) * 0.04;
     this.activeRing.position.x = playerX;
@@ -211,6 +212,13 @@ export class RinkMarkers {
       this.chargeArcMesh.scale.setScalar(0.75 + shootCharge * 0.45);
       this.chargeArcMat.opacity = 0.35 + shootCharge * 0.65;
       this.chargeArcMat.color.set(shootCharge > 0.78 ? '#ff3b3b' : '#ffaa3b');
+    } else if (passCharge > 0.02 && hasPuck) {
+      this.chargeArcMesh.visible = true;
+      this.chargeArcMesh.position.x = playerX;
+      this.chargeArcMesh.position.z = playerZ;
+      this.chargeArcMesh.scale.setScalar(0.78 + passCharge * 0.46);
+      this.chargeArcMat.opacity = 0.38 + passCharge * 0.62;
+      this.chargeArcMat.color.set(passCharge > 0.78 ? '#88ffff' : '#4df2c2');
     } else {
       this.chargeArcMesh.visible = false;
     }
@@ -219,7 +227,22 @@ export class RinkMarkers {
       this.passTargetRing.visible = true;
       this.passTargetRing.position.x = passTarget.x;
       this.passTargetRing.position.z = passTarget.z;
-      this.passTargetRing.rotation.y = elapsed * 2.2;
+      const chargeBoost = passCharge > 0.02 ? passCharge : 0;
+      this.passTargetRing.rotation.y = elapsed * (2.2 + chargeBoost * 5.5);
+      this.passTargetRing.scale.setScalar(
+        1 + chargeBoost * 0.28 + Math.sin(elapsed * (6 + chargeBoost * 10)) * 0.05
+      );
+      const ptMat = this.passTargetRing.material as THREE.MeshBasicMaterial;
+      ptMat.opacity = 0.72 + chargeBoost * 0.28;
+      ptMat.color.set(
+        chargeBoost > 0.75
+          ? '#a6ffff'
+          : chargeBoost > 0.05
+            ? '#52ffce'
+            : this.theme === 'away'
+              ? '#ff85c0'
+              : '#5cf2c8'
+      );
     } else {
       this.passTargetRing.visible = false;
     }
@@ -233,14 +256,19 @@ export class RinkMarkers {
       this.mouseReticle.rotation.y = elapsed * 1.8;
 
       const retOuterMat = (this.mouseReticle.children[1] as THREE.Mesh).material as THREE.MeshBasicMaterial;
-      retOuterMat.color.set(hasPuck ? '#ffcf33' : '#00f5c4');
+      retOuterMat.color.set(
+        hasPuck && passCharge > 0.05 ? '#66fff0' : hasPuck ? '#ffcf33' : '#00f5c4'
+      );
 
       const dist = Math.hypot(mouseAimPoint.x - playerX, mouseAimPoint.z - playerZ);
       this.aimLine.visible = dist > 1.1;
       if (this.aimLine.visible) {
         const lineMat = this.aimLine.material as THREE.LineBasicMaterial;
-        lineMat.color.set(hasPuck ? '#ffd866' : '#7efce0');
-        lineMat.opacity = hasPuck ? 0.45 : 0.24;
+        lineMat.color.set(
+          hasPuck && passCharge > 0.05 ? '#66fff0' : hasPuck ? '#ffd866' : '#7efce0'
+        );
+        lineMat.opacity =
+          hasPuck && passCharge > 0.05 ? 0.55 + passCharge * 0.35 : hasPuck ? 0.45 : 0.24;
         // Start slightly outside player ring, end at cursor
         const ux = (mouseAimPoint.x - playerX) / dist;
         const uz = (mouseAimPoint.z - playerZ) / dist;

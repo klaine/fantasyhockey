@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { CAMERA_PRESETS, type CameraPresetId } from '../config/settings';
+import { CAMERA_PRESETS, RINK_DIMENSIONS, type CameraPresetId } from '../config/settings';
+import type { ReplayCameraMode } from '../game/ReplayManager';
 
 export class CameraRig {
   public readonly controls: OrbitControls;
@@ -19,6 +20,12 @@ export class CameraRig {
   public autoOrbit = false;
   private activePreset: CameraPresetId = 'overview';
   private matchMode: 'off' | 'broadcast' | 'action' = 'off';
+  private replayMode: ReplayCameraMode | null = null;
+  private replayPuckPos = new THREE.Vector3(0, RINK_DIMENSIONS.iceY + 0.05, 0);
+  private replaySmoothDir = new THREE.Vector2(1, 0);
+  private replayFocusNet: 'west' | 'east' = 'east';
+  private replayCornerSignZ = 1;
+  private replaySnapNext = false;
 
   private desiredPos = new THREE.Vector3();
   private desiredTarget = new THREE.Vector3();
@@ -53,6 +60,7 @@ export class CameraRig {
   }
 
   public setMatchCameraMode(mode: 'off' | 'broadcast' | 'action'): void {
+    this.replayMode = null;
     this.matchMode = mode;
     this.controls.enabled = mode === 'off';
     if (mode !== 'off') {
@@ -66,6 +74,65 @@ export class CameraRig {
 
   public getMatchCameraMode(): 'off' | 'broadcast' | 'action' {
     return this.matchMode;
+  }
+
+  public setReplayCameraMode(mode: ReplayCameraMode | null, snap = true): void {
+    const prevMode = this.replayMode;
+    this.replayMode = mode;
+    if (!mode) {
+      this.controls.enabled = this.matchMode === 'off';
+      return;
+    }
+    this.isTransitioning = false;
+    this.replaySnapNext = snap;
+    if (mode === 'free_orbit') {
+      this.controls.enabled = true;
+      this.camera.fov = 48;
+      this.camera.updateProjectionMatrix();
+      if (prevMode !== 'free_orbit' || snap) {
+        const px = THREE.MathUtils.clamp(this.replayPuckPos.x, -26, 26);
+        const pz = THREE.MathUtils.clamp(this.replayPuckPos.z, -12, 12);
+        this.controls.target.set(px, 0.85, pz);
+        this.camera.position.set(px * 0.75, 11.5, pz + 16.5);
+        this.controls.update();
+      }
+      return;
+    }
+
+    this.controls.enabled = false;
+    const fovMap: Record<Exclude<ReplayCameraMode, 'free_orbit'>, number> = {
+      broadcast: 44,
+      puck_cam: 52,
+      goal_cam: 60,
+      overhead: 48,
+      corner_cam: 50,
+    };
+    this.camera.fov = fovMap[mode];
+    this.camera.updateProjectionMatrix();
+  }
+
+  public setReplayFocus(
+    puckX: number,
+    puckY: number,
+    puckZ: number,
+    puckVx: number,
+    puckVz: number,
+    focusNet: 'west' | 'east'
+  ): void {
+    this.replayPuckPos.set(puckX, puckY, puckZ);
+    this.replayFocusNet = focusNet;
+    const spd = Math.hypot(puckVx, puckVz);
+    if (spd > 1.8) {
+      const nx = puckVx / spd;
+      const nz = puckVz / spd;
+      this.replaySmoothDir.x = THREE.MathUtils.lerp(this.replaySmoothDir.x, nx, 0.12);
+      this.replaySmoothDir.y = THREE.MathUtils.lerp(this.replaySmoothDir.y, nz, 0.12);
+      const dLen = this.replaySmoothDir.length();
+      if (dLen > 1e-4) this.replaySmoothDir.divideScalar(dLen);
+    }
+    if (Math.abs(puckZ) > 3.2) {
+      this.replayCornerSignZ = puckZ >= 0 ? -1 : 1; // Opposite corner gives unobstructed cross-slot view
+    }
   }
 
   public setFollowTarget(x: number, y: number, z: number): void {
@@ -93,6 +160,7 @@ export class CameraRig {
   public goToPreset(id: CameraPresetId): void {
     const preset = CAMERA_PRESETS[id];
     if (!preset) return;
+    this.replayMode = null;
     this.activePreset = id;
 
     if (id === 'broadcast' || id === 'action') {
@@ -124,6 +192,71 @@ export class CameraRig {
   }
 
   public update(delta: number): void {
+    if (this.replayMode) {
+      if (this.replayMode === 'free_orbit') {
+        this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -36, 36);
+        this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -24, 24);
+        this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.3, 28);
+        if (this.camera.position.y < 0.75) this.camera.position.y = 0.75;
+        this.controls.update();
+        return;
+      }
+
+      const px = this.replayPuckPos.x;
+      const py = this.replayPuckPos.y;
+      const pz = this.replayPuckPos.z;
+      const netSign = this.replayFocusNet === 'east' ? 1 : -1;
+      const goalX = netSign * (RINK_DIMENSIONS.length / 2 - RINK_DIMENSIONS.goalLineOffset); // ±26
+
+      if (this.replayMode === 'broadcast') {
+        const fx = THREE.MathUtils.clamp(px, -23, 23);
+        const fz = THREE.MathUtils.clamp(pz, -10, 10);
+        const zoneZoom = Math.abs(fx) > 14 ? 3.2 : 0;
+        this.desiredPos.set(fx * 0.62, 17.8 - zoneZoom * 0.5, 28.4 + fz * 0.36 - zoneZoom);
+        this.desiredTarget.set(fx * 0.85, 0.85, fz * 0.48 - 1.0);
+      } else if (this.replayMode === 'puck_cam') {
+        const dx = this.replaySmoothDir.x;
+        const dz = this.replaySmoothDir.y;
+        const backDist = 8.8;
+        const cx = THREE.MathUtils.clamp(px - dx * backDist, -28.8, 28.8);
+        const cz = THREE.MathUtils.clamp(pz - dz * backDist + 1.6, -13.2, 13.2);
+        this.desiredPos.set(cx, 3.35 + Math.max(0, py - RINK_DIMENSIONS.iceY) * 0.4, cz);
+        this.desiredTarget.set(px + dx * 2.2, Math.max(0.55, py + 0.3), pz + dz * 2.2);
+      } else if (this.replayMode === 'goal_cam') {
+        // Inside/above the crossbar looking straight out through the crease at incoming play!
+        this.desiredPos.set(goalX + netSign * 0.88, RINK_DIMENSIONS.iceY + 1.68, THREE.MathUtils.clamp(-pz * 0.08, -0.5, 0.5));
+        const lookX = THREE.MathUtils.clamp(px, goalX - netSign * 22, goalX - netSign * 1.2);
+        this.desiredTarget.set(lookX, Math.max(0.48, py + 0.25), THREE.MathUtils.clamp(pz * 0.88, -11, 11));
+      } else if (this.replayMode === 'overhead') {
+        const fx = THREE.MathUtils.clamp(px * 0.9, -22, 22);
+        const fz = THREE.MathUtils.clamp(pz * 0.72, -8, 8);
+        this.desiredPos.set(fx, 25.5, fz + 2.6);
+        this.desiredTarget.set(fx, 0.2, fz * 0.92);
+      } else {
+        // corner_cam: low behind-the-glass corner camera looking across the slot & crease
+        const cornerX = netSign * 28.8;
+        const cornerZ = this.replayCornerSignZ * 13.4;
+        this.desiredPos.set(cornerX, 3.15, cornerZ);
+        this.desiredTarget.set(
+          THREE.MathUtils.lerp(px, goalX - netSign * 4.5, 0.28),
+          Math.max(0.65, py + 0.32),
+          THREE.MathUtils.lerp(pz, 0, 0.24)
+        );
+      }
+
+      if (this.replaySnapNext) {
+        this.camera.position.copy(this.desiredPos);
+        this.controls.target.copy(this.desiredTarget);
+        this.replaySnapNext = false;
+      } else {
+        const alpha = 1 - Math.exp(-delta * 6.5);
+        this.camera.position.lerp(this.desiredPos, alpha);
+        this.controls.target.lerp(this.desiredTarget, alpha);
+      }
+      this.camera.lookAt(this.controls.target);
+      return;
+    }
+
     if (this.matchMode === 'broadcast') {
       // Elevated side broadcast cam from south bleachers looking north over rink, benches & aurora
       const fx = THREE.MathUtils.clamp(this.followFocus.x, -22, 22);

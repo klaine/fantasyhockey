@@ -136,19 +136,21 @@ export class CoachManager {
     return aura;
   }
 
-  public update(delta: number, _elapsed: number): void {
+  public update(delta: number, _elapsed: number, tickGameplay = true): void {
     let auroraTarget = 0;
     let snowTarget = 0;
 
     for (const actor of [this.home, this.away]) {
       if (!actor) continue;
-      // Gentle passive meter trickle so matches always feel lively
-      actor.meter = Math.min(100, actor.meter + delta * 2.1);
+      if (tickGameplay) {
+        // Gentle passive meter trickle so matches always feel lively
+        actor.meter = Math.min(100, actor.meter + delta * 2.1);
 
-      for (const [id, rem] of actor.activeSpells.entries()) {
-        const next = rem - delta;
-        if (next <= 0) actor.activeSpells.delete(id);
-        else actor.activeSpells.set(id, next);
+        for (const [id, rem] of actor.activeSpells.entries()) {
+          const next = rem - delta;
+          if (next <= 0) actor.activeSpells.delete(id);
+          else actor.activeSpells.set(id, next);
+        }
       }
 
       if ((actor.activeSpells.get('aurora_borealis_surge') ?? 0) > 0) {
@@ -161,7 +163,9 @@ export class CoachManager {
       // Expressive Rinkside Coach Skeletal Animation!
       const auraMat = actor.rig.auraMesh.material as THREE.MeshBasicMaterial;
       if (actor.castAnimTimer > 0) {
-        actor.castAnimTimer = Math.max(0, actor.castAnimTimer - delta);
+        if (tickGameplay) {
+          actor.castAnimTimer = Math.max(0, actor.castAnimTimer - delta);
+        }
         actor.rig.setAnimState('coach_cast');
         auraMat.opacity = 0.72;
         actor.rig.auraMesh.rotation.z += delta * 3.5;

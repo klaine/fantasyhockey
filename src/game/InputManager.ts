@@ -21,8 +21,9 @@ export interface PlayerInputFrame {
   wasSlapShot: boolean;
   checkPressed: boolean;
 
-  // Offense: Pass (tap = crisp pass, hold = saucer). Defense: Poke (tap) / Sweep Trip (hold)
+  // Offense: Pass (tap = crisp pass, hold = charged faster saucer pass). Defense: Poke (tap) / Sweep Trip (hold)
   passHeld: boolean;
+  passCharge: number; // 0..1 when charging a snap/saucer pass
   passReleased: boolean;
   wasSaucerPass: boolean;
   pokePressed: boolean;
@@ -178,6 +179,24 @@ export class InputManager {
     this.shootHoldTime = 0;
     this.passHoldTime = 0;
   };
+
+  /** Clears transient holds/clicks and latches held pause inputs so resuming from menu never fires stray actions. */
+  public resetTransientState(): void {
+    this.mouseLeftDown = false;
+    this.mouseRightDown = false;
+    this.mouseMiddleDown = false;
+    this.mouseMiddleTrickQueued = false;
+    this.mouseWheelSwitch = false;
+    this.shootHoldTime = 0;
+    this.passHoldTime = 0;
+    this.prevShootDown = false;
+    this.prevPassDown = false;
+    this.prevTrickDown = false;
+    this.prevSkillDown = false;
+    this.prevSwitchDown = false;
+    this.prevSpellButtons = [false, false, false];
+    this.prevPauseDown = this.keysDown.has('Escape') || Boolean(this.remoteInput?.pause);
+  }
 
   private updateMouseWorldPoint(): boolean {
     if (!this.enabled || this.mouseMode === 'off' || !this.mouseActiveOnCanvas) return false;
@@ -369,11 +388,21 @@ export class InputManager {
       this.shootHoldTime = 0;
     }
 
-    // Pass / Poke / Sweep-Trip tap-vs-hold
+    // Pass / Poke / Sweep-Trip tap-vs-hold (holding charges a faster, snappier saucer pass)
     let passReleased = false;
     let wasSaucerPass = false;
+    let passCharge = 0;
     let pokePressed = false;
     let sweepTripPressed = false;
+
+    const computePassCharge = (holdSec: number): number => {
+      if (holdSec < MATCH_CONFIG.passChargeStartSec) return 0;
+      return Math.min(
+        1,
+        (holdSec - MATCH_CONFIG.passChargeStartSec) /
+          (MATCH_CONFIG.passMaxChargeSec - MATCH_CONFIG.passChargeStartSec)
+      );
+    };
 
     let outAimX = aimX;
     let outAimZ = aimZ;
@@ -384,6 +413,7 @@ export class InputManager {
     if (passDown) {
       const prevT = this.passHoldTime;
       this.passHoldTime += delta;
+      passCharge = computePassCharge(this.passHoldTime);
       if (prevT === 0) {
         pokePressed = true;
         // Snapshot the aim direction when Pass is pressed so skating past the cursor during a quick tap never reverses it!
@@ -399,6 +429,7 @@ export class InputManager {
     } else if (this.prevPassDown) {
       passReleased = true;
       wasSaucerPass = this.passHoldTime >= MATCH_CONFIG.saucerThresholdSec;
+      passCharge = computePassCharge(this.passHoldTime);
       // On a quick pass tap (<0.28s), if release-time cursor ended up behind the press-time aim because the skater
       // glided past their cursor, preserve the press-time forward aim!
       if (this.passHoldTime < 0.28 && Math.hypot(this.passSnapAimX, this.passSnapAimZ) > 0.25) {
@@ -454,6 +485,7 @@ export class InputManager {
       wasSlapShot,
       checkPressed,
       passHeld: passDown,
+      passCharge,
       passReleased,
       wasSaucerPass,
       pokePressed,
@@ -505,6 +537,11 @@ export class RemotePlayerInput {
     this.prevSwitchDown = false;
     this.prevSpellButtons = [false, false, false];
     this.prevPauseDown = false;
+  }
+
+  public resetTransientState(): void {
+    this.resetHolds();
+    this.prevPauseDown = Boolean(this.state?.pause);
   }
 
   public poll(delta: number, cameraMode: 'broadcast' | 'action' | 'off'): PlayerInputFrame {
@@ -568,14 +605,25 @@ export class RemotePlayerInput {
 
     let passReleased = false;
     let wasSaucerPass = false;
+    let passCharge = 0;
     let pokePressed = false;
     let sweepTripPressed = false;
     let outAimX = aimX;
     let outAimZ = aimZ;
 
+    const computePassCharge = (holdSec: number): number => {
+      if (holdSec < MATCH_CONFIG.passChargeStartSec) return 0;
+      return Math.min(
+        1,
+        (holdSec - MATCH_CONFIG.passChargeStartSec) /
+          (MATCH_CONFIG.passMaxChargeSec - MATCH_CONFIG.passChargeStartSec)
+      );
+    };
+
     if (passDown) {
       const prevT = this.passHoldTime;
       this.passHoldTime += delta;
+      passCharge = computePassCharge(this.passHoldTime);
       if (prevT === 0) {
         pokePressed = true;
         this.passSnapAimX = aimX;
@@ -587,6 +635,7 @@ export class RemotePlayerInput {
     } else if (this.prevPassDown) {
       passReleased = true;
       wasSaucerPass = this.passHoldTime >= MATCH_CONFIG.saucerThresholdSec;
+      passCharge = computePassCharge(this.passHoldTime);
       if (this.passHoldTime < 0.28 && Math.hypot(this.passSnapAimX, this.passSnapAimZ) > 0.25) {
         if (Math.hypot(aimX, aimZ) < 0.25) {
           outAimX = this.passSnapAimX;
@@ -632,6 +681,7 @@ export class RemotePlayerInput {
       wasSlapShot,
       checkPressed,
       passHeld: passDown,
+      passCharge,
       passReleased,
       wasSaucerPass,
       pokePressed,

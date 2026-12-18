@@ -1012,4 +1012,44 @@ export class Skater implements PuckOwnerRef {
     this.group.rotation.y = this.yaw;
     this.tmpVec.set(0, 0, 0);
   }
+
+  public applyReplayPose(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    modelY: number,
+    modelRotX: number,
+    anim: RigAnimState,
+    windup: number,
+    auraOpacity: number,
+    hasPuck: boolean,
+    animDelta: number,
+    stickObstacles?: readonly StickObstacle[]
+  ): void {
+    this.group.position.set(x, y, z);
+    this.group.rotation.y = yaw;
+    this.rig.modelRoot.position.y = modelY;
+    this.rig.modelRoot.rotation.x = modelRotX;
+    const auraMat = this.rig.auraMesh.material as THREE.MeshBasicMaterial;
+    auraMat.opacity = auraOpacity;
+    if (auraOpacity > 0.05 && animDelta > 0) {
+      this.rig.auraMesh.rotation.z += animDelta * 3.5;
+    }
+    const alignStick =
+      anim === 'idle' ||
+      anim === 'skate' ||
+      anim === 'sprint' ||
+      anim === 'dodge_left' ||
+      anim === 'dodge_right';
+    this.rig.setAnimState(anim, 1.0);
+    this.rig.updateAnimation(animDelta, alignStick, null, stickObstacles, this.id, hasPuck, windup);
+  }
+
+  public restoreLivePose(stickObstacles?: readonly StickObstacle[]): void {
+    this.syncTransform();
+    this.rig.modelRoot.rotation.x = this.isBoulderRolling ? this.boulderRollAngle : 0;
+    this.rig.modelRoot.position.y = this.isBoulderRolling ? 0.58 : 0;
+    this.rig.updateAnimation(0, !this.inPenaltyBox, null, stickObstacles, this.id, false, this.windupCharge);
+  }
 }

@@ -17,6 +17,12 @@ import { CoachManager } from './CoachManager';
 import { HazardsAndVFX } from './HazardsAndVFX';
 import { AIController } from './AIController';
 import {
+  ReplayManager,
+  type ReplayCameraMode,
+  type ReplayHUDSnapshot,
+  type ReplaySpeed,
+} from './ReplayManager';
+import {
   getGoalLineX,
   getNeutralFaceoffDotX,
   hasPuckExitedAttackZone,
@@ -29,7 +35,17 @@ import {
   type StickObstacle,
 } from './Physics';
 
-export type MatchPhase = 'menu' | 'showcase' | 'lineup' | 'faceoff' | 'playing' | 'goal' | 'period_break' | 'finished';
+export type MatchPhase =
+  | 'menu'
+  | 'showcase'
+  | 'lineup'
+  | 'replay'
+  | 'faceoff'
+  | 'playing'
+  | 'goal'
+  | 'period_break'
+  | 'finished';
+type ResumableMatchPhase = 'faceoff' | 'playing' | 'goal' | 'period_break';
 export type DifficultyLevel = 'rookie' | 'pro' | 'legend';
 
 export interface MatchSettings {
@@ -57,6 +73,7 @@ export interface SkaterHUDSnapshot {
 
 export interface MatchHUDSnapshot {
   phase: MatchPhase;
+  canResumeMatch: boolean;
   homeTeam: TeamSpec;
   awayTeam: TeamSpec;
   homeScore: number;
@@ -81,6 +98,7 @@ export interface MatchHUDSnapshot {
   delayedPenaltySide: 'home' | 'away' | null;
   delayedOffsideSide: 'home' | 'away' | null;
   refStatusText: string;
+  replay: ReplayHUDSnapshot;
 }
 
 export class GameController {
@@ -90,6 +108,7 @@ export class GameController {
   public readonly awayInput = new RemotePlayerInput();
   public readonly coachManager = new CoachManager();
   public readonly hazards = new HazardsAndVFX();
+  public readonly replay = new ReplayManager();
 
   private readonly puck = new Puck();
   private readonly referee = new Referee();
@@ -122,6 +141,10 @@ export class GameController {
   private readonly actorsGroup = new THREE.Group();
 
   public phase: MatchPhase = 'menu';
+  private pausedPhase: ResumableMatchPhase | null = null;
+  private pausedCameraMode: 'broadcast' | 'action' = 'broadcast';
+  private replayReturnPhase: MatchPhase = 'playing';
+  private replayReturnCamMode: 'broadcast' | 'action' | 'off' = 'broadcast';
   private homeScore = 0;
   private awayScore = 0;
   private period = 1;
@@ -182,6 +205,9 @@ export class GameController {
 
   public startMatch(newSettings: MatchSettings): void {
     this.sound.unlock();
+    this.pausedPhase = null;
+    this.pausedCameraMode = 'broadcast';
+    this.replay.clearMatchHistory();
     this.settings = { ...newSettings };
     this.homeScore = 0;
     this.awayScore = 0;
@@ -194,6 +220,8 @@ export class GameController {
     this.markers.setVisible(true);
     this.awayMarkers.setVisible(this.awayInput.isConnected());
     this.cameraRig.setMatchCameraMode('broadcast');
+    this.input.resetTransientState();
+    this.awayInput.resetTransientState();
     this.input.enabled = true;
     this.awayInput.enabled = true;
     this.startFaceoff(0, 0, `${this.homeTeam.shortName} vs ${this.awayTeam.shortName}`, '1ST PERIOD FACEOFF');
@@ -231,7 +259,47 @@ export class GameController {
     this.lineupGallery.setPose(pose);
   }
 
+  private isActiveMatchPhase(phase: MatchPhase): phase is ResumableMatchPhase {
+    return (
+      phase === 'faceoff' ||
+      phase === 'playing' ||
+      phase === 'goal' ||
+      phase === 'period_break'
+    );
+  }
+
+  public canResumeMatch(): boolean {
+    return this.pausedPhase !== null;
+  }
+
+  public resumeMatch(): void {
+    if (!this.pausedPhase) return;
+    const nextPhase = this.pausedPhase;
+    this.pausedPhase = null;
+    this.sound.unlock();
+    this.setMatchActorsVisible(true);
+    this.lineupGallery.setVisible(false);
+    this.rink.setPropsVisible(false);
+    this.markers.setVisible(true);
+    this.awayMarkers.setVisible(this.awayInput.isConnected());
+    this.cameraRig.setMatchCameraMode(this.pausedCameraMode);
+    this.input.resetTransientState();
+    this.awayInput.resetTransientState();
+    this.input.enabled = true;
+    this.awayInput.enabled = true;
+    this.setPhase(nextPhase);
+  }
+
   public openMenu(): void {
+    if (this.phase === 'replay') {
+      this.cleanupReplayVisuals();
+    } else if (this.isActiveMatchPhase(this.phase)) {
+      this.pausedPhase = this.phase;
+      const curCam = this.cameraRig.getMatchCameraMode();
+      this.pausedCameraMode = curCam === 'action' ? 'action' : 'broadcast';
+    } else if (this.phase === 'finished') {
+      this.pausedPhase = null;
+    }
     this.setMatchActorsVisible(true);
     this.lineupGallery.setVisible(false);
     this.setPhase('menu');
@@ -242,13 +310,163 @@ export class GameController {
     this.cameraRig.goToPreset('overview');
   }
 
+  public startReplayLast30(initialCam?: ReplayCameraMode): boolean {
+    const started = this.replay.startLast30Replay(initialCam);
+    return this.enterReplayCommon(started);
+  }
+
+  public startGoalReplay(goalId?: number, initialCam: ReplayCameraMode = 'puck_cam'): boolean {
+    const targetId = goalId ?? this.replay.getLatestGoalId();
+    if (targetId === null) return this.startReplayLast30(initialCam);
+    const started = this.replay.startGoalReplay(targetId, initialCam);
+    return this.enterReplayCommon(started);
+  }
+
+  private enterReplayCommon(started: boolean): boolean {
+    if (!started) return false;
+    if (this.phase !== 'replay') {
+      this.replayReturnPhase = this.phase;
+      this.replayReturnCamMode = this.cameraRig.getMatchCameraMode();
+    }
+    this.setMatchActorsVisible(true);
+    this.hazards.group.visible = false;
+    this.lineupGallery.setVisible(false);
+    this.rink.setPropsVisible(false);
+    this.markers.setVisible(false);
+    this.awayMarkers.setVisible(false);
+    this.input.enabled = false;
+    this.awayInput.enabled = false;
+    this.cameraRig.setReplayCameraMode(this.replay.getCameraMode(), true);
+    this.setPhase('replay');
+    // Immediately apply initial frame so camera snaps cleanly onto the opening moment
+    this.stepReplayVisuals(0);
+    return true;
+  }
+
+  private cleanupReplayVisuals(): void {
+    this.replay.stopReplay();
+    this.cameraRig.setReplayCameraMode(null);
+    const allSkaters = [...this.homeSkaters, ...this.awaySkaters];
+    this.rebuildStickObstacles(allSkaters);
+    for (const s of allSkaters) s.restoreLivePose(this.stickObstacles);
+    this.homeGoalie?.restoreLivePose(this.stickObstacles);
+    this.awayGoalie?.restoreLivePose(this.stickObstacles);
+    this.referee.restoreLivePose();
+    this.puck.restoreLivePose();
+    this.hazards.group.visible = true;
+  }
+
+  public exitReplay(): void {
+    if (this.phase !== 'replay') return;
+    this.cleanupReplayVisuals();
+
+    const returnTo = this.replayReturnPhase;
+    if (returnTo === 'menu' || returnTo === 'showcase' || returnTo === 'lineup') {
+      this.setMatchActorsVisible(true);
+      this.lineupGallery.setVisible(false);
+      this.setPhase('menu');
+      this.input.enabled = false;
+      this.awayInput.enabled = false;
+      this.markers.setVisible(false);
+      this.awayMarkers.setVisible(false);
+      this.cameraRig.goToPreset('overview');
+      return;
+    }
+
+    this.setMatchActorsVisible(true);
+    this.markers.setVisible(returnTo !== 'finished');
+    this.awayMarkers.setVisible(returnTo !== 'finished' && this.awayInput.isConnected());
+    this.cameraRig.setMatchCameraMode(this.replayReturnCamMode === 'action' ? 'action' : 'broadcast');
+    this.input.resetTransientState();
+    this.awayInput.resetTransientState();
+    this.input.enabled = true;
+    this.awayInput.enabled = true;
+    this.setPhase(returnTo);
+  }
+
+  public setReplayCamera(mode: ReplayCameraMode): void {
+    this.replay.setCameraMode(mode);
+    if (this.phase === 'replay') {
+      this.cameraRig.setReplayCameraMode(mode, mode !== 'free_orbit');
+    }
+  }
+
+  public cycleReplayCamera(): void {
+    const next = this.replay.cycleCameraMode();
+    if (this.phase === 'replay') {
+      this.cameraRig.setReplayCameraMode(next, next !== 'free_orbit');
+    }
+  }
+
+  public toggleReplayPlayPause(): void {
+    this.replay.togglePlayPause();
+  }
+
+  public setReplaySpeed(speed: ReplaySpeed): void {
+    this.replay.setSpeed(speed);
+  }
+
+  public seekReplay(sec: number): void {
+    this.replay.seekTo(sec);
+    if (this.phase === 'replay') {
+      this.stepReplayVisuals(0);
+    }
+  }
+
+  public skipReplay(deltaSec: number): void {
+    this.replay.skipBy(deltaSec);
+    if (this.phase === 'replay') {
+      this.stepReplayVisuals(0);
+    }
+  }
+
+  private stepReplayVisuals(delta: number): void {
+    const allSkaters = [...this.homeSkaters, ...this.awaySkaters];
+    const sample = this.replay.updatePlayback(
+      delta,
+      allSkaters,
+      [this.homeGoalie, this.awayGoalie],
+      this.referee,
+      this.puck,
+      []
+    );
+    if (sample) {
+      this.cameraRig.setReplayFocus(
+        sample.puckX,
+        sample.puckY,
+        sample.puckZ,
+        sample.puckVx,
+        sample.puckVz,
+        sample.focusNetSide
+      );
+    }
+  }
+
+  private recordReplaySample(delta: number): void {
+    const allSkaters = [...this.homeSkaters, ...this.awaySkaters];
+    this.replay.recordStep(
+      delta,
+      this.period,
+      this.clockSec,
+      this.homeScore,
+      this.awayScore,
+      allSkaters,
+      [this.homeGoalie, this.awayGoalie],
+      this.referee,
+      this.puck
+    );
+  }
+
   public setPhoneInput(side: ControllerSide, state: RemoteInputState | null): void {
     if (side === 'home') {
       this.input.setRemoteInput(state);
     } else {
       this.awayInput.setState(state);
       const inMatch =
-        this.phase !== 'menu' && this.phase !== 'showcase' && this.phase !== 'lineup';
+        this.phase !== 'menu' &&
+        this.phase !== 'showcase' &&
+        this.phase !== 'lineup' &&
+        this.phase !== 'replay';
       this.awayMarkers.setVisible(inMatch && state !== null);
     }
   }
@@ -308,6 +526,9 @@ export class GameController {
 
   private setPhase(next: MatchPhase): void {
     this.phase = next;
+    if (next === 'finished') {
+      this.pausedPhase = null;
+    }
     this.scoreboardDirty = true;
   }
 
@@ -492,15 +713,21 @@ export class GameController {
 
   public update(delta: number, elapsed: number): void {
     this.rink.update(delta);
+    const isActiveMatch = this.isActiveMatchPhase(this.phase);
     this.crowd.update(elapsed, delta);
-    this.coachManager.update(delta, elapsed);
+    this.coachManager.update(delta, elapsed, isActiveMatch);
 
-    if (this.bannerTimer > 0) {
+    if ((isActiveMatch || this.phase === 'finished') && this.bannerTimer > 0) {
       this.bannerTimer = Math.max(0, this.bannerTimer - delta);
     }
 
     if (this.phase === 'lineup') {
       this.lineupGallery.update(delta);
+      return;
+    }
+
+    if (this.phase === 'replay') {
+      this.stepReplayVisuals(delta);
       return;
     }
 
@@ -559,6 +786,7 @@ export class GameController {
         }
         this.setPhase('playing');
       }
+      this.recordReplaySample(delta);
       this.updateScoreboardIfNeeded();
       return;
     }
@@ -600,6 +828,7 @@ export class GameController {
           this.startFaceoff(0, 0, 'CENTER ICE FACEOFF', `Period ${this.period}`);
         }
       }
+      this.recordReplaySample(delta);
       this.updateScoreboardIfNeeded();
       return;
     }
@@ -1080,7 +1309,8 @@ export class GameController {
       ctrlHasPuck,
       ctrl.windupCharge,
       passTarget ? { x: passTarget.pos.x, z: passTarget.pos.z } : null,
-      inputFrame.usingMouseAim ? { x: inputFrame.mouseWorldX, z: inputFrame.mouseWorldZ } : null
+      inputFrame.usingMouseAim ? { x: inputFrame.mouseWorldX, z: inputFrame.mouseWorldZ } : null,
+      ctrlHasPuck && inputFrame.passHeld ? inputFrame.passCharge : 0
     );
 
     this.awayMarkers.setVisible(awayHuman);
@@ -1096,7 +1326,8 @@ export class GameController {
         awayCtrlHasPuck,
         awayCtrl.windupCharge,
         awayPassTarget ? { x: awayPassTarget.pos.x, z: awayPassTarget.pos.z } : null,
-        null
+        null,
+        awayCtrlHasPuck && awayFrame.passHeld ? awayFrame.passCharge : 0
       );
     }
 
@@ -1111,6 +1342,7 @@ export class GameController {
         : this.puck.pos.z * 0.72 + ctrl.pos.z * 0.28;
     this.cameraRig.setFollowTarget(camX, 0.8, camZ);
 
+    this.recordReplaySample(delta);
     this.updateScoreboardIfNeeded();
   }
 
@@ -1145,7 +1377,7 @@ export class GameController {
           frame.usingMouseAim ? { x: frame.mouseWorldX, z: frame.mouseWorldZ } : null
         );
       }
-      // Pass (Crisp Pass vs Saucer Pass!)
+      // Pass (Tap = Crisp Pass, Hold = Charged Faster Saucer Pass!)
       else if (frame.passReleased) {
         const target = this.findBestPassTarget(
           ctrl,
@@ -1154,7 +1386,15 @@ export class GameController {
           frame.aimZ,
           frame.usingMouseAim ? { x: frame.mouseWorldX, z: frame.mouseWorldZ } : null
         );
-        this.firePass(ctrl, target, frame.wasSaucerPass, aura, frame.aimX, frame.aimZ);
+        this.firePass(
+          ctrl,
+          target,
+          frame.wasSaucerPass,
+          aura,
+          frame.aimX,
+          frame.aimZ,
+          frame.passCharge
+        );
       }
       // Tricks / Dekes!
       else if (frame.trickPressed) {
@@ -1312,8 +1552,10 @@ export class GameController {
     isSaucer: boolean,
     aura: ReturnType<CoachManager['getTeamAura']>,
     fallbackAimX = 0,
-    fallbackAimZ = 0
+    fallbackAimZ = 0,
+    passCharge = 0
   ): void {
+    const charge = THREE.MathUtils.clamp(passCharge, 0, 1);
     const hasFallback = Math.hypot(fallbackAimX, fallbackAimZ) > 0.2;
     let dirX = hasFallback ? fallbackAimX : Math.sin(skater.yaw);
     let dirZ = hasFallback ? fallbackAimZ : Math.cos(skater.yaw);
@@ -1331,12 +1573,17 @@ export class GameController {
       dist = Math.hypot(target.pos.x - this.puck.pos.x, target.pos.z - this.puck.pos.z) || 1;
     }
 
+    const baseSpeed = THREE.MathUtils.clamp(
+      11.5 + dist * 0.48 + skater.spec.stats.passing * 0.38,
+      12.5,
+      22.5
+    );
     const speed =
-      THREE.MathUtils.clamp(11.5 + dist * 0.48 + skater.spec.stats.passing * 0.38, 12.5, 22.5) *
+      THREE.MathUtils.clamp(baseSpeed * (1 + charge * 0.58) + charge * 3.0, 12.5, 34.0) *
       aura.passSpeedBonus;
 
     if (target) {
-      const flightTime = THREE.MathUtils.clamp(dist / Math.max(speed, 10), 0.06, 0.65);
+      const flightTime = THREE.MathUtils.clamp(dist / Math.max(speed, 10), 0.05, 0.65);
       // True skater-to-target forward vector (guaranteed to point forward even if blade tip is already close to target!)
       const fwdToTargetX = target.pos.x - skater.pos.x;
       const fwdToTargetZ = target.pos.z - skater.pos.z;
@@ -1371,18 +1618,28 @@ export class GameController {
       this.puck.passTimer = Math.max(1.35, flightTime + 0.65);
     }
 
-    const liftY = isSaucer ? 3.4 : 0.08;
+    const liftY = isSaucer ? THREE.MathUtils.lerp(2.75, 3.65, charge) : 0.08;
 
     skater.yaw = Math.atan2(dirX, dirZ);
-    skater.shotFollowThrough = 0.18;
+    skater.shotFollowThrough = 0.17 + charge * 0.12;
     // Sync prevPos at release and apply short grace timer so trailing teammates or adjacent bodies cannot snatch the pass backward on frame 0!
     this.puck.prevPos.copy(this.puck.pos);
     this.puck.releaseWithImpulse(dirX * speed, liftY, dirZ * speed, skater.side, skater.id, 0);
     this.puck.passSourceId = skater.id;
     this.puck.passSourceCooldown = 0.36;
     this.puck.passGraceTimer = 0.11;
-    this.sound.playPass();
-    this.coachManager.addMeter(skater.side, 2.5);
+    this.sound.playPass(charge);
+    if (charge >= 0.35) {
+      this.hazards.spawnSparks(
+        this.puck.pos.x,
+        RINK_DIMENSIONS.iceY + 0.12,
+        this.puck.pos.z,
+        charge > 0.78 ? '#88ffff' : '#5cf2c8',
+        Math.round(5 + charge * 7),
+        3.6 + charge * 2.8
+      );
+    }
+    this.coachManager.addMeter(skater.side, 2.5 + charge * 1.0);
 
     // If a human player passed to a teammate, immediately switch control to the receiver!
     if (target && !target.inPenaltyBox) {
@@ -2321,6 +2578,19 @@ export class GameController {
     const shooter =
       scorers.find((s) => s.id === this.puck.lastShooterId) ?? scorers[0];
 
+    this.replay.notifyGoalScored({
+      scoringSide,
+      netSide,
+      scorerName: shooter.spec.name,
+      scorerNum: shooter.spec.number,
+      teamShort: scoringTeam.shortName,
+      teamColor: scoringTeam.accentColor,
+      period: this.period,
+      clockSec: this.clockSec,
+      homeScore: this.homeScore,
+      awayScore: this.awayScore,
+    });
+
     for (const s of scorers) s.triggerCelebration(3.2);
 
     this.rink.triggerGoalLight(netSide, 3.6);
@@ -2556,6 +2826,7 @@ export class GameController {
 
     return {
       phase: this.phase,
+      canResumeMatch: this.pausedPhase !== null,
       homeTeam: this.homeTeam,
       awayTeam: this.awayTeam,
       homeScore: this.homeScore,
@@ -2580,6 +2851,7 @@ export class GameController {
       delayedPenaltySide: this.referee.delayedPenaltySide,
       delayedOffsideSide: this.delayedOffsideSide,
       refStatusText,
+      replay: this.replay.getHUDSnapshot(),
     };
   }
 }

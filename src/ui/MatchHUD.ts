@@ -3,6 +3,7 @@ import { TEAMS, TEAM_ORDER, type TeamId } from '../config/teams';
 import type { HostBridgeStatus, PhoneHostBridge } from '../controller/PhoneHostBridge';
 import { buildControllerUrl } from '../controller/protocol';
 import type { DifficultyLevel, GameController, MatchHUDSnapshot } from '../game/GameController';
+import type { ReplayCameraMode, ReplaySpeed } from '../game/ReplayManager';
 import type { LineupFocusId, LineupPoseId } from '../visuals/LineupGallery';
 
 export class MatchHUD {
@@ -19,13 +20,40 @@ export class MatchHUD {
 
   // Cached DOM references
   private menuEl!: HTMLElement;
+  private resumeBarEl!: HTMLElement;
+  private resumeMetaEl!: HTMLElement;
+  private btnResumeMatch!: HTMLButtonElement;
+  private btnResumeReplay30!: HTMLButtonElement;
+  private btnResumeReplayGoal!: HTMLButtonElement;
+  private btnPlayMatch!: HTMLButtonElement;
   private hudEl!: HTMLElement;
+  private replayHudEl!: HTMLElement;
   private showcaseBarEl!: HTMLElement;
   private lineupBarEl!: HTMLElement;
   private bannerEl!: HTMLElement;
   private bannerTitleEl!: HTMLElement;
   private bannerSubEl!: HTMLElement;
+  private goalReplayActionsEl!: HTMLElement;
   private finishActionsEl!: HTMLElement;
+  private btnFinishReplay!: HTMLButtonElement;
+  private lastResumeSig = '';
+
+  // Replay overlay refs
+  private rpTitleEl!: HTMLElement;
+  private rpSubEl!: HTMLElement;
+  private rpScoreEl!: HTMLElement;
+  private rpClipsEl!: HTMLElement;
+  private rpTimeCurEl!: HTMLElement;
+  private rpTimeDurEl!: HTMLElement;
+  private rpScrubberEl!: HTMLInputElement;
+  private rpGoalMarkerEl!: HTMLElement;
+  private rpPlayBtn!: HTMLButtonElement;
+  private rpFreeOrbitHintEl!: HTMLElement;
+  private rpCamBtns: HTMLButtonElement[] = [];
+  private rpSpeedBtns: HTMLButtonElement[] = [];
+  private isScrubbingReplay = false;
+  private lastReplayClipsSig = '';
+  private lastReplayDuration = 0;
 
   // Scorebug refs
   private sbHomeName!: HTMLElement;
@@ -40,6 +68,7 @@ export class MatchHUD {
   private sbOffside!: HTMLElement;
   private sbRefStatus!: HTMLElement;
   private btnOffsidesToggle!: HTMLButtonElement;
+  private btnReplayHud!: HTMLButtonElement;
   private btnCamToggle!: HTMLButtonElement;
   private btnMouseToggle!: HTMLButtonElement;
   private btnMute!: HTMLButtonElement;
@@ -108,6 +137,19 @@ export class MatchHUD {
             <p class="menu-subtitle">6 Unique Characters + Rinkside Coach Spells · Passing · Wrist &amp; Slap Shots · Tricks · Checking &amp; Tripping</p>
           </div>
 
+          <div class="resume-bar hidden" id="resume-bar">
+            <div class="resume-bar-info">
+              <span class="resume-pill">MATCH PAUSED</span>
+              <span class="resume-meta" id="resume-meta">SANTA 0 – 0 TROLLS · 1ST 02:00</span>
+              <span class="resume-hint">Press Esc to jump back onto the ice</span>
+            </div>
+            <div class="resume-bar-actions">
+              <button class="btn-secondary btn-sm hidden" id="btn-resume-replay-goal">🎬 Last Goal</button>
+              <button class="btn-secondary btn-sm hidden" id="btn-resume-replay-30">🎬 Replay 30s</button>
+              <button class="btn-primary btn-resume" id="btn-resume-match">▶ RESUME MATCH</button>
+            </div>
+          </div>
+
           <div class="team-pickers">
             <div class="picker-col">
               <div class="picker-label">YOUR TEAM (HOME)</div>
@@ -158,11 +200,12 @@ export class MatchHUD {
             <span><b>Mouse / WASD</b> Steer &amp; Aim</span>
             <span><b>Shift</b> Sprint</span>
             <span><b>Left-Click / Space</b> Wrist (tap) · Slap (hold) · Check</span>
-            <span><b>Right-Click / K</b> Pass / Saucer · Poke / Trip</span>
+            <span><b>Right-Click / K</b> Pass (tap) · Charged Pass (hold) · Poke / Trip</span>
             <span><b>Middle-Click / L</b> Trick/Deke</span>
             <span><b>Q</b> Skill</span>
             <span><b>1 2 3</b> Coach Spells</span>
             <span><b>Wheel / Tab</b> Switch</span>
+            <span><b>R</b> Instant Replay</span>
           </div>
         </div>
       </div>
@@ -219,6 +262,7 @@ export class MatchHUD {
             <span class="sb-offside hidden" id="sb-offside">DELAYED OFFSIDE</span>
           </div>
           <div class="sb-tools">
+            <button class="hud-icon-btn btn-replay-hud" id="btn-replay-hud" title="Instant Replay (Past 30s & Goals) [R]">🎬 Replay</button>
             <button class="hud-icon-btn btn-phone-hud" id="btn-phone-hud" title="Connect Phone Controller (QR Code)">📱 Phone</button>
             <button class="hud-icon-btn" id="btn-offsides-toggle" title="Toggle Offsides Rule (On / Off)">Offsides: On</button>
             <button class="hud-icon-btn" id="btn-mouse-toggle" title="Cycle Mouse Control: Steer+Aim / Aim Only / Keyboard Only">Mouse: Steer</button>
@@ -232,8 +276,12 @@ export class MatchHUD {
         <div class="event-banner hidden" id="event-banner">
           <div class="banner-title" id="banner-title">GOAL!</div>
           <div class="banner-sub" id="banner-sub">Scored by #10</div>
+          <div class="goal-replay-actions hidden" id="goal-replay-actions">
+            <button class="btn-secondary btn-sm btn-goal-replay" id="btn-goal-replay">🎬 Watch Goal Replay [R]</button>
+          </div>
           <div class="finish-actions hidden" id="finish-actions">
             <button class="btn-primary btn-sm" id="btn-rematch">Play Rematch</button>
+            <button class="btn-secondary btn-sm" id="btn-finish-replay">🎬 Replay Highlights</button>
             <button class="btn-secondary btn-sm" id="btn-finish-menu">Change Teams</button>
           </div>
         </div>
@@ -312,6 +360,66 @@ export class MatchHUD {
         </div>
       </div>
 
+      <!-- INSTANT REPLAY BROADCAST OVERLAY -->
+      <div class="replay-hud hidden" id="replay-hud">
+        <div class="replay-topbar">
+          <div class="replay-badge-card">
+            <div class="replay-live-pill"><span class="replay-rec-dot"></span>INSTANT REPLAY</div>
+            <div class="replay-clip-meta">
+              <div class="replay-clip-title" id="rp-title">LAST 30 SECONDS</div>
+              <div class="replay-clip-sub" id="rp-sub">Rolling Match Highlight</div>
+            </div>
+            <div class="replay-score-pill" id="rp-score">SANTA 0 – 0 TROLLS · 1ST 02:00</div>
+          </div>
+
+          <div class="replay-clips-bar" id="rp-clips-list"></div>
+        </div>
+
+        <div class="replay-dock">
+          <div class="replay-cam-row">
+            <span class="replay-row-label">CAMERA</span>
+            <div class="replay-pills" id="rp-cam-pills">
+              <button data-rcam="broadcast" class="active"><span class="rp-key">1</span>Broadcast</button>
+              <button data-rcam="puck_cam"><span class="rp-key">2</span>Puck Chase</button>
+              <button data-rcam="goal_cam"><span class="rp-key">3</span>Goal Cam</button>
+              <button data-rcam="overhead"><span class="rp-key">4</span>Overhead</button>
+              <button data-rcam="corner_cam"><span class="rp-key">5</span>Corner</button>
+              <button data-rcam="free_orbit"><span class="rp-key">6</span>Free Orbit</button>
+            </div>
+            <span class="replay-orbit-hint hidden" id="rp-orbit-hint">Drag to orbit 360° · Scroll to zoom · Right-drag to pan</span>
+          </div>
+
+          <div class="replay-timeline-row">
+            <span class="replay-time" id="rp-time-cur">00:00.0</span>
+            <div class="replay-scrubber-wrap">
+              <input type="range" id="rp-scrubber" class="replay-scrubber" min="0" max="1000" step="1" value="0" />
+              <div class="replay-goal-marker hidden" id="rp-goal-marker" title="Goal Moment"></div>
+            </div>
+            <span class="replay-time" id="rp-time-dur">00:30.0</span>
+          </div>
+
+          <div class="replay-transport-row">
+            <div class="replay-transport-group">
+              <button class="rp-btn" id="btn-rp-back5" title="Back 5 seconds (Left Arrow = -2s)">⏮ -5s</button>
+              <button class="rp-btn rp-btn-play" id="btn-rp-play" title="Play / Pause [Space]">⏸ Pause</button>
+              <button class="rp-btn" id="btn-rp-fwd5" title="Forward 5 seconds (Right Arrow = +2s)">+5s ⏭</button>
+            </div>
+
+            <div class="replay-speed-group">
+              <span class="replay-row-label">SPEED</span>
+              <div class="replay-pills" id="rp-speed-pills">
+                <button data-rspeed="0.25">0.25×</button>
+                <button data-rspeed="0.5" class="active">0.5×</button>
+                <button data-rspeed="1">1×</button>
+                <button data-rspeed="2">2×</button>
+              </div>
+            </div>
+
+            <button class="btn-primary btn-sm" id="btn-rp-exit" title="Exit Replay [Esc / R]">✕ Exit Replay</button>
+          </div>
+        </div>
+      </div>
+
       <!-- PHONE CONTROLLER QR PAIRING MODAL -->
       <div class="phone-modal hidden" id="phone-modal" role="dialog" aria-modal="true" aria-labelledby="phone-modal-title">
         <div class="phone-modal-card">
@@ -377,13 +485,35 @@ export class MatchHUD {
 
     // Query cached DOM nodes
     this.menuEl = document.getElementById('menu-overlay')!;
+    this.resumeBarEl = document.getElementById('resume-bar')!;
+    this.resumeMetaEl = document.getElementById('resume-meta')!;
+    this.btnResumeMatch = document.getElementById('btn-resume-match') as HTMLButtonElement;
+    this.btnResumeReplay30 = document.getElementById('btn-resume-replay-30') as HTMLButtonElement;
+    this.btnResumeReplayGoal = document.getElementById('btn-resume-replay-goal') as HTMLButtonElement;
+    this.btnPlayMatch = document.getElementById('btn-play-match') as HTMLButtonElement;
     this.hudEl = document.getElementById('match-hud')!;
+    this.replayHudEl = document.getElementById('replay-hud')!;
     this.showcaseBarEl = document.getElementById('showcase-return')!;
     this.lineupBarEl = document.getElementById('lineup-bar')!;
     this.bannerEl = document.getElementById('event-banner')!;
     this.bannerTitleEl = document.getElementById('banner-title')!;
     this.bannerSubEl = document.getElementById('banner-sub')!;
+    this.goalReplayActionsEl = document.getElementById('goal-replay-actions')!;
     this.finishActionsEl = document.getElementById('finish-actions')!;
+    this.btnFinishReplay = document.getElementById('btn-finish-replay') as HTMLButtonElement;
+
+    this.rpTitleEl = document.getElementById('rp-title')!;
+    this.rpSubEl = document.getElementById('rp-sub')!;
+    this.rpScoreEl = document.getElementById('rp-score')!;
+    this.rpClipsEl = document.getElementById('rp-clips-list')!;
+    this.rpTimeCurEl = document.getElementById('rp-time-cur')!;
+    this.rpTimeDurEl = document.getElementById('rp-time-dur')!;
+    this.rpScrubberEl = document.getElementById('rp-scrubber') as HTMLInputElement;
+    this.rpGoalMarkerEl = document.getElementById('rp-goal-marker')!;
+    this.rpPlayBtn = document.getElementById('btn-rp-play') as HTMLButtonElement;
+    this.rpFreeOrbitHintEl = document.getElementById('rp-orbit-hint')!;
+    this.rpCamBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#rp-cam-pills button'));
+    this.rpSpeedBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#rp-speed-pills button'));
 
     this.sbHomeName = document.getElementById('sb-home-name')!;
     this.sbAwayName = document.getElementById('sb-away-name')!;
@@ -397,6 +527,7 @@ export class MatchHUD {
     this.sbOffside = document.getElementById('sb-offside')!;
     this.sbRefStatus = document.getElementById('sb-ref-status')!;
     this.btnOffsidesToggle = document.getElementById('btn-offsides-toggle') as HTMLButtonElement;
+    this.btnReplayHud = document.getElementById('btn-replay-hud') as HTMLButtonElement;
     this.btnCamToggle = document.getElementById('btn-cam-toggle') as HTMLButtonElement;
     this.btnMouseToggle = document.getElementById('btn-mouse-toggle') as HTMLButtonElement;
     this.btnMute = document.getElementById('btn-mute-toggle') as HTMLButtonElement;
@@ -482,7 +613,16 @@ export class MatchHUD {
     });
 
     // Main actions
-    document.getElementById('btn-play-match')!.addEventListener('click', () => {
+    this.btnResumeMatch.addEventListener('click', () => {
+      this.controller.resumeMatch();
+    });
+    this.btnResumeReplay30.addEventListener('click', () => {
+      this.controller.startReplayLast30();
+    });
+    this.btnResumeReplayGoal.addEventListener('click', () => {
+      this.controller.startGoalReplay();
+    });
+    this.btnPlayMatch.addEventListener('click', () => {
       this.startConfiguredMatch();
     });
     document.getElementById('btn-inspect-lineup')!.addEventListener('click', () => {
@@ -514,11 +654,26 @@ export class MatchHUD {
     document.getElementById('btn-rematch')!.addEventListener('click', () => {
       this.startConfiguredMatch();
     });
+    document.getElementById('btn-goal-replay')!.addEventListener('click', () => {
+      this.controller.startGoalReplay();
+    });
+    this.btnFinishReplay.addEventListener('click', () => {
+      if (!this.controller.startGoalReplay()) {
+        this.controller.startReplayLast30();
+      }
+    });
     document.getElementById('btn-finish-menu')!.addEventListener('click', () => {
       this.controller.openMenu();
     });
 
     // Scorebug tools
+    this.btnReplayHud.addEventListener('click', () => {
+      if (this.controller.phase === 'goal') {
+        this.controller.startGoalReplay();
+      } else {
+        this.controller.startReplayLast30();
+      }
+    });
     this.btnOffsidesToggle.addEventListener('click', () => {
       this.controller.toggleOffsides();
       this.syncOffsidesMenuPills(this.controller.getSettings().offsidesEnabled);
@@ -528,6 +683,42 @@ export class MatchHUD {
     this.btnMute.addEventListener('click', () => this.controller.toggleMute());
     document.getElementById('btn-menu-open')!.addEventListener('click', () => this.controller.openMenu());
 
+    // Instant Replay Controls
+    this.rpCamBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.rcam as ReplayCameraMode;
+        this.controller.setReplayCamera(mode);
+      });
+    });
+    this.rpSpeedBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const speed = Number(btn.dataset.rspeed) as ReplaySpeed;
+        this.controller.setReplaySpeed(speed);
+      });
+    });
+    this.rpPlayBtn.addEventListener('click', () => {
+      this.controller.toggleReplayPlayPause();
+    });
+    document.getElementById('btn-rp-back5')!.addEventListener('click', () => {
+      this.controller.skipReplay(-5);
+    });
+    document.getElementById('btn-rp-fwd5')!.addEventListener('click', () => {
+      this.controller.skipReplay(5);
+    });
+    document.getElementById('btn-rp-exit')!.addEventListener('click', () => {
+      this.controller.exitReplay();
+    });
+    this.rpScrubberEl.addEventListener('pointerdown', () => {
+      this.isScrubbingReplay = true;
+    });
+    window.addEventListener('pointerup', () => {
+      this.isScrubbingReplay = false;
+    });
+    this.rpScrubberEl.addEventListener('input', () => {
+      const frac = Number(this.rpScrubberEl.value) / 1000;
+      this.controller.seekReplay(frac * this.lastReplayDuration);
+    });
+
     // Phone Controller modal triggers
     this.btnPhoneMenu.addEventListener('click', () => this.openPhoneModal());
     this.btnPhoneHud.addEventListener('click', () => this.openPhoneModal());
@@ -536,8 +727,68 @@ export class MatchHUD {
       if (e.target === this.phoneModalEl) this.closePhoneModal();
     });
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Escape' && !this.phoneModalEl.classList.contains('hidden')) {
-        this.closePhoneModal();
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+      if (e.code === 'Escape' && !e.repeat) {
+        if (!this.phoneModalEl.classList.contains('hidden')) {
+          this.closePhoneModal();
+          return;
+        }
+        if (this.controller.phase === 'replay') {
+          e.preventDefault();
+          this.controller.exitReplay();
+          return;
+        }
+        if (this.controller.phase === 'menu' && this.controller.canResumeMatch()) {
+          this.controller.resumeMatch();
+        }
+        return;
+      }
+
+      if (!this.phoneModalEl.classList.contains('hidden')) return;
+
+      if (this.controller.phase === 'replay') {
+        if (e.code === 'KeyR' && !e.repeat) {
+          e.preventDefault();
+          this.controller.exitReplay();
+        } else if (e.code === 'Space' && !e.repeat) {
+          e.preventDefault();
+          this.controller.toggleReplayPlayPause();
+        } else if (e.code === 'KeyC' && !e.repeat) {
+          e.preventDefault();
+          this.controller.cycleReplayCamera();
+        } else if (e.code === 'ArrowLeft') {
+          e.preventDefault();
+          this.controller.skipReplay(-2);
+        } else if (e.code === 'ArrowRight') {
+          e.preventDefault();
+          this.controller.skipReplay(2);
+        } else if (!e.repeat) {
+          const camByDigit: Record<string, ReplayCameraMode> = {
+            Digit1: 'broadcast',
+            Digit2: 'puck_cam',
+            Digit3: 'goal_cam',
+            Digit4: 'overhead',
+            Digit5: 'corner_cam',
+            Digit6: 'free_orbit',
+          };
+          const chosen = camByDigit[e.code];
+          if (chosen) {
+            e.preventDefault();
+            this.controller.setReplayCamera(chosen);
+          }
+        }
+        return;
+      }
+
+      if (e.code === 'KeyR' && !e.repeat) {
+        const p = this.controller.phase;
+        if (p === 'goal') {
+          this.controller.startGoalReplay();
+        } else if (p === 'playing' || p === 'faceoff' || p === 'period_break' || p === 'finished') {
+          this.controller.startReplayLast30();
+        }
       }
     });
 
@@ -726,12 +977,114 @@ export class MatchHUD {
       });
       const t = TEAMS[chosenId];
       const preview = document.getElementById(previewId)!;
+
+      const avg = (pick: (s: (typeof t.roster)[number]['stats']) => number): number => {
+        const total = t.roster.reduce((sum, c) => sum + pick(c.stats), 0);
+        return Math.round((total / t.roster.length) * 10) / 10;
+      };
+
+      const teamRatings = [
+        { label: 'SPD', val: avg((s) => s.speed) },
+        { label: 'SHT', val: avg((s) => s.shotPower) },
+        { label: 'PAS', val: avg((s) => s.passing) },
+        { label: 'CHK', val: avg((s) => s.checking) },
+        { label: 'TRK', val: avg((s) => s.trickiness) },
+      ];
+
+      const spellsHtml = t.coach.spells
+        .map(
+          (sp) => `
+          <div class="tp-spell-item" style="--skill-accent:${sp.color}">
+            <div class="tp-spell-head">
+              <span class="tp-tier-badge" style="border-color:${sp.color};color:${sp.color}">${sp.tier}</span>
+              <span class="tp-spell-name">${sp.name}</span>
+              <span class="tp-skill-meta">${sp.cost}% · ${sp.durationSec}s</span>
+            </div>
+            <div class="tp-skill-desc">${sp.shortDesc}</div>
+          </div>
+        `
+        )
+        .join('');
+
+      const rosterHtml = t.roster
+        .map((c) => {
+          const isGoalie = c.role === 'G';
+          const triggerLabel = isGoalie ? 'AUTO' : 'Q';
+          const statBadges = [
+            { k: 'SPD', v: c.stats.speed },
+            { k: 'SHT', v: c.stats.shotPower },
+            { k: 'PAS', v: c.stats.passing },
+            { k: 'CHK', v: c.stats.checking },
+            { k: 'TRK', v: c.stats.trickiness },
+          ]
+            .map(
+              (st) =>
+                `<span class="tp-stat-chip${st.v >= 9 ? ' high' : ''}">${st.k} <b>${st.v}</b></span>`
+            )
+            .join('');
+
+          return `
+            <div class="tp-player-card" style="--skill-accent:${c.skill.color}">
+              <div class="tp-player-top">
+                <span class="tp-role-pill${isGoalie ? ' goalie' : ''}">${c.role}</span>
+                <span class="tp-player-num">#${c.number}</span>
+                <span class="tp-player-name">${c.name}</span>
+                <span class="tp-player-arch">${c.archetype} · ${c.handedness}</span>
+              </div>
+              <div class="tp-player-stats">${statBadges}</div>
+              <div class="tp-player-skill">
+                <div class="tp-player-skill-head">
+                  <span class="tp-trigger-tag${isGoalie ? ' auto' : ''}">${triggerLabel}</span>
+                  <span class="tp-player-skill-name" style="color:${c.skill.color}">${c.skill.name}</span>
+                  <span class="tp-skill-meta">CD ${c.skill.cooldownSec}s · ${c.skill.durationSec}s</span>
+                </div>
+                <div class="tp-skill-desc">${c.skill.shortDesc}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
       preview.innerHTML = `
-        <div class="tp-name" style="color:${t.accentColor}">${t.name}</div>
-        <div class="tp-tag">${t.tagline}</div>
-        <div class="tp-coach"><b>Coach:</b> ${t.coach.name} (${t.coach.title})</div>
-        <div class="tp-roster">
-          ${t.roster.map((c) => `<span><b>${c.role}</b> ${c.name.split(' ')[0]} · <i>${c.skill.name}</i></span>`).join('')}
+        <div class="tp-header" style="--team-primary:${t.primaryColor};--team-accent:${t.accentColor}">
+          <div class="tp-header-top">
+            <span class="tp-crest-dot" style="background:${t.primaryColor};border-color:${t.accentColor}"></span>
+            <div>
+              <div class="tp-name" style="color:${t.accentColor}">${t.name}</div>
+              <div class="tp-tag">${t.tagline}</div>
+            </div>
+          </div>
+          <div class="tp-team-ratings">
+            ${teamRatings
+              .map(
+                (r) => `
+              <div class="tp-rating-pill">
+                <span class="tp-rating-k">${r.label}</span>
+                <span class="tp-rating-bar"><span style="width:${Math.min(100, r.val * 10)}%;background:${t.accentColor}"></span></span>
+                <span class="tp-rating-v">${r.val.toFixed(1)}</span>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="tp-dossier">
+          <div class="tp-section">
+            <div class="tp-section-title">
+              <span>COACH SPELLS</span>
+              <span class="tp-coach-id">${t.coach.name} · <em>${t.coach.title}</em></span>
+            </div>
+            <div class="tp-spells-list">${spellsHtml}</div>
+          </div>
+
+          <div class="tp-section">
+            <div class="tp-section-title">
+              <span>ROSTER &amp; PLAYER SKILLS</span>
+              <span class="tp-roster-count">6 Players</span>
+            </div>
+            <div class="tp-roster-list">${rosterHtml}</div>
+          </div>
         </div>
       `;
     };
@@ -743,19 +1096,50 @@ export class MatchHUD {
     const isMenu = snap.phase === 'menu';
     const isShowcase = snap.phase === 'showcase';
     const isLineup = snap.phase === 'lineup';
-    const inMatch = !isMenu && !isShowcase && !isLineup;
+    const isReplay = snap.phase === 'replay';
+    const inMatch = !isMenu && !isShowcase && !isLineup && !isReplay;
 
     this.menuEl.classList.toggle('hidden', !isMenu);
     this.showcaseBarEl.classList.toggle('hidden', !isShowcase);
     this.lineupBarEl.classList.toggle('hidden', !isLineup);
+    this.replayHudEl.classList.toggle('hidden', !isReplay);
     this.hudEl.classList.toggle('hidden', !inMatch);
     document.body.classList.toggle('in-match-mouse', inMatch && snap.mouseMode !== 'off');
 
-    // Hide scenic camera bar during live match & lineup inspector so bottom HUD stays super clean
+    // Sync paused-match resume bar when returning to menu mid-game
+    const mins = Math.floor(Math.max(0, snap.clockSec) / 60);
+    const secs = Math.floor(Math.max(0, snap.clockSec) % 60);
+    const clockStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    const pNames = ['1ST', '2ND', '3RD', 'OT'];
+    const periodStr = pNames[Math.min(snap.period - 1, 3)] ?? 'FINAL';
+    const resumeSig = `${snap.canResumeMatch}|${snap.homeTeam.shortName}|${snap.awayTeam.shortName}|${snap.homeScore}|${snap.awayScore}|${periodStr}|${clockStr}|${snap.replay.available}|${snap.replay.goals.length}`;
+    if (resumeSig !== this.lastResumeSig) {
+      this.lastResumeSig = resumeSig;
+      this.resumeBarEl.classList.toggle('hidden', !snap.canResumeMatch);
+      if (snap.canResumeMatch) {
+        this.resumeMetaEl.textContent = `${snap.homeTeam.shortName} ${snap.homeScore} – ${snap.awayScore} ${snap.awayTeam.shortName} · ${periodStr} ${clockStr}`;
+        this.btnResumeReplay30.classList.toggle('hidden', !snap.replay.available);
+        this.btnResumeReplayGoal.classList.toggle('hidden', snap.replay.goals.length === 0);
+        this.btnPlayMatch.textContent = 'START NEW MATCH';
+        this.btnPlayMatch.classList.remove('btn-primary');
+        this.btnPlayMatch.classList.add('btn-secondary');
+      } else {
+        this.btnPlayMatch.textContent = 'DROP THE PUCK';
+        this.btnPlayMatch.classList.add('btn-primary');
+        this.btnPlayMatch.classList.remove('btn-secondary');
+      }
+    }
+
+    // Hide scenic camera bar during live match, lineup inspector & replay so HUD stays clean
     const camBar = document.querySelector('.camera-bar');
     const titleBadge = document.querySelector('.title-badge');
-    camBar?.classList.toggle('hidden-in-match', inMatch || isMenu || isLineup);
-    titleBadge?.classList.toggle('hidden-in-match', inMatch || isMenu || isLineup);
+    camBar?.classList.toggle('hidden-in-match', inMatch || isMenu || isLineup || isReplay);
+    titleBadge?.classList.toggle('hidden-in-match', inMatch || isMenu || isLineup || isReplay);
+
+    if (isReplay) {
+      this.syncReplayHUD(snap);
+      return;
+    }
 
     if (!inMatch) return;
 
@@ -767,11 +1151,8 @@ export class MatchHUD {
     this.sbHomeSwatch.style.background = snap.homeTeam.primaryColor;
     this.sbAwaySwatch.style.background = snap.awayTeam.primaryColor;
 
-    const mins = Math.floor(Math.max(0, snap.clockSec) / 60);
-    const secs = Math.floor(Math.max(0, snap.clockSec) % 60);
-    this.sbClock.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    const pNames = ['1ST', '2ND', '3RD', 'OT'];
-    this.sbPeriod.textContent = pNames[Math.min(snap.period - 1, 3)] ?? 'FINAL';
+    this.sbClock.textContent = clockStr;
+    this.sbPeriod.textContent = periodStr;
     this.sbRefStatus.textContent = `Ref: ${snap.refStatusText}`;
 
     const activePen = Math.max(snap.homePenaltySec, snap.awayPenaltySec);
@@ -792,6 +1173,7 @@ export class MatchHUD {
       this.sbOffside.classList.add('hidden');
     }
 
+    this.btnReplayHud.disabled = !snap.replay.available;
     this.btnOffsidesToggle.textContent = snap.offsidesEnabled ? 'Offsides: On' : 'Offsides: Off';
     this.btnOffsidesToggle.classList.toggle('is-active', snap.offsidesEnabled);
     this.btnMouseToggle.textContent =
@@ -809,7 +1191,12 @@ export class MatchHUD {
       this.bannerTitleEl.textContent = snap.bannerTitle;
       this.bannerTitleEl.style.color = snap.bannerColor;
       this.bannerSubEl.textContent = snap.bannerSub;
+      this.goalReplayActionsEl.classList.toggle(
+        'hidden',
+        snap.phase !== 'goal' || !snap.replay.available
+      );
       this.finishActionsEl.classList.toggle('hidden', snap.phase !== 'finished');
+      this.btnFinishReplay.classList.toggle('hidden', !snap.replay.available);
     }
 
     // Active Skater Card
@@ -872,5 +1259,81 @@ export class MatchHUD {
       btn.innerHTML = `<span class="keycap">${sp.tier}</span><span class="sp-label">${sp.name}</span><span class="sp-cost">${sp.cost}%</span>`;
       btn.style.borderColor = ready ? sp.color : 'rgba(164,212,255,0.15)';
     });
+  }
+
+  private formatReplayTime(sec: number): string {
+    const clamped = Math.max(0, sec);
+    const m = Math.floor(clamped / 60);
+    const s = Math.floor(clamped % 60);
+    const tenths = Math.floor((clamped * 10) % 10);
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${tenths}`;
+  }
+
+  private syncReplayHUD(snap: MatchHUDSnapshot): void {
+    const rp = snap.replay;
+    this.lastReplayDuration = Math.max(0.05, rp.durationSec);
+
+    this.rpTitleEl.textContent = rp.clipTitle;
+    this.rpTitleEl.style.color = rp.clipAccent;
+    this.rpSubEl.textContent = rp.clipSubtitle;
+
+    const rMins = Math.floor(Math.max(0, rp.recordedClockSec) / 60);
+    const rSecs = Math.floor(Math.max(0, rp.recordedClockSec) % 60);
+    const pNames = ['1ST', '2ND', '3RD', 'OT'];
+    const rPer = pNames[Math.min(rp.recordedPeriod - 1, 3)] ?? 'OT';
+    this.rpScoreEl.textContent = `${snap.homeTeam.shortName} ${rp.recordedHomeScore} – ${rp.recordedAwayScore} ${snap.awayTeam.shortName} · ${rPer} ${String(rMins).padStart(2, '0')}:${String(rSecs).padStart(2, '0')}`;
+
+    this.rpTimeCurEl.textContent = this.formatReplayTime(rp.playheadSec);
+    this.rpTimeDurEl.textContent = this.formatReplayTime(rp.durationSec);
+
+    if (!this.isScrubbingReplay) {
+      const frac = Math.max(0, Math.min(1, rp.playheadSec / this.lastReplayDuration));
+      this.rpScrubberEl.value = String(Math.round(frac * 1000));
+    }
+
+    if (rp.goalMarkerSec !== null && rp.durationSec > 0.05) {
+      const pct = Math.max(0, Math.min(100, (rp.goalMarkerSec / rp.durationSec) * 100));
+      this.rpGoalMarkerEl.style.left = `${pct}%`;
+      this.rpGoalMarkerEl.classList.remove('hidden');
+    } else {
+      this.rpGoalMarkerEl.classList.add('hidden');
+    }
+
+    this.rpPlayBtn.textContent = rp.playing ? '⏸ Pause' : '▶ Play';
+
+    for (const btn of this.rpCamBtns) {
+      btn.classList.toggle('active', btn.dataset.rcam === rp.cameraMode);
+    }
+    this.rpFreeOrbitHintEl.classList.toggle('hidden', rp.cameraMode !== 'free_orbit');
+
+    for (const btn of this.rpSpeedBtns) {
+      btn.classList.toggle('active', Number(btn.dataset.rspeed) === rp.speed);
+    }
+
+    // Rebuild clip switcher pills only when clip list or active clip changes
+    const clipsSig = `${rp.clipKey}|${Math.round(rp.rollingDurationSec)}|${rp.goals.map((g) => `${g.id}:${g.shortLabel}`).join(',')}`;
+    if (clipsSig !== this.lastReplayClipsSig) {
+      this.lastReplayClipsSig = clipsSig;
+      this.rpClipsEl.innerHTML = '';
+
+      const last30Btn = document.createElement('button');
+      last30Btn.className = `rp-clip-pill${rp.clipKey === 'last30' ? ' active' : ''}`;
+      last30Btn.textContent = `⏱ Last ${Math.min(30, Math.max(1, Math.round(rp.rollingDurationSec)))}s`;
+      last30Btn.addEventListener('click', () => {
+        this.controller.startReplayLast30(this.controller.replay.getCameraMode());
+      });
+      this.rpClipsEl.appendChild(last30Btn);
+
+      for (const g of rp.goals) {
+        const btn = document.createElement('button');
+        btn.className = `rp-clip-pill goal-clip${rp.clipKey === `goal:${g.id}` ? ' active' : ''}`;
+        btn.title = g.label;
+        btn.innerHTML = `<span class="rp-goal-dot" style="background:${g.teamColor}"></span>${g.shortLabel}`;
+        btn.addEventListener('click', () => {
+          this.controller.startGoalReplay(g.id, this.controller.replay.getCameraMode());
+        });
+        this.rpClipsEl.appendChild(btn);
+      }
+    }
   }
 }
