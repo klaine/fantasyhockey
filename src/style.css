@@ -30,6 +30,18 @@ body,
   cursor: grabbing;
 }
 
+.vignette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(0, 0, 0, 0) 58%,
+    rgba(2, 6, 16, 0.42) 100%
+  );
+}
+
 /* Loading Screen */
 .loading-screen {
   position: fixed;
@@ -299,6 +311,26 @@ body,
 .q-btn.active {
   background: rgba(255, 198, 109, 0.22);
   color: #ffd78d;
+}
+
+.controls-perf {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.67rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #88b5d8;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(164, 212, 255, 0.12);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.controls-perf #perf-gpu {
+  color: #a8f0d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .controls-hint {

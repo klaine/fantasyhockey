@@ -39,7 +39,8 @@ function bootstrap(): void {
   const particles = createParticleSystems(
     assets,
     village.chimneyTops,
-    decorations.brazierPositions
+    decorations.brazierPositions,
+    village.steamSources
   );
 
   engine.scene.add(
@@ -51,11 +52,12 @@ function bootstrap(): void {
     village.group,
     christmasTree.group,
     decorations.group,
-    forest,
+    forest.group,
     particles.group
   );
 
   // Runtime atmosphere state
+  let timeOfDay = 0.92;
   let auroraIntensity = 1.05;
   let snowIntensity = 0.85;
 
@@ -63,10 +65,14 @@ function bootstrap(): void {
     engine.setQuality(level);
     lighting.setQuality(level);
     particles.setQuality(level);
+    engine.markShadowsDirty();
   };
 
   const overlay = new Overlay({
     onPresetSelect: (preset) => cameraRig.goToPreset(preset),
+    onTimeOfDayChange: (val) => {
+      timeOfDay = val;
+    },
     onAuroraChange: (val) => {
       auroraIntensity = val;
     },
@@ -77,26 +83,54 @@ function bootstrap(): void {
     onQualityChange: setQuality,
   });
 
+  // Sync initial quality tier (auto-Low on software WebGL, High on GPU) & show active renderer
+  const initialQuality = engine.getQuality();
+  setQuality(initialQuality);
+  overlay.setQualityUI(initialQuality);
+  overlay.setRendererInfo(engine.diagnostics.rendererName);
+
   window.addEventListener('resize', () => engine.resize());
 
-  // Render loop
+  // Render loop (pauses cleanly when tab is hidden to use 0% background CPU)
   const clock = new THREE.Clock();
   let firstFrameDone = false;
+  let frameCount = 0;
+  let fpsAccum = 0;
+  let elapsed = 0;
 
   const animate = () => {
     requestAnimationFrame(animate);
-    const delta = Math.min(clock.getDelta(), 0.05);
-    const elapsed = clock.elapsedTime;
+    if (document.hidden) {
+      clock.getDelta();
+      return;
+    }
+
+    const rawDelta = clock.getDelta();
+    const delta = Math.min(rawDelta, 0.05);
+    elapsed += delta;
+
+    const effectiveAurora =
+      auroraIntensity *
+      THREE.MathUtils.lerp(0.14, 1.0, THREE.MathUtils.smoothstep(timeOfDay, 0.16, 0.78));
 
     cameraRig.update(delta);
-    sky.update(elapsed, auroraIntensity);
-    aurora.update(elapsed, auroraIntensity);
-    lighting.update(elapsed, auroraIntensity);
+    sky.update(elapsed, effectiveAurora, timeOfDay);
+    aurora.update(elapsed, effectiveAurora);
+    lighting.update(elapsed, auroraIntensity, timeOfDay, engine.scene);
     christmasTree.update(elapsed);
     decorations.update(elapsed);
+    forest.update(elapsed);
     particles.update(elapsed, delta, snowIntensity);
 
     engine.render();
+
+    frameCount++;
+    fpsAccum += rawDelta;
+    if (fpsAccum >= 0.5) {
+      overlay.setPerfStats(frameCount / fpsAccum);
+      frameCount = 0;
+      fpsAccum = 0;
+    }
 
     if (!firstFrameDone) {
       firstFrameDone = true;

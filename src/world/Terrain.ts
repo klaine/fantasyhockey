@@ -90,6 +90,47 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
     metalness: 0.04,
   });
 
+  // View-dependent crystalline snow sparkle glints as the camera orbits
+  snowMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSnowWorldPos;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vSnowWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSnowWorldPos;
+        float snowHash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.5);
+          return fract(p.x * p.y);
+        }`
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `vec3 viewDirSnow = normalize(cameraPosition - vSnowWorldPos);
+        float camDistSnow = length(cameraPosition - vSnowWorldPos);
+        float distFade = 1.0 - smoothstep(18.0, 72.0, camDistSnow);
+        vec2 cell = floor(vSnowWorldPos.xz * 7.5);
+        float h1 = snowHash21(cell);
+        float h2 = snowHash21(cell + 19.3);
+        vec3 facetNormal = normalize(vec3((h1 - 0.5) * 1.4, 1.0, (h2 - 0.5) * 1.4));
+        float align = max(dot(facetNormal, normalize(viewDirSnow + vec3(-0.35, 0.75, -0.35))), 0.0);
+        float sparkle = step(0.965, h1) * smoothstep(0.986, 0.9985, align) * distFade;
+        gl_FragColor.rgb += vec3(0.85, 0.95, 1.0) * sparkle * 0.95;
+        #include <dithering_fragment>`
+      );
+  };
+
   const terrainMesh = new THREE.Mesh(terrainGeo, snowMat);
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);

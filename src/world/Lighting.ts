@@ -5,17 +5,22 @@ export interface LightingSystem {
   group: THREE.Group;
   moonLight: THREE.DirectionalLight;
   setQuality: (level: QualityLevel) => void;
-  update: (elapsed: number, auroraIntensity: number) => void;
+  update: (
+    elapsed: number,
+    auroraIntensity: number,
+    nightFactor: number,
+    scene: THREE.Scene
+  ) => void;
 }
 
 export function createLightingSystem(): LightingSystem {
   const group = new THREE.Group();
 
-  // 1. Arctic polar-night sky/snow hemisphere fill
+  // 1. Arctic sky/snow hemisphere fill (interpolates dynamically with time of day)
   const hemiLight = new THREE.HemisphereLight('#4775b8', '#15253d', 0.88);
   group.add(hemiLight);
 
-  // 2. Crisp silver-blue Moonlight (Primary shadow-casting light covering the full 60m square)
+  // 2. Primary Directional Light (shifts smoothly from rose-gold Kaamos sun to silver-blue moonlight)
   const moonLight = new THREE.DirectionalLight('#a8ceff', 1.35);
   moonLight.position.set(-48, 56, -54);
   moonLight.castShadow = true;
@@ -49,7 +54,7 @@ export function createLightingSystem(): LightingSystem {
   rinkLightEast.position.set(20.0, 9.2, 0);
   group.add(rinkLightEast);
 
-  // 5. Giant Christmas Tree warm golden glow (anchored at NW square corner)
+  // 5. Giant Christmas Tree warm golden glow
   const treeLight = new THREE.PointLight('#ffad4a', 46, 28, 1.55);
   treeLight.position.set(-34.0, 6.8, -17.5);
   group.add(treeLight);
@@ -63,6 +68,25 @@ export function createLightingSystem(): LightingSystem {
   brazierLightB.position.set(-30.5, 2.0, 17.2);
   group.add(brazierLightB);
 
+  // Pre-allocated color endpoints for zero GC allocation inside the animation loop
+  const duskHemiSky = new THREE.Color('#9fb8e2');
+  const blueHemiSky = new THREE.Color('#6387c4');
+  const nightHemiSky = new THREE.Color('#4775b8');
+
+  const duskHemiGround = new THREE.Color('#5a5473');
+  const blueHemiGround = new THREE.Color('#273a5c');
+  const nightHemiGround = new THREE.Color('#15253d');
+
+  const duskDirColor = new THREE.Color('#ffbe92');
+  const blueDirColor = new THREE.Color('#b6ccfa');
+  const nightDirColor = new THREE.Color('#a8ceff');
+
+  const duskFogColor = new THREE.Color('#4d465c');
+  const blueFogColor = new THREE.Color('#192846');
+  const nightFogColor = new THREE.Color('#081326');
+
+  const tmpColor = new THREE.Color();
+
   return {
     group,
     moonLight,
@@ -74,14 +98,55 @@ export function createLightingSystem(): LightingSystem {
         moonLight.shadow.map = null;
       }
     },
-    update(elapsed: number, auroraIntensity: number) {
-      const auroraPulse = 0.8 + 0.2 * Math.sin(elapsed * 0.7) * Math.cos(elapsed * 0.37);
-      auroraLight.intensity = 0.44 * auroraIntensity * auroraPulse;
+    update(
+      elapsed: number,
+      auroraIntensity: number,
+      nightFactor: number,
+      scene: THREE.Scene
+    ) {
+      const t1 = THREE.MathUtils.smoothstep(nightFactor, 0.0, 0.5);
+      const t2 = THREE.MathUtils.smoothstep(nightFactor, 0.5, 1.0);
 
+      // Hemisphere sky & ground bounce
+      hemiLight.color.copy(duskHemiSky).lerp(blueHemiSky, t1).lerp(nightHemiSky, t2);
+      hemiLight.groundColor
+        .copy(duskHemiGround)
+        .lerp(blueHemiGround, t1)
+        .lerp(nightHemiGround, t2);
+      hemiLight.intensity = THREE.MathUtils.lerp(1.55, 0.88, THREE.MathUtils.smoothstep(nightFactor, 0, 0.9));
+
+      // Primary directional light (low Arctic dusk sun -> crisp moonlight)
+      moonLight.color.copy(duskDirColor).lerp(blueDirColor, t1).lerp(nightDirColor, t2);
+      moonLight.intensity = THREE.MathUtils.lerp(2.05, 1.35, THREE.MathUtils.smoothstep(nightFactor, 0, 0.85));
+
+      // Fog & scene background tint match the horizon seamlessly
+      if (scene.fog instanceof THREE.FogExp2) {
+        tmpColor.copy(duskFogColor).lerp(blueFogColor, t1).lerp(nightFogColor, t2);
+        scene.fog.color.copy(tmpColor);
+        if (scene.background instanceof THREE.Color) {
+          scene.background.copy(tmpColor);
+        }
+      }
+
+      // Warm village & rink stadium lights glow softly in dusk and shine brilliantly as night falls
+      const lampScale = THREE.MathUtils.lerp(0.55, 1.0, THREE.MathUtils.smoothstep(nightFactor, 0.1, 0.75));
+      rinkLightWest.intensity = 72 * lampScale;
+      rinkLightCenter.intensity = 78 * lampScale;
+      rinkLightEast.intensity = 72 * lampScale;
+      treeLight.intensity = 46 * lampScale;
+
+      // Subtle aurora pulsing tint on snow and ice (strongest in polar night)
+      const auroraNightVis = THREE.MathUtils.smoothstep(nightFactor, 0.18, 0.82);
+      const auroraPulse = 0.8 + 0.2 * Math.sin(elapsed * 0.7) * Math.cos(elapsed * 0.37);
+      auroraLight.intensity = 0.44 * auroraIntensity * auroraPulse * auroraNightVis;
+
+      // Brazier firelight flicker
       brazierLightA.intensity =
-        23.5 + Math.sin(elapsed * 7.3) * 2.8 + Math.cos(elapsed * 13.1) * 1.4;
+        (23.5 + Math.sin(elapsed * 7.3) * 2.8 + Math.cos(elapsed * 13.1) * 1.4) *
+        (0.7 + 0.3 * lampScale);
       brazierLightB.intensity =
-        21.5 + Math.cos(elapsed * 6.7 + 1.2) * 2.4 + Math.sin(elapsed * 11.9) * 1.3;
+        (21.5 + Math.cos(elapsed * 6.7 + 1.2) * 2.4 + Math.sin(elapsed * 11.9) * 1.3) *
+        (0.7 + 0.3 * lampScale);
     },
   };
 }

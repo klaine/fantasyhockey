@@ -14,6 +14,7 @@
   <body>
     <div id="app">
       <canvas id="scene-canvas"></canvas>
+      <div class="vignette-overlay" aria-hidden="true"></div>
 
       <div id="loading-screen" class="loading-screen">
         <div class="loading-card">
@@ -46,6 +47,10 @@
 
         <div class="controls-body" id="controls-body">
           <div class="control-row">
+            <label for="time-slider" id="time-label">Polar Night</label>
+            <input id="time-slider" type="range" min="0" max="1" step="0.02" value="0.92" />
+          </div>
+          <div class="control-row">
             <label for="aurora-slider">Aurora</label>
             <input id="aurora-slider" type="range" min="0" max="1.6" step="0.05" value="1.05" />
           </div>
@@ -64,6 +69,10 @@
               <button class="q-btn" data-quality="medium">Med</button>
               <button class="q-btn active" data-quality="high">High</button>
             </div>
+          </div>
+          <div class="controls-perf" id="perf-readout">
+            <span id="perf-gpu">Detecting WebGL…</span>
+            <span id="perf-fps">-- fps</span>
           </div>
           <div class="controls-hint">
             Drag to orbit · Scroll to zoom · Right-drag to pan

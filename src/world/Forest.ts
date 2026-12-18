@@ -13,9 +13,38 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-export function createForest(assets: AssetFactory): THREE.Group {
+export interface ForestSystem {
+  group: THREE.Group;
+  update: (elapsed: number) => void;
+}
+
+function applyWindSway(mat: THREE.MeshStandardMaterial, timeUniform: { value: number }): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = timeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWindTime;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          float windPhase = instanceMatrix[3].x * 0.21 + instanceMatrix[3].z * 0.17;
+          float heightRatio = clamp((position.y - 1.1) / 6.5, 0.0, 1.0);
+          float bend = heightRatio * heightRatio;
+          transformed.x += sin(uWindTime * 1.15 + windPhase) * 0.22 * bend;
+          transformed.z += cos(uWindTime * 0.85 + windPhase * 1.3) * 0.14 * bend;
+        #endif`
+      );
+  };
+}
+
+export function createForest(assets: AssetFactory): ForestSystem {
   const group = new THREE.Group();
   const rand = mulberry32(2026);
+  const windTimeUniform = { value: 0 };
 
   // Collect valid tree placements in concentric Lapland forest rings outside the expanded 60m square
   const trees: { x: number; y: number; z: number; scale: number; rotY: number; tiltX: number; tiltZ: number }[] = [];
@@ -79,6 +108,7 @@ export function createForest(assets: AssetFactory): THREE.Group {
     roughness: 0.9,
     metalness: 0.03,
   });
+  applyWindSway(foliageMat, windTimeUniform);
 
   // Combined sculpted snow cap silhouettes on upper boughs
   const snowCap1Geo = new THREE.ConeGeometry(1.56, 1.65, 8);
@@ -93,14 +123,16 @@ export function createForest(assets: AssetFactory): THREE.Group {
     map: assets.textures.snowColor,
     roughness: 0.72,
   });
+  const swaySnowMat = snowMat.clone();
+  applyWindSway(swaySnowMat, windTimeUniform);
 
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
   const t1Inst = new THREE.InstancedMesh(tier1Geo, foliageMat, count);
   const t2Inst = new THREE.InstancedMesh(tier2Geo, foliageMat, count);
   const t3Inst = new THREE.InstancedMesh(tier3Geo, foliageMat, count);
-  const s1Inst = new THREE.InstancedMesh(snowCap1Geo, snowMat, count);
-  const s2Inst = new THREE.InstancedMesh(snowCap2Geo, snowMat, count);
-  const s3Inst = new THREE.InstancedMesh(snowCap3Geo, snowMat, count);
+  const s1Inst = new THREE.InstancedMesh(snowCap1Geo, swaySnowMat, count);
+  const s2Inst = new THREE.InstancedMesh(snowCap2Geo, swaySnowMat, count);
+  const s3Inst = new THREE.InstancedMesh(snowCap3Geo, swaySnowMat, count);
 
   // Only closest inner-ring trees need shadow casting? InstancedMesh casts globally; enable on main cones
   t1Inst.castShadow = true;
@@ -179,5 +211,10 @@ export function createForest(assets: AssetFactory): THREE.Group {
     group.add(cabin);
   }
 
-  return group;
+  return {
+    group,
+    update(elapsed: number) {
+      windTimeUniform.value = elapsed;
+    },
+  };
 }

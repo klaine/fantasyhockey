@@ -5,6 +5,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { QUALITY_PRESETS, type QualityLevel } from '../config/settings';
 
+export interface RendererDiagnostics {
+  rendererName: string;
+  isSoftware: boolean;
+}
+
 export class Engine {
   public readonly canvas: HTMLCanvasElement;
   public readonly renderer: THREE.WebGLRenderer;
@@ -12,6 +17,7 @@ export class Engine {
   public readonly camera: THREE.PerspectiveCamera;
   public readonly composer: EffectComposer;
   public readonly bloomPass: UnrealBloomPass;
+  public readonly diagnostics: RendererDiagnostics;
   private quality: QualityLevel = 'high';
   private useComposer = true;
 
@@ -25,9 +31,15 @@ export class Engine {
     });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Static moonlight + static buildings/trees: bake shadows once instead of re-rendering 60x/sec
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.diagnostics = this.detectRendererDiagnostics();
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#040814');
@@ -40,12 +52,13 @@ export class Engine {
       650
     );
 
+    // Use crisp 4x MSAA on real GPUs; disable MSAA only on software CPU rasterizers
     const renderTarget = new THREE.WebGLRenderTarget(
       window.innerWidth,
       window.innerHeight,
       {
         type: THREE.HalfFloatType,
-        samples: 4,
+        samples: this.diagnostics.isSoftware ? 0 : 4,
       }
     );
 
@@ -65,8 +78,42 @@ export class Engine {
     const outputPass = new OutputPass();
     this.composer.addPass(outputPass);
 
-    this.setQuality('high');
+    // Auto-select Low quality when running on a CPU software rasterizer (SwiftShader / Basic Render Driver)
+    this.setQuality(this.diagnostics.isSoftware ? 'low' : 'high');
     this.resize();
+  }
+
+  private detectRendererDiagnostics(): RendererDiagnostics {
+    const gl = this.renderer.getContext();
+    let raw = String(gl.getParameter(gl.RENDERER) || 'Unknown WebGL');
+    const debugExt = gl.getExtension('WEBGL_debug_renderer_info');
+    if (debugExt) {
+      const unmasked = gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL);
+      if (typeof unmasked === 'string' && unmasked.length > 0) {
+        raw = unmasked;
+      }
+    }
+
+    const isSoftware = /swiftshader|llvmpipe|software|basic render driver|subzero/i.test(raw);
+
+    // Shorten verbose ANGLE strings for clean HUD display
+    let shortName = raw;
+    const angleMatch = raw.match(/ANGLE \([^,]+,\s*([^,()]+)/i);
+    if (angleMatch && angleMatch[1]) {
+      shortName = angleMatch[1].trim();
+    }
+    if (shortName.length > 34) {
+      shortName = shortName.slice(0, 33) + '…';
+    }
+
+    return {
+      rendererName: isSoftware ? `${shortName} (CPU)` : shortName,
+      isSoftware,
+    };
+  }
+
+  public markShadowsDirty(): void {
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   public setQuality(level: QualityLevel): void {
@@ -80,6 +127,7 @@ export class Engine {
     this.bloomPass.radius = cfg.bloomRadius;
     this.bloomPass.threshold = cfg.bloomThreshold;
     this.useComposer = cfg.bloomEnabled;
+    this.renderer.shadowMap.needsUpdate = true;
 
     this.resize();
   }

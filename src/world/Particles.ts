@@ -71,7 +71,8 @@ interface EmberSpark {
 export function createParticleSystems(
   assets: AssetFactory,
   chimneyTops: THREE.Vector3[],
-  brazierPositions: THREE.Vector3[]
+  brazierPositions: THREE.Vector3[],
+  steamSources: THREE.Vector3[] = []
 ): ParticleSystems {
   const group = new THREE.Group();
 
@@ -184,6 +185,36 @@ export function createParticleSystems(
   emberPoints.frustumCulled = false;
   group.add(emberPoints);
 
+  // 4. Delicate Hot-Cocoa / Glögi Steam Wisps rising from the market stall urns
+  const wispsPerUrn = 10;
+  const steamWisps: SmokePuff[] = [];
+  for (const src of steamSources) {
+    for (let i = 0; i < wispsPerUrn; i++) {
+      const life = 2.2 + Math.random() * 1.1;
+      steamWisps.push({
+        origin: src.clone(),
+        age: (i / wispsPerUrn) * life,
+        life,
+        driftSeed: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+  const steamCount = steamWisps.length;
+  const steamPosArr = new Float32Array(steamCount * 3);
+  const steamGeo = new THREE.BufferGeometry();
+  steamGeo.setAttribute('position', new THREE.BufferAttribute(steamPosArr, 3));
+  const steamMat = new THREE.PointsMaterial({
+    map: assets.textures.snowflakeSprite,
+    color: '#e8f1ff',
+    size: 0.65,
+    transparent: true,
+    opacity: 0.26,
+    depthWrite: false,
+  });
+  const steamPoints = new THREE.Points(steamGeo, steamMat);
+  steamPoints.frustumCulled = false;
+  group.add(steamPoints);
+
   let qualitySnowFactor = 1.0;
 
   return {
@@ -233,6 +264,22 @@ export function createParticleSystems(
         emberPos.setXYZ(i, e.origin.x + sx, e.origin.y + rise, e.origin.z + sz);
       }
       emberPos.needsUpdate = true;
+
+      // Hot-cocoa steam wisps update
+      if (steamCount > 0) {
+        const steamPos = steamGeo.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < steamCount; i++) {
+          const s = steamWisps[i];
+          s.age += delta;
+          if (s.age > s.life) s.age -= s.life;
+          const t = s.age / s.life;
+          const rise = t * 1.65;
+          const sx = Math.sin(elapsed * 2.2 + s.driftSeed + t * 3.5) * (0.06 + t * 0.22);
+          const sz = Math.cos(elapsed * 1.9 + s.driftSeed + t * 3.0) * (0.06 + t * 0.22);
+          steamPos.setXYZ(i, s.origin.x + sx, s.origin.y + rise, s.origin.z + sz);
+        }
+        steamPos.needsUpdate = true;
+      }
     },
   };
 }

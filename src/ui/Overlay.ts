@@ -2,6 +2,7 @@ import type { CameraPresetId, QualityLevel } from '../config/settings';
 
 export interface OverlayCallbacks {
   onPresetSelect: (preset: CameraPresetId) => void;
+  onTimeOfDayChange: (value: number) => void;
   onAuroraChange: (value: number) => void;
   onSnowChange: (value: number) => void;
   onAutoOrbitToggle: (enabled: boolean) => void;
@@ -10,9 +11,14 @@ export interface OverlayCallbacks {
 
 export class Overlay {
   private readonly loadingEl: HTMLElement | null;
+  private readonly gpuEl: HTMLElement | null;
+  private readonly fpsEl: HTMLElement | null;
+  private readonly qButtons: HTMLButtonElement[];
 
   constructor(callbacks: OverlayCallbacks) {
     this.loadingEl = document.getElementById('loading-screen');
+    this.gpuEl = document.getElementById('perf-gpu');
+    this.fpsEl = document.getElementById('perf-fps');
 
     // Camera preset pills
     const camButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.cam-btn'));
@@ -33,6 +39,20 @@ export class Overlay {
     }
     toggleBtn?.addEventListener('click', () => {
       panel?.classList.toggle('collapsed');
+    });
+
+    // Time of Day slider (0 = Arctic Dusk, 0.5 = Blue Hour, 1 = Polar Night)
+    const timeSlider = document.getElementById('time-slider') as HTMLInputElement | null;
+    const timeLabel = document.getElementById('time-label');
+    const formatTimeLabel = (val: number) => {
+      if (val < 0.28) return 'Arctic Dusk';
+      if (val < 0.68) return 'Blue Hour';
+      return 'Polar Night';
+    };
+    timeSlider?.addEventListener('input', () => {
+      const val = parseFloat(timeSlider.value);
+      if (timeLabel) timeLabel.textContent = formatTimeLabel(val);
+      callbacks.onTimeOfDayChange(val);
     });
 
     // Aurora slider
@@ -58,15 +78,31 @@ export class Overlay {
     });
 
     // Quality buttons
-    const qButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.q-btn'));
-    qButtons.forEach((btn) => {
+    this.qButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.q-btn'));
+    this.qButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
         const level = btn.dataset.quality as QualityLevel | undefined;
         if (!level) return;
-        qButtons.forEach((b) => b.classList.toggle('active', b === btn));
+        this.setQualityUI(level);
         callbacks.onQualityChange(level);
       });
     });
+  }
+
+  public setQualityUI(level: QualityLevel): void {
+    this.qButtons.forEach((b) => b.classList.toggle('active', b.dataset.quality === level));
+  }
+
+  public setRendererInfo(name: string): void {
+    if (this.gpuEl) {
+      this.gpuEl.textContent = name;
+    }
+  }
+
+  public setPerfStats(fps: number): void {
+    if (this.fpsEl) {
+      this.fpsEl.textContent = `${Math.round(fps)} fps`;
+    }
   }
 
   public hideLoading(): void {

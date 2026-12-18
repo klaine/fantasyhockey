@@ -6,6 +6,7 @@ export interface VillageBuildResult {
   group: THREE.Group;
   chimneyTops: THREE.Vector3[];
   lightAnchors: THREE.Vector3[];
+  steamSources: THREE.Vector3[];
 }
 
 interface ChaletSpec {
@@ -21,6 +22,15 @@ interface ChaletSpec {
   hasChimney?: boolean;
 }
 
+interface InstanceBuckets {
+  logs: THREE.Matrix4[];
+  icicles: THREE.Matrix4[];
+  winFrames: THREE.Matrix4[];
+  winPanes: THREE.Matrix4[];
+  winSills: THREE.Matrix4[];
+  winSillSnows: THREE.Matrix4[];
+}
+
 function createAwningTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -32,7 +42,6 @@ function createAwningTexture(): THREE.CanvasTexture {
     ctx.fillStyle = i % 2 === 0 ? '#a8222d' : '#f2e5d0';
     ctx.fillRect(i * sw, 0, sw, canvas.height);
   }
-  // Subtle frost along upper edge
   const g = ctx.createLinearGradient(0, 0, 0, 42);
   g.addColorStop(0, 'rgba(235,245,255,0.65)');
   g.addColorStop(1, 'rgba(235,245,255,0)');
@@ -45,8 +54,25 @@ function createAwningTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function pushLocalMatrix(
+  target: THREE.Matrix4[],
+  parentWorld: THREE.Matrix4,
+  pos: THREE.Vector3,
+  euler: THREE.Euler,
+  scale: THREE.Vector3
+): void {
+  const local = new THREE.Matrix4().compose(
+    pos,
+    new THREE.Quaternion().setFromEuler(euler),
+    scale
+  );
+  target.push(new THREE.Matrix4().multiplyMatrices(parentWorld, local));
+}
+
 function buildChalet(
   spec: ChaletSpec,
+  worldMatrix: THREE.Matrix4,
+  buckets: InstanceBuckets,
   assets: AssetFactory,
   sharedMats: {
     stone: THREE.MeshStandardMaterial;
@@ -54,7 +80,6 @@ function buildChalet(
     darkTimber: THREE.MeshStandardMaterial;
     window: THREE.MeshStandardMaterial;
     roofTrim: THREE.MeshStandardMaterial;
-    icicle: THREE.MeshPhysicalMaterial;
     wreath: THREE.MeshStandardMaterial;
     redAccent: THREE.MeshStandardMaterial;
     glowSprite: THREE.SpriteMaterial;
@@ -89,23 +114,29 @@ function buildChalet(
   body.receiveShadow = true;
   g.add(body);
 
-  // Protruding notched corner log ends (signature Lapland log cabin silhouette)
-  const logGeoX = new THREE.CylinderGeometry(0.14, 0.14, w + 0.65, 7);
-  logGeoX.rotateZ(Math.PI / 2);
-  const logGeoZ = new THREE.CylinderGeometry(0.14, 0.14, d + 0.65, 7);
-  logGeoZ.rotateX(Math.PI / 2);
-  const logRows = Math.max(4, Math.floor(h / 0.55));
+  // Protruding notched corner logs batched into a single InstancedMesh across all chalets
+  const logRows = Math.max(4, Math.floor(h / 0.58));
+  const rotLogX = new THREE.Euler(0, 0, Math.PI / 2);
+  const rotLogZ = new THREE.Euler(Math.PI / 2, 0, 0);
   for (let r = 0; r < logRows; r++) {
     const ly = foundH + 0.28 + r * (h / logRows);
     for (const sz of [-d / 2 + 0.08, d / 2 - 0.08]) {
-      const lx = new THREE.Mesh(logGeoX, sharedMats.darkTimber);
-      lx.position.set(0, ly, sz);
-      g.add(lx);
+      pushLocalMatrix(
+        buckets.logs,
+        worldMatrix,
+        new THREE.Vector3(0, ly, sz),
+        rotLogX,
+        new THREE.Vector3(1, w + 0.65, 1)
+      );
     }
     for (const sx of [-w / 2 + 0.08, w / 2 - 0.08]) {
-      const lz = new THREE.Mesh(logGeoZ, sharedMats.darkTimber);
-      lz.position.set(sx, ly + 0.18, 0);
-      g.add(lz);
+      pushLocalMatrix(
+        buckets.logs,
+        worldMatrix,
+        new THREE.Vector3(sx, ly + 0.18, 0),
+        rotLogZ,
+        new THREE.Vector3(1, d + 0.65, 1)
+      );
     }
   }
 
@@ -114,7 +145,6 @@ function buildChalet(
   const overhangX = 0.85;
   const overhangZ = 0.85;
 
-  // Triangular front & back gable walls
   const gableShape = new THREE.Shape();
   gableShape.moveTo(-w / 2, 0);
   gableShape.lineTo(w / 2, 0);
@@ -132,11 +162,11 @@ function buildChalet(
   gableMesh.receiveShadow = true;
   g.add(gableMesh);
 
-  // Sloped timber roof slabs + thick rounded snow pillows on both slopes
   const halfSpan = w / 2 + overhangX;
   const slopeLen = Math.hypot(halfSpan, rh);
   const slopeAngle = Math.atan2(rh, halfSpan);
   const roofDepth = d + overhangZ * 2;
+  const icicleRot = new THREE.Euler(Math.PI, 0, 0);
 
   for (const side of [-1, 1]) {
     const timberSlab = new THREE.Mesh(
@@ -153,7 +183,6 @@ function buildChalet(
     timberSlab.receiveShadow = true;
     g.add(timberSlab);
 
-    // Thick cozy snow blanket overhanging the eaves
     const snowSlab = new THREE.Mesh(
       new THREE.BoxGeometry(slopeLen + 0.32, 0.36, roofDepth + 0.22),
       sharedMats.snow
@@ -168,24 +197,23 @@ function buildChalet(
     snowSlab.receiveShadow = true;
     g.add(snowSlab);
 
-    // Sparkling icicles along the lower roof eave
+    // Sparkling icicles along the lower roof eave batched into 1 InstancedMesh
     const eaveX = side * (w / 2 + overhangX * 0.82);
     const eaveY = roofBaseY - 0.14;
-    const icicleCount = Math.floor(roofDepth / 0.85);
+    const icicleCount = Math.floor(roofDepth / 0.95);
     for (let i = 0; i < icicleCount; i++) {
       const iz = -roofDepth / 2 + 0.45 + i * (roofDepth / icicleCount);
       const len = 0.28 + ((i * 37) % 10) * 0.036;
-      const icicle = new THREE.Mesh(
-        new THREE.ConeGeometry(0.045, len, 5),
-        sharedMats.icicle
+      pushLocalMatrix(
+        buckets.icicles,
+        worldMatrix,
+        new THREE.Vector3(eaveX, eaveY - len / 2, iz),
+        icicleRot,
+        new THREE.Vector3(1, len, 1)
       );
-      icicle.rotation.x = Math.PI;
-      icicle.position.set(eaveX, eaveY - len / 2, iz);
-      g.add(icicle);
     }
   }
 
-  // Snow ridge cap along roof peak
   const ridgeCap = new THREE.Mesh(
     new THREE.CylinderGeometry(0.28, 0.32, roofDepth + 0.24, 8),
     sharedMats.snow
@@ -206,7 +234,6 @@ function buildChalet(
     towerBase.position.y = 0.92;
     towerBase.castShadow = true;
 
-    // Glowing lantern windows around the spire belfry
     const belfryGlow = new THREE.Mesh(
       new THREE.CylinderGeometry(0.62, 0.62, 0.68, 8),
       sharedMats.window
@@ -230,51 +257,59 @@ function buildChalet(
     g.add(spireGroup);
   }
 
-  // 4. Warm Glowing Leaded-Glass Windows + Snowy Sills
+  // 4. Warm Glowing Leaded-Glass Windows + Snowy Sills (batched via InstancedMesh!)
   const addWindow = (wx: number, wy: number, wz: number, rotY: number, ww = 1.05, wh = 1.15) => {
-    const winGroup = new THREE.Group();
-    winGroup.position.set(wx, wy, wz);
-    winGroup.rotation.y = rotY;
-
-    const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(ww + 0.18, wh + 0.18, 0.14),
-      sharedMats.darkTimber
+    const winWorld = new THREE.Matrix4().multiplyMatrices(
+      worldMatrix,
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(wx, wy, wz),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rotY, 0)),
+        new THREE.Vector3(1, 1, 1)
+      )
     );
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), sharedMats.window);
-    pane.position.z = 0.08;
+    const idRot = new THREE.Euler(0, 0, 0);
 
-    const sill = new THREE.Mesh(
-      new THREE.BoxGeometry(ww + 0.34, 0.12, 0.28),
-      sharedMats.darkTimber
+    pushLocalMatrix(
+      buckets.winFrames,
+      winWorld,
+      new THREE.Vector3(0, 0, 0),
+      idRot,
+      new THREE.Vector3(ww + 0.18, wh + 0.18, 0.14)
     );
-    sill.position.set(0, -wh / 2 - 0.08, 0.08);
-
-    const sillSnow = new THREE.Mesh(
-      new THREE.BoxGeometry(ww + 0.3, 0.11, 0.24),
-      sharedMats.snow
+    pushLocalMatrix(
+      buckets.winPanes,
+      winWorld,
+      new THREE.Vector3(0, 0, 0.08),
+      idRot,
+      new THREE.Vector3(ww, wh, 1)
     );
-    sillSnow.position.set(0, -wh / 2 + 0.01, 0.1);
-
-    winGroup.add(frame, pane, sill, sillSnow);
-    g.add(winGroup);
+    pushLocalMatrix(
+      buckets.winSills,
+      winWorld,
+      new THREE.Vector3(0, -wh / 2 - 0.08, 0.08),
+      idRot,
+      new THREE.Vector3(ww + 0.34, 0.12, 0.28)
+    );
+    pushLocalMatrix(
+      buckets.winSillSnows,
+      winWorld,
+      new THREE.Vector3(0, -wh / 2 + 0.01, 0.1),
+      idRot,
+      new THREE.Vector3(ww + 0.3, 0.11, 0.24)
+    );
   };
 
-  // Front facade windows + heavy timber door with festive wreath & porch lantern
   const frontZ = d / 2 + 0.04;
   const winY = foundH + h * 0.54;
   addWindow(-w * 0.31, winY, frontZ, 0, 1.05, 1.12);
   addWindow(w * 0.31, winY, frontZ, 0, 1.05, 1.12);
-
-  // Upper gable attic window (cozy golden round/arched glow)
   addWindow(0, roofBaseY + rh * 0.44, frontZ, 0, 0.92, 0.98);
-
-  // Side windows
   addWindow(w / 2 + 0.04, winY, -d * 0.2, Math.PI / 2, 1.05, 1.08);
   addWindow(w / 2 + 0.04, winY, d * 0.22, Math.PI / 2, 1.05, 1.08);
   addWindow(-w / 2 - 0.04, winY, -d * 0.2, -Math.PI / 2, 1.05, 1.08);
   addWindow(-w / 2 - 0.04, winY, d * 0.22, -Math.PI / 2, 1.05, 1.08);
 
-  // Timber front door + festive wreath + warm porch lantern
+  // Timber front door + festive wreath + porch canopy + warm lantern
   const doorH = 2.05;
   const doorW = 1.08;
   const door = new THREE.Mesh(
@@ -284,7 +319,6 @@ function buildChalet(
   door.position.set(0, foundH + doorH / 2, frontZ);
   g.add(door);
 
-  // Christmas wreath on front door
   const wreath = new THREE.Mesh(
     new THREE.TorusGeometry(0.26, 0.075, 7, 14),
     sharedMats.wreath
@@ -296,7 +330,6 @@ function buildChalet(
   bow.position.set(0, foundH + 1.14, frontZ + 0.14);
   g.add(bow);
 
-  // Front porch canopy + warm hanging lantern
   const porchRoof = new THREE.Mesh(
     new THREE.BoxGeometry(2.1, 0.14, 1.15),
     sharedMats.darkTimber
@@ -325,7 +358,6 @@ function buildChalet(
   lanternGlow.scale.set(1.75, 1.75, 1);
   g.add(lanternGlow);
 
-  // Soft warm snow ground-spill glow decal in front of the cottage windows
   const groundSpill = new THREE.Mesh(
     new THREE.CircleGeometry(w * 0.62, 18),
     new THREE.MeshBasicMaterial({
@@ -392,7 +424,6 @@ function buildMarketStall(
     roughness: 0.85,
   });
 
-  // Base booth & counter
   const counter = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.1, 1.8), counterMat);
   counter.position.y = 0.55;
   counter.castShadow = true;
@@ -402,7 +433,6 @@ function buildMarketStall(
   counterTop.position.y = 1.12;
   stall.add(counter, counterTop);
 
-  // Corner posts
   for (const sx of [-1.55, 1.55]) {
     for (const sz of [-0.78, 0.78]) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.55, 0.14), sharedMats.darkTimber);
@@ -412,7 +442,6 @@ function buildMarketStall(
     }
   }
 
-  // Striped festive awning with snow cap
   const awning = new THREE.Mesh(
     new THREE.BoxGeometry(3.9, 0.12, 2.65),
     new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.82 })
@@ -428,7 +457,6 @@ function buildMarketStall(
   awningSnow.position.set(0, 2.86, -0.06);
   awningSnow.rotation.x = 0.22;
 
-  // Hanging warm glowing lantern inside the cocoa stall
   const lantern = new THREE.Mesh(
     new THREE.SphereGeometry(0.14, 8, 8),
     sharedMats.window
@@ -439,7 +467,6 @@ function buildMarketStall(
   halo.position.copy(lantern.position);
   halo.scale.set(2.1, 2.1, 1);
 
-  // Cozy wooden barrels & hot cocoa urn on counter
   const barrelMat = new THREE.MeshStandardMaterial({ color: '#6b4428', roughness: 0.88 });
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.78, 10), barrelMat);
   barrel.position.set(2.1, 0.39, 0.3);
@@ -493,10 +520,73 @@ function buildSnowman(snowMat: THREE.MeshStandardMaterial): THREE.Group {
   return sm;
 }
 
+function buildSquareBench(
+  timberMat: THREE.MeshStandardMaterial,
+  snowMat: THREE.MeshStandardMaterial,
+  ironMat: THREE.MeshStandardMaterial
+): THREE.Group {
+  const bench = new THREE.Group();
+
+  // Wrought-iron end frames
+  for (const sx of [-0.95, 0.95]) {
+    const legFront = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.48, 0.08), ironMat);
+    legFront.position.set(sx, 0.24, 0.22);
+    const legBack = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.92, 0.08), ironMat);
+    legBack.position.set(sx, 0.46, -0.24);
+    const armrest = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 0.52), ironMat);
+    armrest.position.set(sx, 0.64, -0.01);
+    bench.add(legFront, legBack, armrest);
+  }
+
+  // Timber seat & backrest planks
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 0.52), timberMat);
+  seat.position.set(0, 0.48, 0.0);
+  seat.castShadow = true;
+  seat.receiveShadow = true;
+
+  const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.34, 0.07), timberMat);
+  back.position.set(0, 0.78, -0.24);
+  back.rotation.x = -0.14;
+  back.castShadow = true;
+
+  // Snow dustings on backrest top & seat corners
+  const topSnow = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.08, 0.13), snowMat);
+  topSnow.position.set(0, 0.96, -0.26);
+
+  const seatSnow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.06, 0.36), snowMat);
+  seatSnow.position.set(-0.62, 0.54, 0.02);
+
+  bench.add(seat, back, topSnow, seatSnow);
+  return bench;
+}
+
+function makeInstanced(
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  matrices: THREE.Matrix4[]
+): THREE.InstancedMesh {
+  const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+  for (let i = 0; i < matrices.length; i++) {
+    inst.setMatrixAt(i, matrices[i]);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  return inst;
+}
+
 export function createVillage(assets: AssetFactory): VillageBuildResult {
   const group = new THREE.Group();
   const chimneyTops: THREE.Vector3[] = [];
   const lightAnchors: THREE.Vector3[] = [];
+  const steamSources: THREE.Vector3[] = [];
+
+  const buckets: InstanceBuckets = {
+    logs: [],
+    icicles: [],
+    winFrames: [],
+    winPanes: [],
+    winSills: [],
+    winSillSnows: [],
+  };
 
   const sharedMats = {
     stone: new THREE.MeshStandardMaterial({
@@ -528,14 +618,6 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       color: '#2b3d54',
       roughness: 0.72,
     }),
-    icicle: new THREE.MeshPhysicalMaterial({
-      color: '#c8ecff',
-      roughness: 0.08,
-      metalness: 0.05,
-      transmission: 0.65,
-      transparent: true,
-      opacity: 0.75,
-    }),
     wreath: new THREE.MeshStandardMaterial({
       color: '#1b4f2e',
       roughness: 0.9,
@@ -554,9 +636,18 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
     }),
   };
 
+  // Frosted physical icicle material (batched across all chalets in 1 InstancedMesh)
+  const icicleMat = new THREE.MeshPhysicalMaterial({
+    color: '#c8ecff',
+    roughness: 0.08,
+    metalness: 0.05,
+    transmission: 0.65,
+    transparent: true,
+    opacity: 0.75,
+  });
+
   // 9 Stylized Fantasy Lapland Chalets framing the expanded 60m x 28m regulation rink square
   const chalets: ChaletSpec[] = [
-    // Grand Santa's Workshop / Inn Lodge on the North-East square edge
     {
       x: 19.5,
       z: -24.5,
@@ -569,7 +660,6 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       hasSpire: true,
       hasChimney: true,
     },
-    // North-Center Cozy Bakery Cottage
     {
       x: -4.5,
       z: -25.8,
@@ -581,7 +671,6 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       wallTint: '#8e3834',
       hasChimney: true,
     },
-    // North-West Chalet framing the Christmas Tree
     {
       x: -22.5,
       z: -24.0,
@@ -593,7 +682,6 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       wallTint: '#8a6244',
       hasChimney: true,
     },
-    // Far-West Timber Tavern facing the west hockey goal
     {
       x: -39.5,
       z: -4.0,
@@ -605,7 +693,6 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       wallTint: '#78563c',
       hasChimney: true,
     },
-    // West-South Toymaker Cottage
     {
       x: -36.5,
       z: 13.5,
@@ -617,7 +704,6 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       wallTint: '#94433a',
       hasChimney: true,
     },
-    // South-West Cozy Cabin
     {
       x: -20.0,
       z: 24.5,
@@ -629,7 +715,6 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       wallTint: '#845a3d',
       hasChimney: true,
     },
-    // South-Center Lodge
     {
       x: -1.5,
       z: 25.5,
@@ -641,7 +726,6 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       wallTint: '#7f583d',
       hasChimney: true,
     },
-    // East-North Craft Chalet
     {
       x: 38.5,
       z: -12.0,
@@ -653,7 +737,6 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       wallTint: '#8d6546',
       hasChimney: true,
     },
-    // East-Center Chalet facing the east hockey goal
     {
       x: 40.5,
       z: 3.5,
@@ -668,32 +751,73 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
   ];
 
   for (const spec of chalets) {
-    const built = buildChalet(spec, assets, sharedMats);
     const groundY = getTerrainHeight(spec.x, spec.z);
+    const worldMatrix = new THREE.Matrix4().compose(
+      new THREE.Vector3(spec.x, groundY - 0.12, spec.z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, spec.rotY, 0)),
+      new THREE.Vector3(1, 1, 1)
+    );
+
+    const built = buildChalet(spec, worldMatrix, buckets, assets, sharedMats);
     built.mesh.position.set(spec.x, groundY - 0.12, spec.z);
     built.mesh.rotation.y = spec.rotY;
     built.mesh.updateMatrixWorld(true);
     group.add(built.mesh);
 
     if (built.chimneyLocalTop) {
-      const worldTop = built.chimneyLocalTop.clone().applyMatrix4(built.mesh.matrixWorld);
-      chimneyTops.push(worldTop);
+      chimneyTops.push(built.chimneyLocalTop.clone().applyMatrix4(worldMatrix));
     }
-    const worldAnchor = built.eaveLocalAnchor.clone().applyMatrix4(built.mesh.matrixWorld);
-    lightAnchors.push(worldAnchor);
+    lightAnchors.push(built.eaveLocalAnchor.clone().applyMatrix4(worldMatrix));
   }
+
+  // Commit all batched chalet sub-elements in just 6 InstancedMesh draw calls (~630 meshes -> 6!)
+  group.add(
+    makeInstanced(new THREE.CylinderGeometry(0.14, 0.14, 1, 7), sharedMats.darkTimber, buckets.logs),
+    makeInstanced(new THREE.ConeGeometry(0.045, 1, 5), icicleMat, buckets.icicles),
+    makeInstanced(new THREE.BoxGeometry(1, 1, 1), sharedMats.darkTimber, buckets.winFrames),
+    makeInstanced(new THREE.PlaneGeometry(1, 1), sharedMats.window, buckets.winPanes),
+    makeInstanced(new THREE.BoxGeometry(1, 1, 1), sharedMats.darkTimber, buckets.winSills),
+    makeInstanced(new THREE.BoxGeometry(1, 1, 1), sharedMats.snow, buckets.winSillSnows)
+  );
 
   // Two Festive Market Stalls (Hot Glögi / Cocoa & Skate Rental)
   const awningTex = createAwningTexture();
+  const urnLocalTop = new THREE.Vector3(-0.6, 1.66, 0.15);
+
   const stallA = buildMarketStall(assets, awningTex, sharedMats);
   stallA.position.set(32.5, getTerrainHeight(32.5, 15.8), 15.8);
   stallA.rotation.y = -2.25;
+  stallA.updateMatrixWorld(true);
   group.add(stallA);
+  steamSources.push(urnLocalTop.clone().applyMatrix4(stallA.matrixWorld));
 
   const stallB = buildMarketStall(assets, awningTex, sharedMats);
   stallB.position.set(-31.5, getTerrainHeight(-31.5, 15.0), 15.0);
   stallB.rotation.y = 2.18;
+  stallB.updateMatrixWorld(true);
   group.add(stallB);
+  steamSources.push(urnLocalTop.clone().applyMatrix4(stallB.matrixWorld));
+
+  // Six Snow-Dusted Wooden Square Benches along the cobblestone walkways
+  const ironBenchMat = new THREE.MeshStandardMaterial({
+    color: '#1e2734',
+    roughness: 0.48,
+    metalness: 0.72,
+  });
+  const benchPlacements: [number, number, number][] = [
+    [-15.5, 17.6, Math.PI],
+    [15.5, 17.6, Math.PI],
+    [-32.4, -1.2, Math.PI / 2],
+    [32.4, 0.6, -Math.PI / 2],
+    [-27.8, -15.6, 0.58],
+    [27.4, -16.0, -0.55],
+  ];
+  for (const [bx, bz, rotY] of benchPlacements) {
+    const bench = buildSquareBench(sharedMats.darkTimber, sharedMats.snow, ironBenchMat);
+    bench.position.set(bx, getTerrainHeight(bx, bz), bz);
+    bench.rotation.y = rotY;
+    group.add(bench);
+  }
 
   // Two Cheerful Snowmen welcoming visitors to the square
   const sm1 = buildSnowman(sharedMats.snow);
@@ -707,5 +831,5 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
   sm2.scale.setScalar(0.92);
   group.add(sm2);
 
-  return { group, chimneyTops, lightAnchors };
+  return { group, chimneyTops, lightAnchors, steamSources };
 }
