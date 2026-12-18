@@ -903,7 +903,7 @@ export class MatchHUD {
         if (e.code === 'KeyR' && !e.repeat) {
           e.preventDefault();
           this.controller.exitReplay();
-        } else if (e.code === 'Space' && !e.repeat) {
+        } else if (e.code === 'Space' && !e.repeat && target?.tagName !== 'BUTTON') {
           e.preventDefault();
           this.controller.toggleReplayPlayPause();
         } else if (e.code === 'BracketLeft' && !e.repeat) {
@@ -1338,7 +1338,7 @@ export class MatchHUD {
     const p2Cd = p2 ? (p2.skillActive ? 'A' : p2.skillCooldown <= 0.05 ? 'R' : p2.skillCooldown.toFixed(1)) : '';
     const coachPct = Math.floor(snap.homeCoachMeter);
     const activePenCeil = Math.ceil(Math.max(snap.homePenaltySec, snap.awayPenaltySec));
-    const hudSig = `${snap.homeTeam.id}|${snap.awayTeam.id}|${snap.homeScore}|${snap.awayScore}|${clockStr}|${periodStr}|${snap.refStatusText}|${activePenCeil}|${snap.awayPenaltySec > snap.homePenaltySec ? 1 : 0}|${snap.delayedOffsideSide ?? ''}|${snap.replay.available ? 1 : 0}|${snap.offsidesEnabled ? 1 : 0}|${snap.mouseMode}|${snap.cameraMode}|${snap.muted ? 1 : 0}|${snap.bannerVisible ? `${snap.bannerTitle}|${snap.bannerSub}|${snap.bannerColor}|${snap.phase}` : ''}|${pl?.number ?? 0}|${plStam}|${plCd}|${snap.awayHumanActive ? 1 : 0}|${p2?.number ?? 0}|${p2Stam}|${p2Cd}|${Math.floor(snap.awayCoachMeter)}|${coachPct}`;
+    const hudSig = `${snap.homeTeam.id}|${snap.awayTeam.id}|${snap.homeScore}|${snap.awayScore}|${clockStr}|${periodStr}|${snap.refStatusText}|${activePenCeil}|${snap.awayPenaltySec > snap.homePenaltySec ? 1 : 0}|${snap.delayedOffsideSide ?? ''}|${snap.delayedPenaltySide ?? ''}|${snap.replay.available ? 1 : 0}|${snap.offsidesEnabled ? 1 : 0}|${snap.mouseMode}|${snap.cameraMode}|${snap.muted ? 1 : 0}|${snap.bannerVisible ? `${snap.bannerTitle}|${snap.bannerSub}|${snap.bannerColor}|${snap.phase}` : ''}|${pl?.number ?? 0}|${plStam}|${plCd}|${snap.awayHumanActive ? 1 : 0}|${p2?.number ?? 0}|${p2Stam}|${p2Cd}|${Math.floor(snap.awayCoachMeter)}|${coachPct}`;
     if (hudSig === this.lastHudSig) return;
     this.lastHudSig = hudSig;
 
@@ -1368,6 +1368,11 @@ export class MatchHUD {
         snap.delayedOffsideSide === 'home' ? snap.homeTeam.shortName : snap.awayTeam.shortName;
       this.sbOffside.textContent = `DELAYED OFFSIDE · ${offSideName}`;
       this.sbOffside.classList.remove('hidden');
+    } else if (snap.delayedPenaltySide) {
+      const penSideName =
+        snap.delayedPenaltySide === 'home' ? snap.homeTeam.shortName : snap.awayTeam.shortName;
+      this.sbOffside.textContent = `DELAYED PENALTY · ${penSideName}`;
+      this.sbOffside.classList.remove('hidden');
     } else {
       this.sbOffside.classList.add('hidden');
     }
@@ -1383,6 +1388,8 @@ export class MatchHUD {
           : 'Mouse: Off';
     this.btnCamToggle.textContent = snap.cameraMode === 'action' ? 'Cam: End' : 'Cam: Side';
     this.btnMute.textContent = snap.muted ? '🔇' : '🔊';
+    this.btnMute.setAttribute('aria-pressed', String(snap.muted));
+    this.btnMute.setAttribute('aria-label', snap.muted ? 'Unmute audio' : 'Mute audio');
 
     // Banner
     this.bannerEl.classList.toggle('hidden', !snap.bannerVisible);
@@ -1405,6 +1412,7 @@ export class MatchHUD {
       this.plRole.textContent = `${pl.role} · ${pl.archetype}`;
       this.plStaminaFill.style.width = `${Math.round(pl.stamina * 100)}%`;
       this.plSkillName.textContent = pl.skillName;
+      this.plSkillBadge.title = pl.skillDesc;
       if (pl.skillActive) {
         this.plSkillStatus.textContent = 'ACTIVE!';
         this.plSkillBadge.classList.add('ready');
@@ -1426,6 +1434,7 @@ export class MatchHUD {
       this.p2Role.textContent = `${p2.role} · ${p2.archetype}`;
       this.p2StaminaFill.style.width = `${Math.round(p2.stamina * 100)}%`;
       this.p2SkillName.textContent = p2.skillName;
+      this.p2SkillBadge.title = p2.skillDesc;
       this.p2CoachPct.textContent = `${Math.floor(snap.awayCoachMeter)}%`;
       if (p2.skillActive) {
         this.p2SkillStatus.textContent = 'ACTIVE!';
@@ -1630,7 +1639,10 @@ export class MatchHUD {
         const btn = document.createElement('button');
         btn.className = `rp-clip-pill goal-clip${rp.clipKey === `goal:${g.id}` ? ' active' : ''}`;
         btn.title = g.label;
-        btn.innerHTML = `<span class="rp-goal-dot" style="background:${g.teamColor}"></span>${g.shortLabel}`;
+        const dot = document.createElement('span');
+        dot.className = 'rp-goal-dot';
+        dot.style.background = g.teamColor;
+        btn.append(dot, document.createTextNode(g.shortLabel));
         btn.addEventListener('click', () => {
           this.controller.startGoalReplay(g.id, this.controller.replay.getCameraMode());
         });

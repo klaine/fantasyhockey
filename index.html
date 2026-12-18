@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <title>Korvatunturi Square — Lapland Fantasy Hockey Village</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -43,7 +43,13 @@
       </nav>
 
       <aside class="controls-panel collapsed" id="controls-panel">
-        <button class="controls-toggle" id="controls-toggle" title="Toggle Scene Controls">
+        <button
+          class="controls-toggle"
+          id="controls-toggle"
+          title="Toggle Scene Controls"
+          aria-expanded="false"
+          aria-controls="controls-body"
+        >
           <span class="toggle-icon">❄</span>
           <span class="toggle-label">Atmosphere</span>
         </button>
@@ -66,8 +72,8 @@
             <button id="orbit-toggle" class="pill-btn">Off</button>
           </div>
           <div class="control-row">
-            <label>Quality</label>
-            <div class="quality-group" id="quality-group">
+            <span id="quality-label">Quality</span>
+            <div class="quality-group" id="quality-group" role="group" aria-labelledby="quality-label">
               <button class="q-btn" data-quality="low">Low</button>
               <button class="q-btn" data-quality="medium">Med</button>
               <button class="q-btn active" data-quality="high">High</button>

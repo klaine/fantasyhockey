@@ -8,7 +8,39 @@ export class SoundEngine {
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private readonly lastPlayMs = new Map<string, number>();
+  private volume = 0.92;
   public muted = false;
+
+  constructor() {
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!this.ctx) return;
+        if (document.hidden && this.ctx.state === 'running') {
+          void this.ctx.suspend();
+        } else if (!document.hidden && !this.muted && this.ctx.state === 'suspended') {
+          void this.ctx.resume();
+        }
+      });
+    }
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.ctx && this.masterGain) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, now, 0.015);
+    }
+  }
+
+  public setVolume(vol: number): void {
+    this.volume = Math.max(0, Math.min(1, vol));
+    if (this.ctx && this.masterGain && !this.muted) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(this.volume, now, 0.02);
+    }
+  }
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -23,7 +55,7 @@ export class SoundEngine {
       compressor.attack.setValueAtTime(0.004, this.ctx.currentTime);
       compressor.release.setValueAtTime(0.14, this.ctx.currentTime);
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(0.92, this.ctx.currentTime);
+      this.masterGain.gain.setValueAtTime(this.volume, this.ctx.currentTime);
       this.masterGain.connect(compressor).connect(this.ctx.destination);
       this.createNoiseBuffer();
     }
@@ -52,9 +84,10 @@ export class SoundEngine {
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
+    const jitter = 0.94 + Math.random() * 0.12;
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(195, now);
-    osc.frequency.exponentialRampToValueAtTime(68, now + 0.11);
+    osc.frequency.setValueAtTime(195 * jitter, now);
+    osc.frequency.exponentialRampToValueAtTime(68 * jitter, now + 0.11);
     gain.gain.setValueAtTime(0.28, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     osc.connect(gain).connect(this.outputNode(ctx));
@@ -142,10 +175,12 @@ export class SoundEngine {
   }
 
   public playPostPing(): void {
+    if (!this.allowPlay('post', 90)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    for (const freq of [1320, 2180]) {
+    const jitter = 0.97 + Math.random() * 0.06;
+    for (const freq of [1320 * jitter, 2180 * jitter]) {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'sine';
@@ -176,10 +211,20 @@ export class SoundEngine {
   }
 
   public playBodyCheck(): void {
+    if (!this.allowPlay('check', 80)) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
-    this.playBoardHit(1.0);
+    const thump = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(112, now);
+    thump.frequency.exponentialRampToValueAtTime(36, now + 0.14);
+    tg.gain.setValueAtTime(0.3, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    thump.connect(tg).connect(this.outputNode(ctx));
+    thump.start(now);
+    thump.stop(now + 0.17);
 
     const noise = ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
@@ -321,6 +366,7 @@ export class SoundEngine {
   }
 
   public playBlinkShimmer(): void {
+    if (!this.allowPlay('shimmer', 90)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -341,6 +387,7 @@ export class SoundEngine {
   }
 
   public playJingleChime(): void {
+    if (!this.allowPlay('jingle', 110)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -360,6 +407,7 @@ export class SoundEngine {
   }
 
   public playLassoWhip(): void {
+    if (!this.allowPlay('lasso', 110)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -377,6 +425,7 @@ export class SoundEngine {
   }
 
   public playSlimeSplat(): void {
+    if (!this.allowPlay('slime', 90)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -397,6 +446,7 @@ export class SoundEngine {
   }
 
   public playBelch(): void {
+    if (!this.allowPlay('belch', 180)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -423,6 +473,7 @@ export class SoundEngine {
   }
 
   public playFireworkPop(): void {
+    if (!this.allowPlay('firework', 90)) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
@@ -455,6 +506,7 @@ export class SoundEngine {
   }
 
   public playQuakeBoom(): void {
+    if (!this.allowPlay('quake', 180)) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
@@ -483,6 +535,7 @@ export class SoundEngine {
   }
 
   public playHornBlast(): void {
+    if (!this.allowPlay('horn', 220)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;

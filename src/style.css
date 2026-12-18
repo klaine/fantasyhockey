@@ -251,6 +251,7 @@ body.in-match-mouse #scene-canvas:active {
   opacity: 0;
   transform: translateY(-6px) scale(0.98);
   pointer-events: none;
+  visibility: hidden;
 }
 
 .control-row {
@@ -3288,5 +3289,30 @@ body.is-touch-device #btn-mouse-toggle {
   }
   .pc-coach-strip {
     padding: 3px 8px;
+  }
+}
+
+/* ================= ACCESSIBILITY & TOUCH RESPONSIVENESS ================= */
+button,
+[role='button'],
+input[type='range'] {
+  touch-action: manipulation;
+}
+
+button:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #7eeec8;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-bar-fill,
+  .replay-dot,
+  .pc-dot.connecting {
+    animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
   }
 }

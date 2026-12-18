@@ -561,7 +561,7 @@ export class GameController {
   }
 
   public toggleMute(): void {
-    this.sound.muted = !this.sound.muted;
+    this.sound.setMuted(!this.sound.muted);
   }
 
   public toggleOffsides(): void {

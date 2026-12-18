@@ -111,16 +111,31 @@ export class TouchControls {
   }
 
   private updateStick(clientX: number, clientY: number): void {
+    const ringRect = this.stickZone.querySelector('.mtc-stick-ring')?.getBoundingClientRect();
+    const knobRect = this.stickKnob.getBoundingClientRect();
+    const maxR =
+      ringRect && ringRect.width > 0
+        ? Math.max(24, (ringRect.width - knobRect.width * 0.5) * 0.5)
+        : this.maxRadius;
     let dx = clientX - this.stickOriginX;
     let dy = clientY - this.stickOriginY;
     const dist = Math.hypot(dx, dy);
-    if (dist > this.maxRadius) {
-      dx = (dx / dist) * this.maxRadius;
-      dy = (dy / dist) * this.maxRadius;
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
     }
     this.stickKnob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-    this.state.moveX = Math.max(-1, Math.min(1, dx / this.maxRadius));
-    this.state.moveY = Math.max(-1, Math.min(1, dy / this.maxRadius));
+    const norm = Math.min(1, dist / maxR);
+    const deadzone = 0.08;
+    if (norm < deadzone) {
+      this.state.moveX = 0;
+      this.state.moveY = 0;
+    } else {
+      const scale = (norm - deadzone) / (1 - deadzone);
+      const angle = Math.atan2(dy, dx);
+      this.state.moveX = Math.cos(angle) * scale;
+      this.state.moveY = Math.sin(angle) * scale;
+    }
     this.emit();
   }
 

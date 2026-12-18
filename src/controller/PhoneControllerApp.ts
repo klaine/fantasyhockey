@@ -198,12 +198,27 @@ export function mountPhoneController(initialRoomCode: string): void {
     }
   };
 
+  const releaseAllInputs = () => {
+    stickPointerId = null;
+    resetStickVisual();
+    activePointersPerBit.forEach((ptrs) => ptrs.clear());
+    actionButtons.forEach((b) => b.classList.remove('pressed'));
+    if (buttonMask !== 0) {
+      buttonMask = 0;
+    }
+    sendInputNow();
+  };
+
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       wakeLock = null;
       void requestWakeLock();
+    } else {
+      releaseAllInputs();
     }
   });
+  window.addEventListener('pagehide', releaseAllInputs);
+  window.addEventListener('blur', releaseAllInputs);
 
   const vibrate = (pattern: number | number[]) => {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -481,7 +496,7 @@ export function mountPhoneController(initialRoomCode: string): void {
     stickZone.setPointerCapture(e.pointerId);
 
     const rect = stickZone.getBoundingClientRect();
-    const pad = 64;
+    const pad = Math.min(64, rect.width * 0.5, rect.height * 0.5);
     const localX = Math.max(pad, Math.min(rect.width - pad, e.clientX - rect.left));
     const localY = Math.max(pad, Math.min(rect.height - pad, e.clientY - rect.top));
     stickOriginX = rect.left + localX;
@@ -491,6 +506,7 @@ export function mountPhoneController(initialRoomCode: string): void {
     stickBase.style.top = `${localY}px`;
     stickBase.classList.add('active');
     updateStickFromPoint(e.clientX, e.clientY);
+    sendInputNow();
   });
 
   stickZone.addEventListener('pointermove', (e: PointerEvent) => {
@@ -576,9 +592,9 @@ export function mountPhoneController(initialRoomCode: string): void {
     const dy = Math.abs(stickY - lastSentY);
     const anyInput = Math.abs(stickX) > 0.01 || Math.abs(stickY) > 0.01 || buttonMask !== 0;
     const changed = dx > 0.008 || dy > 0.008 || buttonMask !== lastSentMask;
-    const heartbeatDue = anyInput && now - lastSendMs >= 400;
+    const heartbeatDue = anyInput && now - lastSendMs >= 300;
 
-    if ((changed && now - lastSendMs >= 16) || heartbeatDue) {
+    if ((changed && now - lastSendMs >= 12) || heartbeatDue) {
       sendInputNow();
     }
   };

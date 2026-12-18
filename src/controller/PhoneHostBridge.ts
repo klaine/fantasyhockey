@@ -94,7 +94,7 @@ export class PhoneHostBridge {
     }
 
     if (this.room) {
-      void this.stop();
+      void this.stop(true);
     }
 
     if (customCode) {
@@ -209,7 +209,7 @@ export class PhoneHostBridge {
         const side = this.peerSide.get(peerId);
         if (!side) return;
 
-        const seq = typeof pkt.s === 'number' ? pkt.s : 0;
+        const seq = typeof pkt.s === 'number' && Number.isFinite(pkt.s) ? pkt.s : 0;
         const prevSeq = this.lastSeqByPeer.get(peerId);
         if (prevSeq !== undefined && seq <= prevSeq && prevSeq - seq < 200) {
           return;
@@ -280,7 +280,7 @@ export class PhoneHostBridge {
     this.start(nextCode);
   }
 
-  public async stop(): Promise<void> {
+  public async stop(silent = false): Promise<void> {
     this.clearAllStaleTimers();
     this.onSideInputUpdate('home', null);
     this.onSideInputUpdate('away', null);
@@ -292,9 +292,11 @@ export class PhoneHostBridge {
     this.roleAction = null;
     const prev = this.room;
     this.room = null;
-    this.statusKind = 'idle';
-    this.errorMessage = null;
-    this.emitStatus();
+    if (!silent) {
+      this.statusKind = 'idle';
+      this.errorMessage = null;
+      this.emitStatus();
+    }
     if (prev) {
       try {
         await prev.leave();
@@ -389,7 +391,7 @@ export class PhoneHostBridge {
       if (side) {
         this.onSideInputUpdate(side, createNeutralRemoteInput());
       }
-    }, 700);
+    }, 900);
     this.staleTimers.set(peerId, timer);
   }
 

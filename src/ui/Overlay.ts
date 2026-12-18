@@ -37,8 +37,13 @@ export class Overlay {
     if (panel && window.innerWidth < 768) {
       panel.classList.add('collapsed');
     }
+    const syncExpanded = () => {
+      toggleBtn?.setAttribute('aria-expanded', String(!panel?.classList.contains('collapsed')));
+    };
+    syncExpanded();
     toggleBtn?.addEventListener('click', () => {
       panel?.classList.toggle('collapsed');
+      syncExpanded();
     });
 
     // Time of Day slider (0 = Arctic Dusk, 0.5 = Blue Hour, 1 = Polar Night)
