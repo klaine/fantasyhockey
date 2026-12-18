@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 export type QualityLevel = 'low' | 'medium' | 'high';
-export type CameraPresetId = 'overview' | 'rinkside' | 'square' | 'aurora';
+export type CameraPresetId = 'broadcast' | 'action' | 'overview' | 'rinkside' | 'square' | 'aurora';
 
 export interface QualityConfig {
   pixelRatioCap: number;
@@ -52,6 +52,20 @@ export interface CameraPreset {
 }
 
 export const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
+  broadcast: {
+    id: 'broadcast',
+    label: 'Broadcast Cam',
+    position: new THREE.Vector3(0.0, 20.5, 31.0),
+    target: new THREE.Vector3(0.0, 1.0, -1.5),
+    fov: 44,
+  },
+  action: {
+    id: 'action',
+    label: 'Action End-Cam',
+    position: new THREE.Vector3(-34.0, 16.5, 0.0),
+    target: new THREE.Vector3(4.0, 1.0, 0.0),
+    fov: 50,
+  },
   overview: {
     id: 'overview',
     label: 'Village Overview',
@@ -105,4 +119,21 @@ export const RINK_DIMENSIONS = {
   boardHeight: 1.07,
   glassHeight: 2.1,
   iceY: 0.14,
+  goalWidth: 1.83,
+  goalHeight: 1.22,
+  goalDepth: 1.12,
+};
+
+export const MATCH_CONFIG = {
+  periodDurationSec: 120, // 2-minute snappy arcade periods
+  totalPeriods: 3,
+  penaltyDurationSec: 15, // 15-second Naughty Box power play
+  goalCelebrationSec: 3.4,
+  faceoffSetupSec: 1.6,
+  slapShotThresholdSec: 0.22,
+  slapShotMaxChargeSec: 0.92,
+  saucerThresholdSec: 0.24,
+  skaterRadius: 0.46,
+  goalieRadius: 0.56,
+  puckRadius: 0.12, // slightly generous visual/gameplay scale on 60m rink
 };

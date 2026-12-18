@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Engine } from './core/Engine';
 import { CameraRig } from './core/CameraRig';
 import { AssetFactory } from './core/AssetFactory';
+import { ModelLibrary } from './core/ModelLibrary';
 import { createSkySystem } from './shaders/skyShader';
 import { createAuroraSystem } from './shaders/auroraShader';
 import { createLightingSystem } from './world/Lighting';
@@ -13,14 +14,20 @@ import { createChristmasTree } from './world/ChristmasTree';
 import { createDecorations } from './world/Decorations';
 import { createForest } from './world/Forest';
 import { createParticleSystems } from './world/Particles';
+import { CrowdSystem } from './visuals/CrowdSystem';
+import { GameController } from './game/GameController';
 import { Overlay } from './ui/Overlay';
+import { MatchHUD } from './ui/MatchHUD';
 import type { QualityLevel } from './config/settings';
 
-function bootstrap(): void {
+async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement | null;
   if (!canvas) {
     throw new Error('Missing #scene-canvas element');
   }
+
+  // Preload CC0 KayKit rigged GLB character models during the Korvatunturi loading screen
+  await ModelLibrary.loadAll();
 
   const engine = new Engine(canvas);
   const cameraRig = new CameraRig(engine.camera, canvas);
@@ -43,17 +50,25 @@ function bootstrap(): void {
     village.steamSources
   );
 
+  // Instanced cheering spectator crowd + wooden south bleachers
+  const crowd = new CrowdSystem(assets);
+
+  // Korvatunturi Clash Fantasy Hockey Game Controller
+  const game = new GameController(rink, cameraRig, crowd, canvas, engine.camera);
+
   engine.scene.add(
     sky.group,
     aurora.group,
     lighting.group,
     terrain,
-    rink,
+    rink.group,
     village.group,
     christmasTree.group,
     decorations.group,
     forest.group,
-    particles.group
+    particles.group,
+    crowd.group,
+    game.group
   );
 
   // Runtime atmosphere state
@@ -65,6 +80,7 @@ function bootstrap(): void {
     engine.setQuality(level);
     lighting.setQuality(level);
     particles.setQuality(level);
+    crowd.setQuality(level);
     engine.markShadowsDirty();
   };
 
@@ -83,7 +99,8 @@ function bootstrap(): void {
     onQualityChange: setQuality,
   });
 
-  // Sync initial quality tier (auto-Low on software WebGL, High on GPU) & show active renderer
+  const matchHud = new MatchHUD(game);
+
   const initialQuality = engine.getQuality();
   setQuality(initialQuality);
   overlay.setQualityUI(initialQuality);
@@ -91,7 +108,6 @@ function bootstrap(): void {
 
   window.addEventListener('resize', () => engine.resize());
 
-  // Render loop (pauses cleanly when tab is hidden to use 0% background CPU)
   const clock = new THREE.Clock();
   let firstFrameDone = false;
   let frameCount = 0;
@@ -109,20 +125,28 @@ function bootstrap(): void {
     const delta = Math.min(rawDelta, 0.05);
     elapsed += delta;
 
+    // Step fantasy hockey match, skaters, goalies, puck, referee, coaches, hazards & crowd
+    game.update(delta, elapsed);
+
+    const boostedAurora = auroraIntensity + game.coachManager.auroraBoostAmount;
     const effectiveAurora =
-      auroraIntensity *
+      boostedAurora *
       THREE.MathUtils.lerp(0.14, 1.0, THREE.MathUtils.smoothstep(timeOfDay, 0.16, 0.78));
+    const effectiveSnow = snowIntensity + game.coachManager.snowBoostAmount;
 
     cameraRig.update(delta);
     sky.update(elapsed, effectiveAurora, timeOfDay);
     aurora.update(elapsed, effectiveAurora);
-    lighting.update(elapsed, auroraIntensity, timeOfDay, engine.scene);
+    lighting.update(elapsed, boostedAurora, timeOfDay, engine.scene);
     christmasTree.update(elapsed);
     decorations.update(elapsed);
     forest.update(elapsed);
-    particles.update(elapsed, delta, snowIntensity);
+    particles.update(elapsed, delta, effectiveSnow);
 
     engine.render();
+
+    // Sync HUD snapshot
+    matchHud.sync(game.getHUDSnapshot());
 
     frameCount++;
     fpsAccum += rawDelta;
@@ -141,4 +165,4 @@ function bootstrap(): void {
   animate();
 }
 
-bootstrap();
+void bootstrap();

@@ -1,0 +1,385 @@
+import * as THREE from 'three';
+import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
+
+export type MouseControlMode = 'steer' | 'aim' | 'off';
+
+export interface PlayerInputFrame {
+  moveX: number; // -1..1 world X/Z skating input
+  moveZ: number;
+  aimX: number;  // unit or 0 aiming direction in world X/Z (mouse or keyboard)
+  aimZ: number;
+  mouseWorldX: number;
+  mouseWorldZ: number;
+  usingMouseAim: boolean;
+  sprint: boolean;
+
+  // Offense: Shot (tap = wrist, hold = slap). Defense: Body Check
+  shootHeld: boolean;
+  shootCharge: number; // 0..1 when charging slap shot
+  shootReleased: boolean;
+  wasSlapShot: boolean;
+  checkPressed: boolean;
+
+  // Offense: Pass (tap = crisp pass, hold = saucer). Defense: Poke (tap) / Sweep Trip (hold)
+  passHeld: boolean;
+  passReleased: boolean;
+  wasSaucerPass: boolean;
+  pokePressed: boolean;
+  sweepTripPressed: boolean;
+
+  // Tricks / Dekes & Switch Player
+  trickPressed: boolean;
+  switchPlayerPressed: boolean;
+
+  // Unique Character Skill
+  skillPressed: boolean;
+
+  // Coach Spells (1, 2, 3)
+  coachSpellPressed: 0 | 1 | 2 | 3;
+
+  // Pause / Menu
+  pausePressed: boolean;
+}
+
+export class InputManager {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly icePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -RINK_DIMENSIONS.iceY);
+  private readonly mouseNdc = new THREE.Vector2();
+  private readonly hitPoint = new THREE.Vector3();
+
+  private readonly keysDown = new Set<string>();
+  private mouseLeftDown = false;
+  private mouseRightDown = false;
+  private mouseMiddleDown = false;
+  private mouseWheelSwitch = false;
+  private mouseActiveOnCanvas = false;
+  private mouseWorldX = 0;
+  private mouseWorldZ = 0;
+
+  private shootHoldTime = 0;
+  private passHoldTime = 0;
+  private prevShootDown = false;
+  private prevPassDown = false;
+  private prevTrickDown = false;
+  private prevSkillDown = false;
+  private prevSwitchDown = false;
+  private prevSpellButtons = [false, false, false];
+  private prevPauseDown = false;
+
+  public enabled = true;
+  public mouseMode: MouseControlMode = 'steer';
+
+  constructor(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCamera) {
+    this.canvas = canvas;
+    this.camera = camera;
+
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+
+    window.addEventListener('mousemove', this.onMouseMove);
+    canvas.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mouseup', this.onMouseUp);
+    canvas.addEventListener('contextmenu', this.onContextMenu);
+    canvas.addEventListener('wheel', this.onWheel, { passive: true });
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (
+      ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code) &&
+      this.enabled
+    ) {
+      e.preventDefault();
+    }
+    this.keysDown.add(e.code);
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keysDown.delete(e.code);
+  };
+
+  private onMouseMove = (e: MouseEvent) => {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    this.mouseNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.mouseNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.mouseActiveOnCanvas =
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom;
+  };
+
+  private onMouseDown = (e: MouseEvent) => {
+    if (!this.enabled || this.mouseMode === 'off') return;
+    if (e.target !== this.canvas) return;
+    this.onMouseMove(e);
+    if (e.button === 0) this.mouseLeftDown = true;
+    else if (e.button === 2) this.mouseRightDown = true;
+    else if (e.button === 1) {
+      e.preventDefault();
+      this.mouseMiddleDown = true;
+    }
+  };
+
+  private onMouseUp = (e: MouseEvent) => {
+    if (e.button === 0) this.mouseLeftDown = false;
+    else if (e.button === 2) this.mouseRightDown = false;
+    else if (e.button === 1) this.mouseMiddleDown = false;
+  };
+
+  private onContextMenu = (e: MouseEvent) => {
+    if (this.enabled && this.mouseMode !== 'off') {
+      e.preventDefault();
+    }
+  };
+
+  private onWheel = () => {
+    if (this.enabled && this.mouseMode !== 'off') {
+      this.mouseWheelSwitch = true;
+    }
+  };
+
+  private onBlur = () => {
+    this.keysDown.clear();
+    this.mouseLeftDown = false;
+    this.mouseRightDown = false;
+    this.mouseMiddleDown = false;
+    this.shootHoldTime = 0;
+    this.passHoldTime = 0;
+  };
+
+  private updateMouseWorldPoint(): boolean {
+    if (!this.enabled || this.mouseMode === 'off' || !this.mouseActiveOnCanvas) return false;
+    this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+    const hit = this.raycaster.ray.intersectPlane(this.icePlane, this.hitPoint);
+    if (!hit) return false;
+    const hw = RINK_DIMENSIONS.length / 2;
+    const hh = RINK_DIMENSIONS.width / 2;
+    this.mouseWorldX = THREE.MathUtils.clamp(this.hitPoint.x, -hw, hw);
+    this.mouseWorldZ = THREE.MathUtils.clamp(this.hitPoint.z, -hh, hh);
+    return true;
+  }
+
+  public poll(
+    delta: number,
+    cameraMode: 'broadcast' | 'action' | 'off',
+    playerX = 0,
+    playerZ = 0
+  ): PlayerInputFrame {
+    let rawX = 0;
+    let rawY = 0; // screen up/down (-1 up, +1 down)
+
+    if (this.enabled) {
+      if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) rawX -= 1;
+      if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) rawX += 1;
+      if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) rawY -= 1;
+      if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) rawY += 1;
+    }
+
+    // Optional Gamepad polling
+    let gpShoot = false;
+    let gpPass = false;
+    let gpTrick = false;
+    let gpSkill = false;
+    let gpSwitch = false;
+    let gpSprint = false;
+    let gpPause = false;
+    const gpSpells: [boolean, boolean, boolean] = [false, false, false];
+
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const gp = pads[0];
+    if (gp && this.enabled) {
+      const deadzone = 0.18;
+      if (Math.abs(gp.axes[0]) > deadzone) rawX = gp.axes[0];
+      if (Math.abs(gp.axes[1]) > deadzone) rawY = gp.axes[1];
+
+      gpPass = Boolean(gp.buttons[0]?.pressed);
+      gpShoot = Boolean(gp.buttons[1]?.pressed || (gp.buttons[7]?.value ?? 0) > 0.45);
+      gpTrick = Boolean(gp.buttons[2]?.pressed || gp.buttons[5]?.pressed);
+      gpSkill = Boolean(gp.buttons[3]?.pressed);
+      gpSwitch = Boolean(gp.buttons[4]?.pressed);
+      gpSprint = Boolean((gp.buttons[6]?.value ?? 0) > 0.35 || gp.buttons[10]?.pressed);
+      gpSpells[0] = Boolean(gp.buttons[14]?.pressed);
+      gpSpells[1] = Boolean(gp.buttons[12]?.pressed);
+      gpSpells[2] = Boolean(gp.buttons[15]?.pressed);
+      gpPause = Boolean(gp.buttons[9]?.pressed);
+    }
+
+    // Normalize keyboard/gamepad vector
+    const keyLen = Math.hypot(rawX, rawY);
+    if (keyLen > 1) {
+      rawX /= keyLen;
+      rawY /= keyLen;
+    }
+
+    // Map screen-space input to world X/Z depending on camera orientation
+    let moveX = rawX;
+    let moveZ = rawY;
+    if (cameraMode === 'action') {
+      moveX = -rawY;
+      moveZ = rawX;
+    }
+
+    // Raycast mouse onto the ice sheet for aiming & steering!
+    const hasMouseHit = this.updateMouseWorldPoint();
+    let aimX = moveX;
+    let aimZ = moveZ;
+    let usingMouseAim = false;
+
+    if (hasMouseHit) {
+      const dx = this.mouseWorldX - playerX;
+      const dz = this.mouseWorldZ - playerZ;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist > 0.25) {
+        aimX = dx / dist;
+        aimZ = dz / dist;
+        usingMouseAim = true;
+      }
+
+      // Mouse Steering: skate smoothly toward the cursor when no keyboard/gamepad move keys are held!
+      if (this.mouseMode === 'steer' && keyLen < 0.05) {
+        const stopRadius = 0.75;
+        const fullSpeedRadius = 3.2;
+        if (dist > stopRadius) {
+          const throttle = THREE.MathUtils.clamp(
+            (dist - stopRadius) / (fullSpeedRadius - stopRadius),
+            0.18,
+            1.0
+          );
+          moveX = (dx / dist) * throttle;
+          moveZ = (dz / dist) * throttle;
+        }
+      }
+    }
+
+    const mouseActionsAllowed = this.enabled && this.mouseMode !== 'off';
+    const shootDown =
+      this.enabled &&
+      (this.keysDown.has('Space') ||
+        this.keysDown.has('KeyJ') ||
+        gpShoot ||
+        (mouseActionsAllowed && this.mouseLeftDown));
+    const passDown =
+      this.enabled &&
+      (this.keysDown.has('KeyK') || gpPass || (mouseActionsAllowed && this.mouseRightDown));
+    const trickDown = this.enabled && (this.keysDown.has('KeyL') || gpTrick);
+    const skillDown =
+      this.enabled && (this.keysDown.has('KeyQ') || this.keysDown.has('KeyE') || gpSkill);
+    const switchDown =
+      this.enabled &&
+      (this.keysDown.has('Tab') || this.keysDown.has('KeyC') || gpSwitch || this.mouseWheelSwitch);
+    const sprint =
+      this.enabled &&
+      (this.keysDown.has('ShiftLeft') ||
+        this.keysDown.has('ShiftRight') ||
+        gpSprint ||
+        (mouseActionsAllowed && this.mouseMiddleDown));
+    const pauseDown = this.enabled && (this.keysDown.has('Escape') || gpPause);
+
+    this.mouseWheelSwitch = false;
+
+    // Shoot tap-vs-hold charge
+    let shootReleased = false;
+    let wasSlapShot = false;
+    let shootCharge = 0;
+    const checkPressed = shootDown && !this.prevShootDown;
+
+    if (shootDown) {
+      this.shootHoldTime += delta;
+      if (this.shootHoldTime >= MATCH_CONFIG.slapShotThresholdSec) {
+        shootCharge = Math.min(
+          1,
+          (this.shootHoldTime - MATCH_CONFIG.slapShotThresholdSec) /
+            (MATCH_CONFIG.slapShotMaxChargeSec - MATCH_CONFIG.slapShotThresholdSec)
+        );
+      }
+    } else if (this.prevShootDown) {
+      shootReleased = true;
+      wasSlapShot = this.shootHoldTime >= MATCH_CONFIG.slapShotThresholdSec;
+      shootCharge = wasSlapShot
+        ? Math.min(
+            1,
+            (this.shootHoldTime - MATCH_CONFIG.slapShotThresholdSec) /
+              (MATCH_CONFIG.slapShotMaxChargeSec - MATCH_CONFIG.slapShotThresholdSec)
+          )
+        : 0;
+      this.shootHoldTime = 0;
+    }
+
+    // Pass / Poke / Sweep-Trip tap-vs-hold
+    let passReleased = false;
+    let wasSaucerPass = false;
+    let pokePressed = false;
+    let sweepTripPressed = false;
+
+    if (passDown) {
+      const prevT = this.passHoldTime;
+      this.passHoldTime += delta;
+      if (prevT === 0) {
+        pokePressed = true;
+      }
+      if (prevT < 0.22 && this.passHoldTime >= 0.22) {
+        sweepTripPressed = true;
+      }
+    } else if (this.prevPassDown) {
+      passReleased = true;
+      wasSaucerPass = this.passHoldTime >= MATCH_CONFIG.saucerThresholdSec;
+      this.passHoldTime = 0;
+    }
+
+    const trickPressed = trickDown && !this.prevTrickDown;
+    const skillPressed = skillDown && !this.prevSkillDown;
+    const switchPlayerPressed = switchDown && !this.prevSwitchDown;
+    const pausePressed = pauseDown && !this.prevPauseDown;
+
+    let coachSpellPressed: 0 | 1 | 2 | 3 = 0;
+    const spellDowns = [
+      this.enabled && (this.keysDown.has('Digit1') || gpSpells[0]),
+      this.enabled && (this.keysDown.has('Digit2') || gpSpells[1]),
+      this.enabled && (this.keysDown.has('Digit3') || gpSpells[2]),
+    ];
+    for (let i = 0; i < 3; i++) {
+      if (spellDowns[i] && !this.prevSpellButtons[i]) {
+        coachSpellPressed = (i + 1) as 1 | 2 | 3;
+      }
+      this.prevSpellButtons[i] = spellDowns[i];
+    }
+
+    this.prevShootDown = shootDown;
+    this.prevPassDown = passDown;
+    this.prevTrickDown = trickDown;
+    this.prevSkillDown = skillDown;
+    this.prevSwitchDown = switchDown;
+    this.prevPauseDown = pauseDown;
+
+    return {
+      moveX,
+      moveZ,
+      aimX,
+      aimZ,
+      mouseWorldX: this.mouseWorldX,
+      mouseWorldZ: this.mouseWorldZ,
+      usingMouseAim,
+      sprint,
+      shootHeld: shootDown,
+      shootCharge,
+      shootReleased,
+      wasSlapShot,
+      checkPressed,
+      passHeld: passDown,
+      passReleased,
+      wasSaucerPass,
+      pokePressed,
+      sweepTripPressed,
+      trickPressed,
+      switchPlayerPressed,
+      skillPressed,
+      coachSpellPressed,
+      pausePressed,
+    };
+  }
+}

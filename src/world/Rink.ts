@@ -99,56 +99,105 @@ function createNetTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createScoreboardTexture(): THREE.CanvasTexture {
+export interface ScoreboardState {
+  homeName: string;
+  awayName: string;
+  homeScore: number;
+  awayScore: number;
+  homeColor: string;
+  awayColor: string;
+  clockSec: number;
+  period: number;
+  bannerText?: string;
+}
+
+export interface RinkHandle {
+  group: THREE.Group;
+  updateScoreboard: (state: ScoreboardState) => void;
+  triggerGoalLight: (netSide: 'west' | 'east', duration?: number) => void;
+  setPropsVisible: (visible: boolean) => void;
+  update: (delta: number) => void;
+}
+
+interface ScoreboardCanvasHandle {
+  texture: THREE.CanvasTexture;
+  draw: (state: ScoreboardState) => void;
+}
+
+function createDynamicScoreboard(): ScoreboardCanvasHandle {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#121928';
-  ctx.fillRect(0, 0, 512, 256);
-
-  ctx.strokeStyle = '#c8923e';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(10, 10, 492, 236);
-
-  ctx.fillStyle = '#f8e6bd';
-  ctx.font = 'bold 26px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('KORVATUNTURI CLASSIC', 256, 48);
-
-  ctx.fillStyle = '#090d16';
-  ctx.fillRect(184, 64, 144, 58);
-  ctx.strokeStyle = '#53739e';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(184, 64, 144, 58);
-  ctx.fillStyle = '#ffbe55';
-  ctx.font = 'bold 38px monospace';
-  ctx.fillText('08:24', 256, 105);
-
-  ctx.fillStyle = '#8ef5d0';
-  ctx.font = 'bold 22px sans-serif';
-  ctx.fillText('ELVES', 102, 148);
-  ctx.fillStyle = '#ffb178';
-  ctx.fillText('AURORA', 410, 148);
-
-  ctx.fillStyle = '#090d16';
-  ctx.fillRect(54, 160, 96, 68);
-  ctx.fillRect(362, 160, 96, 68);
-
-  ctx.fillStyle = '#ffe082';
-  ctx.font = 'bold 52px monospace';
-  ctx.fillText('3', 102, 212);
-  ctx.fillText('2', 410, 212);
-
-  ctx.fillStyle = '#9bb7db';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.fillText('3RD PERIOD', 256, 200);
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+
+  const draw = (state: ScoreboardState) => {
+    ctx.fillStyle = '#121928';
+    ctx.fillRect(0, 0, 512, 256);
+
+    ctx.strokeStyle = '#c8923e';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, 492, 236);
+
+    ctx.fillStyle = state.bannerText ? '#ffd975' : '#f8e6bd';
+    ctx.font = 'bold 24px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(state.bannerText ?? 'KORVATUNTURI CLASH', 256, 46);
+
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(178, 62, 156, 58);
+    ctx.strokeStyle = '#53739e';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(178, 62, 156, 58);
+
+    const mins = Math.floor(Math.max(0, state.clockSec) / 60);
+    const secs = Math.floor(Math.max(0, state.clockSec) % 60);
+    const clockStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    ctx.fillStyle = '#ffbe55';
+    ctx.font = 'bold 38px monospace';
+    ctx.fillText(clockStr, 256, 104);
+
+    ctx.fillStyle = state.homeColor;
+    ctx.font = 'bold 21px sans-serif';
+    ctx.fillText(state.homeName.slice(0, 9), 102, 148);
+    ctx.fillStyle = state.awayColor;
+    ctx.fillText(state.awayName.slice(0, 9), 410, 148);
+
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(54, 160, 96, 68);
+    ctx.fillRect(362, 160, 96, 68);
+    ctx.strokeStyle = state.homeColor;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(54, 160, 96, 68);
+    ctx.strokeStyle = state.awayColor;
+    ctx.strokeRect(362, 160, 96, 68);
+
+    ctx.fillStyle = '#ffe082';
+    ctx.font = 'bold 52px monospace';
+    ctx.fillText(String(state.homeScore), 102, 212);
+    ctx.fillText(String(state.awayScore), 410, 212);
+
+    const periodLabels = ['1ST PERIOD', '2ND PERIOD', '3RD PERIOD', 'OVERTIME'];
+    ctx.fillStyle = '#9bb7db';
+    ctx.font = 'bold 19px sans-serif';
+    ctx.fillText(periodLabels[Math.min(state.period - 1, 3)] ?? 'FINAL', 256, 200);
+
+    tex.needsUpdate = true;
+  };
+
+  draw({
+    homeName: 'SANTA',
+    awayName: 'TROLLS',
+    homeScore: 0,
+    awayScore: 0,
+    homeColor: '#ff7a86',
+    awayColor: '#a6f266',
+    clockSec: 120,
+    period: 1,
+  });
+
+  return { texture: tex, draw };
 }
 
 /**
@@ -412,7 +461,7 @@ function buildFloodlightTower(
   return tower;
 }
 
-export function createHockeyRink(assets: AssetFactory): THREE.Group {
+export function createHockeyRink(assets: AssetFactory): RinkHandle {
   const group = new THREE.Group();
   const { length, width, cornerRadius, goalLineOffset, boardHeight, glassHeight, iceY } =
     RINK_DIMENSIONS;
@@ -638,6 +687,32 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   eastGoal.rotation.y = Math.PI;
   group.add(eastGoal);
 
+  // 6b. Red Rotating Goal Lamps mounted behind both nets
+  const buildGoalLamp = (xPos: number) => {
+    const lampGroup = new THREE.Group();
+    lampGroup.position.set(xPos, boardHeight + 0.32, 0);
+    const stand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.07, 0.42, 8),
+      stanchionMat
+    );
+    stand.position.y = -0.15;
+    const domeMat = new THREE.MeshStandardMaterial({
+      color: '#6b1015',
+      emissive: '#ff1a24',
+      emissiveIntensity: 0.15,
+      roughness: 0.2,
+    });
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.24, 12), domeMat);
+    dome.position.y = 0.12;
+    const glow = new THREE.PointLight('#ff2233', 0, 16, 1.5);
+    glow.position.set(0, 0.3, 0);
+    lampGroup.add(stand, dome, glow);
+    group.add(lampGroup);
+    return { domeMat, glow, timer: 0 };
+  };
+  const westLamp = buildGoalLamp(-hw - 0.16);
+  const eastLamp = buildGoalLamp(hw + 0.16);
+
   // 7. Six Stadium-Spaced Timber Floodlight Towers along the North & South Rink Sides
   const beamMat = createVolumetricBeamMaterial();
   const towerConfigs: { pos: [number, number]; aimX: number }[] = [
@@ -720,12 +795,12 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   sbFrame.position.set(0, 4.25, 0);
   sbFrame.castShadow = true;
 
-  const sbTex = createScoreboardTexture();
+  const scoreboard = createDynamicScoreboard();
   const sbFace = new THREE.Mesh(
     new THREE.PlaneGeometry(4.8, 2.25),
     new THREE.MeshStandardMaterial({
-      map: sbTex,
-      emissiveMap: sbTex,
+      map: scoreboard.texture,
+      emissiveMap: scoreboard.texture,
       emissive: '#ffffff',
       emissiveIntensity: 0.95,
       roughness: 0.3,
@@ -743,7 +818,20 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   sbGroup.add(sbFrame, sbFace, sbRoofL, sbRoofR);
   group.add(sbGroup);
 
-  // 9. On-Ice Props: Pucks & Leaned Hockey Sticks scaled cleanly to the 60m rink
+  // 8b. Compact Wooden "Naughty Box" (Penalty Box) tucked beside south-center boards
+  const penaltyBox = new THREE.Group();
+  penaltyBox.position.set(0, 0, hh + 0.95);
+  const pbFloor = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 1.35), timberMat);
+  pbFloor.position.y = 0.07;
+  const pbSeat = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.1, 0.45), timberMat);
+  pbSeat.position.set(0, 0.46, 0.35);
+  const pbBack = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.05, 0.14), timberMat);
+  pbBack.position.set(0, 0.52, 0.68);
+  penaltyBox.add(pbFloor, pbSeat, pbBack);
+  group.add(penaltyBox);
+
+  // 9. On-Ice Showcase Props (hidden during live matches)
+  const propsGroup = new THREE.Group();
   const puckGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.025, 12);
   const puckMat = new THREE.MeshStandardMaterial({ color: '#14171d', roughness: 0.45 });
   const puckCoords: [number, number][] = [
@@ -757,23 +845,52 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   for (const [px, pz] of puckCoords) {
     const puck = new THREE.Mesh(puckGeo, puckMat);
     puck.position.set(px, iceY + 0.015, pz);
-    group.add(puck);
+    propsGroup.add(puck);
   }
 
   const stick1 = buildHockeyStick();
   stick1.position.set(-6.4, iceY, -hh + 0.28);
   stick1.rotation.set(-0.22, 0.4, 0.14);
-  group.add(stick1);
+  propsGroup.add(stick1);
 
   const stick2 = buildHockeyStick();
   stick2.position.set(-5.8, iceY, -hh + 0.32);
   stick2.rotation.set(-0.26, -0.35, -0.18);
-  group.add(stick2);
+  propsGroup.add(stick2);
 
   const stick3 = buildHockeyStick();
   stick3.position.set(11.4, iceY, hh - 0.3);
   stick3.rotation.set(0.24, 2.6, 0.12);
-  group.add(stick3);
+  propsGroup.add(stick3);
+  group.add(propsGroup);
 
-  return group;
+  let lampPulse = 0;
+
+  return {
+    group,
+    updateScoreboard(state: ScoreboardState) {
+      scoreboard.draw(state);
+    },
+    triggerGoalLight(netSide: 'west' | 'east', duration = 3.5) {
+      if (netSide === 'west') westLamp.timer = duration;
+      else eastLamp.timer = duration;
+    },
+    setPropsVisible(visible: boolean) {
+      propsGroup.visible = visible;
+    },
+    update(delta: number) {
+      lampPulse += delta * 15;
+      for (const lamp of [westLamp, eastLamp]) {
+        if (lamp.timer > 0) {
+          lamp.timer = Math.max(0, lamp.timer - delta);
+          const flash = 0.55 + 0.45 * Math.sin(lampPulse);
+          lamp.domeMat.emissiveIntensity = 0.8 + flash * 5.0;
+          lamp.glow.intensity = 14 + flash * 38;
+        } else {
+          lamp.domeMat.emissiveIntensity = 0.15;
+          lamp.glow.intensity = 0;
+        }
+      }
+    },
+  };
 }
