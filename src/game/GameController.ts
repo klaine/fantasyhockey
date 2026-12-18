@@ -602,6 +602,10 @@ export class GameController {
   }
 
   private buildMatchEntities(cfg: MatchSettings): void {
+    for (const s of this.homeSkaters) s.rig.mixer.uncacheRoot(s.rig.modelRoot);
+    for (const s of this.awaySkaters) s.rig.mixer.uncacheRoot(s.rig.modelRoot);
+    if (this.homeGoalie) this.homeGoalie.rig.mixer.uncacheRoot(this.homeGoalie.rig.modelRoot);
+    if (this.awayGoalie) this.awayGoalie.rig.mixer.uncacheRoot(this.awayGoalie.rig.modelRoot);
     this.actorsGroup.clear();
     this.hazards.clearAll();
     this.homeSkaters = [];

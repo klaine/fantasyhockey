@@ -30,6 +30,8 @@ export class CoachManager {
   public snowBoostAmount = 0;   // feeds into snowfall intensity during Arctic Tailwind!
 
   public setupTeams(homeTeam: TeamSpec, awayTeam: TeamSpec): void {
+    if (this.home) this.home.rig.mixer.uncacheRoot(this.home.rig.modelRoot);
+    if (this.away) this.away.rig.mixer.uncacheRoot(this.away.rig.modelRoot);
     this.group.clear();
     const northBenchZ = -(RINK_DIMENSIONS.width / 2) - 0.78; // right at the north dasher boards overlooking the ice
 

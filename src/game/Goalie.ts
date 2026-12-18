@@ -163,6 +163,7 @@ export class Goalie {
   // Goalie skill visual meshes (crystalline ice barrier, aurora holo-goalie, stacked gift wall)
   private readonly barrierMesh: THREE.Group;
   private readonly mirrorCloneGroup: THREE.Group;
+  private readonly mirrorRing: THREE.Object3D | null;
   private readonly stunStars: THREE.Group;
 
   constructor(side: 'home' | 'away', team: TeamSpec, spec: CharacterSpec) {
@@ -182,6 +183,7 @@ export class Goalie {
 
     // Aurora mirror holographic goalie clone for Sámi goalie
     this.mirrorCloneGroup = buildAuroraMirrorClone();
+    this.mirrorRing = this.mirrorCloneGroup.getObjectByName('mirror_ring') ?? null;
     this.mirrorCloneGroup.visible = false;
     this.group.add(this.mirrorCloneGroup);
 
@@ -329,8 +331,7 @@ export class Goalie {
       this.mirrorCloneGroup.position.set(this.pos.x, RINK_DIMENSIONS.iceY, -this.pos.z * 0.92);
       this.mirrorCloneGroup.rotation.y = fwd > 0 ? 0 : Math.PI;
       this.mirrorCloneGroup.scale.set(shimmer, 1.02, shimmer);
-      const mRing = this.mirrorCloneGroup.getObjectByName('mirror_ring');
-      if (mRing) mRing.rotation.z += delta * 5.0;
+      if (this.mirrorRing) this.mirrorRing.rotation.z += delta * 5.0;
     }
 
     // Active Tundra Belch blows puck away vigorously
