@@ -117,6 +117,11 @@ export class MatchHUD {
   private p2CoachPct!: HTMLElement;
   private phoneBaseUrl: string;
   private lastRenderedQrUrl = '';
+  private cameraBarEl: Element | null = null;
+  private titleBadgeEl: Element | null = null;
+  private lastHudSig = '';
+  private lastCoachTeamId = '';
+  private exportHideTimer: number | null = null;
 
   // Player card refs
   private plNum!: HTMLElement;
@@ -627,6 +632,8 @@ export class MatchHUD {
     this.p2SkillStatus = document.getElementById('p2-skill-status')!;
     this.p2SkillBadge = document.getElementById('p2-skill-badge')!;
     this.p2CoachPct = document.getElementById('p2-coach-pct')!;
+    this.cameraBarEl = document.querySelector('.camera-bar');
+    this.titleBadgeEl = document.querySelector('.title-badge');
 
     this.plNum = document.getElementById('pl-num')!;
     this.plName = document.getElementById('pl-name')!;
@@ -1254,8 +1261,13 @@ export class MatchHUD {
     const mins = Math.floor(Math.max(0, snap.clockSec) / 60);
     const secs = Math.floor(Math.max(0, snap.clockSec) % 60);
     const clockStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    const pNames = ['1ST', '2ND', '3RD', 'OT'];
-    const periodStr = pNames[Math.min(snap.period - 1, 3)] ?? 'FINAL';
+    const pNames = ['1ST', '2ND', '3RD'];
+    const periodStr =
+      snap.period <= 3
+        ? (pNames[snap.period - 1] ?? 'FINAL')
+        : snap.period === 4
+          ? 'OT'
+          : `${snap.period - 3}OT`;
     const resumeSig = `${snap.canResumeMatch}|${snap.homeTeam.shortName}|${snap.awayTeam.shortName}|${snap.homeScore}|${snap.awayScore}|${periodStr}|${clockStr}|${snap.replay.available}|${snap.replay.goals.length}`;
     if (resumeSig !== this.lastResumeSig) {
       this.lastResumeSig = resumeSig;
@@ -1275,10 +1287,9 @@ export class MatchHUD {
     }
 
     // Hide scenic camera bar during live match, lineup inspector & replay so HUD stays clean
-    const camBar = document.querySelector('.camera-bar');
-    const titleBadge = document.querySelector('.title-badge');
-    camBar?.classList.toggle('hidden-in-match', inMatch || isMenu || isLineup || isReplay);
-    titleBadge?.classList.toggle('hidden-in-match', inMatch || isMenu || isLineup || isReplay);
+    const hideChrome = inMatch || isMenu || isLineup || isReplay;
+    this.cameraBarEl?.classList.toggle('hidden-in-match', hideChrome);
+    this.titleBadgeEl?.classList.toggle('hidden-in-match', hideChrome);
 
     if (isReplay) {
       this.syncReplayHUD(snap);
@@ -1286,6 +1297,19 @@ export class MatchHUD {
     }
 
     if (!inMatch) return;
+
+    const pl = snap.controlledSkater;
+    const p2 = snap.awayControlledSkater;
+    const coach = snap.homeTeam.coach;
+    const plStam = pl ? Math.round(pl.stamina * 100) : 0;
+    const plCd = pl ? (pl.skillActive ? 'A' : pl.skillCooldown <= 0.05 ? 'R' : pl.skillCooldown.toFixed(1)) : '';
+    const p2Stam = p2 ? Math.round(p2.stamina * 100) : 0;
+    const p2Cd = p2 ? (p2.skillActive ? 'A' : p2.skillCooldown <= 0.05 ? 'R' : p2.skillCooldown.toFixed(1)) : '';
+    const coachPct = Math.floor(snap.homeCoachMeter);
+    const activePenCeil = Math.ceil(Math.max(snap.homePenaltySec, snap.awayPenaltySec));
+    const hudSig = `${snap.homeTeam.id}|${snap.awayTeam.id}|${snap.homeScore}|${snap.awayScore}|${clockStr}|${periodStr}|${snap.refStatusText}|${activePenCeil}|${snap.awayPenaltySec > snap.homePenaltySec ? 1 : 0}|${snap.delayedOffsideSide ?? ''}|${snap.replay.available ? 1 : 0}|${snap.offsidesEnabled ? 1 : 0}|${snap.mouseMode}|${snap.cameraMode}|${snap.muted ? 1 : 0}|${snap.bannerVisible ? `${snap.bannerTitle}|${snap.bannerSub}|${snap.bannerColor}|${snap.phase}` : ''}|${pl?.number ?? 0}|${plStam}|${plCd}|${snap.awayHumanActive ? 1 : 0}|${p2?.number ?? 0}|${p2Stam}|${p2Cd}|${Math.floor(snap.awayCoachMeter)}|${coachPct}`;
+    if (hudSig === this.lastHudSig) return;
+    this.lastHudSig = hudSig;
 
     // Scorebug
     this.sbHomeName.textContent = snap.homeTeam.shortName;
@@ -1344,7 +1368,6 @@ export class MatchHUD {
     }
 
     // Active Skater Card
-    const pl = snap.controlledSkater;
     if (pl) {
       this.plNum.textContent = `#${pl.number}`;
       this.plName.textContent = pl.name;
@@ -1365,7 +1388,6 @@ export class MatchHUD {
     }
 
     // P2 Away Skater Card (2P Couch Mode)
-    const p2 = snap.awayControlledSkater;
     this.p2CardEl.classList.toggle('hidden', !snap.awayHumanActive || !p2);
     if (snap.awayHumanActive && p2) {
       this.p2Num.textContent = `#${p2.number}`;
@@ -1388,19 +1410,32 @@ export class MatchHUD {
         p2.skillCooldown <= 0.05 || p2.skillActive ? p2.skillColor : 'rgba(255, 118, 168, 0.25)';
     }
 
-    // Coach Meter & 3 Spells
-    const coach = snap.homeTeam.coach;
+    // Coach Meter & 3 Spells (build inner DOM once per team change — zero per-frame innerHTML!)
     this.coachNameEl.textContent = `${coach.name}`;
     this.coachMeterFill.style.width = `${Math.round(snap.homeCoachMeter)}%`;
-    this.coachMeterPct.textContent = `${Math.floor(snap.homeCoachMeter)}%`;
+    this.coachMeterPct.textContent = `${coachPct}%`;
 
+    const teamChanged = this.lastCoachTeamId !== snap.homeTeam.id;
+    if (teamChanged) this.lastCoachTeamId = snap.homeTeam.id;
     coach.spells.forEach((sp, idx) => {
       const btn = this.spellBtns[idx];
       if (!btn) return;
+      if (teamChanged) {
+        btn.textContent = '';
+        const keycap = document.createElement('span');
+        keycap.className = 'keycap';
+        keycap.textContent = String(sp.tier);
+        const label = document.createElement('span');
+        label.className = 'sp-label';
+        label.textContent = sp.name;
+        const cost = document.createElement('span');
+        cost.className = 'sp-cost';
+        cost.textContent = `${sp.cost}%`;
+        btn.append(keycap, label, cost);
+        btn.title = `${sp.name} (${sp.cost}%): ${sp.shortDesc}`;
+      }
       const ready = snap.homeCoachMeter >= sp.cost;
       btn.classList.toggle('ready', ready);
-      btn.title = `${sp.name} (${sp.cost}%): ${sp.shortDesc}`;
-      btn.innerHTML = `<span class="keycap">${sp.tier}</span><span class="sp-label">${sp.name}</span><span class="sp-cost">${sp.cost}%</span>`;
       btn.style.borderColor = ready ? sp.color : 'rgba(164,212,255,0.15)';
     });
   }
@@ -1419,6 +1454,10 @@ export class MatchHUD {
     const abort = new AbortController();
     this.replayExportAbort = abort;
 
+    if (this.exportHideTimer !== null) {
+      clearTimeout(this.exportHideTimer);
+      this.exportHideTimer = null;
+    }
     this.rpExportBtn.disabled = true;
     this.rpExportProgressEl.classList.remove('hidden');
     this.rpExportFillEl.style.width = '2%';
@@ -1439,7 +1478,8 @@ export class MatchHUD {
       });
       this.rpExportFillEl.style.width = '100%';
       this.rpExportStatusEl.textContent = `Saved ${result.ext.toUpperCase()} (${(result.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`;
-      setTimeout(() => {
+      this.exportHideTimer = window.setTimeout(() => {
+        this.exportHideTimer = null;
         if (!this.replayExportAbort) {
           this.rpExportProgressEl.classList.add('hidden');
         }
@@ -1451,7 +1491,8 @@ export class MatchHUD {
       } else {
         this.rpExportStatusEl.textContent =
           err instanceof Error ? err.message : 'Replay export failed.';
-        setTimeout(() => {
+        this.exportHideTimer = window.setTimeout(() => {
+          this.exportHideTimer = null;
           if (!this.replayExportAbort) {
             this.rpExportProgressEl.classList.add('hidden');
           }
@@ -1474,8 +1515,13 @@ export class MatchHUD {
 
     const rMins = Math.floor(Math.max(0, rp.recordedClockSec) / 60);
     const rSecs = Math.floor(Math.max(0, rp.recordedClockSec) % 60);
-    const pNames = ['1ST', '2ND', '3RD', 'OT'];
-    const rPer = pNames[Math.min(rp.recordedPeriod - 1, 3)] ?? 'OT';
+    const pNames = ['1ST', '2ND', '3RD'];
+    const rPer =
+      rp.recordedPeriod <= 3
+        ? (pNames[rp.recordedPeriod - 1] ?? 'FINAL')
+        : rp.recordedPeriod === 4
+          ? 'OT'
+          : `${rp.recordedPeriod - 3}OT`;
     this.rpScoreEl.textContent = `${snap.homeTeam.shortName} ${rp.recordedHomeScore} – ${rp.recordedAwayScore} ${snap.awayTeam.shortName} · ${rPer} ${String(rMins).padStart(2, '0')}:${String(rSecs).padStart(2, '0')}`;
 
     this.rpTimeCurEl.textContent = this.formatReplayTime(rp.playheadSec);

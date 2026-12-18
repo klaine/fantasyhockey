@@ -3042,8 +3042,16 @@ export class GameController {
   }
 
   public getHUDSnapshot(): MatchHUDSnapshot {
-    const homePen = Math.max(0, ...this.homeSkaters.map((s) => (s.inPenaltyBox ? s.penaltyTimer : 0)));
-    const awayPen = Math.max(0, ...this.awaySkaters.map((s) => (s.inPenaltyBox ? s.penaltyTimer : 0)));
+    let homePen = 0;
+    for (let i = 0; i < this.homeSkaters.length; i++) {
+      const s = this.homeSkaters[i];
+      if (s.inPenaltyBox && s.penaltyTimer > homePen) homePen = s.penaltyTimer;
+    }
+    let awayPen = 0;
+    for (let i = 0; i < this.awaySkaters.length; i++) {
+      const s = this.awaySkaters[i];
+      if (s.inPenaltyBox && s.penaltyTimer > awayPen) awayPen = s.penaltyTimer;
+    }
     const ctrl = this.controlledSkater;
 
     let refStatusText = 'Watching Play';

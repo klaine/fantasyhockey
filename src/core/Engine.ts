@@ -92,7 +92,6 @@ export class Engine {
    */
   private buildArcticEnvironmentMap(): THREE.Texture {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    pmrem.compileEquirectangularShader();
 
     const envScene = new THREE.Scene();
     const domeGeo = new THREE.SphereGeometry(50, 32, 20);
@@ -204,8 +203,14 @@ export class Engine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
-    this.composer.setSize(width, height);
-    this.bloomPass.resolution.set(width, height);
+    if (this.useComposer) {
+      this.composer.setSize(width, height);
+      const bloomScale = this.quality === 'medium' ? 0.5 : 1.0;
+      this.bloomPass.resolution.set(
+        Math.max(1, Math.floor(width * bloomScale)),
+        Math.max(1, Math.floor(height * bloomScale))
+      );
+    }
   }
 
   public clearRenderOverride(): void {
@@ -225,8 +230,14 @@ export class Engine {
     this.camera.updateProjectionMatrix();
 
     this.renderer.setSize(width, height, false);
-    this.composer.setSize(width, height);
-    this.bloomPass.resolution.set(width, height);
+    if (this.useComposer) {
+      this.composer.setSize(width, height);
+      const bloomScale = this.quality === 'medium' ? 0.5 : 1.0;
+      this.bloomPass.resolution.set(
+        Math.max(1, Math.floor(width * bloomScale)),
+        Math.max(1, Math.floor(height * bloomScale))
+      );
+    }
   }
 
   public render(): void {

@@ -102,7 +102,12 @@ const sharedGeo = {
     g.rotateX(-Math.PI / 2);
     return g;
   })(),
+  badgeFront: new THREE.PlaneGeometry(0.42, 0.42),
+  badgeBack: new THREE.PlaneGeometry(0.46, 0.46),
 };
+
+const materialCache = new Map<string, THREE.MeshStandardMaterial>();
+const badgeTextureCache = new Map<string, THREE.CanvasTexture>();
 
 function makeMat(
   color: string,
@@ -111,13 +116,18 @@ function makeMat(
   emissive?: string,
   emissiveIntensity = 0
 ): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
+  const key = `${color}|${roughness}|${metalness}|${emissive ?? ''}|${emissiveIntensity}`;
+  const cached = materialCache.get(key);
+  if (cached) return cached;
+  const mat = new THREE.MeshStandardMaterial({
     color,
     roughness,
     metalness,
     emissive: emissive ? new THREE.Color(emissive) : new THREE.Color('#000000'),
     emissiveIntensity,
   });
+  materialCache.set(key, mat);
+  return mat;
 }
 
 function createJerseyBadgeTexture(
@@ -127,6 +137,9 @@ function createJerseyBadgeTexture(
   textHex: string,
   isSami = false
 ): THREE.CanvasTexture {
+  const key = `${num}|${bgHex}|${stripeHex}|${textHex}|${isSami ? 1 : 0}`;
+  const cached = badgeTextureCache.get(key);
+  if (cached) return cached;
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 128;
@@ -182,6 +195,7 @@ function createJerseyBadgeTexture(
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
+  badgeTextureCache.set(key, tex);
   return tex;
 }
 
@@ -1632,7 +1646,6 @@ function createRigController(
     ikParentInvQ.copy(ikParentWorldQ).invert();
     ikTargetLocalQ.copy(ikParentInvQ).multiply(ikDeltaQuat).multiply(ikBoneWorldQ);
     lowerArm.quaternion.slerp(ikTargetLocalQ, blend);
-    lowerArm.updateMatrixWorld(true);
   };
 
   // Builds a local stickMount quaternion whose +Y points along worldDir and whose blade plane
@@ -1691,6 +1704,9 @@ function createRigController(
     currentState = state;
   };
 
+  const cachedBladePocket = new THREE.Vector3();
+  let bladePocketCachedFrame = false;
+
   const updateAnimation = (
     delta: number,
     alignStickToIce = false,
@@ -1700,6 +1716,7 @@ function createRigController(
     ignorePuckCollision = false,
     windupCharge = 0
   ) => {
+    bladePocketCachedFrame = false;
     mixer.update(delta);
 
     // Rigid Full-Scene Stick Orientation & Collision Constraint:
@@ -1962,18 +1979,23 @@ function createRigController(
         windupCharge > 0.02 ? 'puck' : excludeId2
       );
 
+      let stickAdjusted = false;
       if (
         Math.abs(tmpTipWorld.x - origX) > 0.004 ||
         Math.abs(tmpTipWorld.y - origY) > 0.004 ||
         Math.abs(tmpTipWorld.z - origZ) > 0.004
       ) {
-        tmpWorldDir.subVectors(tmpTipWorld, tmpHandWorld).normalize();
-        computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, stickMount.quaternion);
+        tmpWorldDir.subVectors(tmpTipWorld, tmpHandWorld);
+        if (tmpWorldDir.lengthSq() > 1e-4) {
+          tmpWorldDir.normalize();
+          computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, stickMount.quaternion);
+          stickAdjusted = true;
+        }
       }
 
       // Phase 2: Lock the bottom hand onto the constrained hockey stick shaft via analytical 2-bone IK!
       if (hasTwoHandChains && smoothedGripBlend > 0.02 && chestBone && offUpperArm && offLowerArm && offHandBone) {
-        stickMount.updateMatrixWorld(true);
+        if (stickAdjusted) stickMount.updateMatrixWorld(true);
         handRightBone.getWorldPosition(tmpHandWorld);
         tmpTipWorld.set(0, STICK_LOCAL_LEN, 0).applyMatrix4(stickMount.matrixWorld);
         tmpShaftDir.subVectors(tmpTipWorld, tmpHandWorld);
@@ -2023,6 +2045,10 @@ function createRigController(
           );
         }
       }
+      if (bladePocketNode) {
+        bladePocketNode.getWorldPosition(cachedBladePocket);
+        bladePocketCachedFrame = true;
+      }
     }
   };
 
@@ -2031,8 +2057,14 @@ function createRigController(
 
   const getBladePocketWorld = (out: THREE.Vector3): boolean => {
     if (!bladePocketNode) return false;
+    if (bladePocketCachedFrame) {
+      out.copy(cachedBladePocket);
+      return true;
+    }
     root.updateMatrixWorld(true);
-    bladePocketNode.getWorldPosition(out);
+    bladePocketNode.getWorldPosition(cachedBladePocket);
+    bladePocketCachedFrame = true;
+    out.copy(cachedBladePocket);
     return true;
   };
 
@@ -2127,9 +2159,9 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
       team.factionType === 'sami'
     );
     const badgeMat = new THREE.MeshStandardMaterial({ map: numTex, roughness: 0.72 });
-    const frontBadge = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.42), badgeMat);
+    const frontBadge = new THREE.Mesh(sharedGeo.badgeFront, badgeMat);
     frontBadge.position.set(0, 0.14, 0.34);
-    const backBadge = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), badgeMat);
+    const backBadge = new THREE.Mesh(sharedGeo.badgeBack, badgeMat);
     backBadge.position.set(0, 0.14, -0.34);
     backBadge.rotation.y = Math.PI;
     chestBone.add(frontBadge, backBadge);

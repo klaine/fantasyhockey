@@ -388,6 +388,15 @@ export class HazardsAndVFX {
     return g;
   })();
   private readonly bellGeo = new THREE.SphereGeometry(0.17, 8, 8);
+  private readonly sharedGeoSet: Set<THREE.BufferGeometry>;
+  private readonly sparkMatCache = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly tmpIceSample: IceModifierSample = {
+    speedMult: 1.0,
+    gripMult: 1.0,
+    slipSpin: false,
+    windX: 0,
+    windZ: 0,
+  };
 
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
@@ -402,6 +411,14 @@ export class HazardsAndVFX {
   }
 
   constructor() {
+    this.sharedGeoSet = new Set([
+      this.sparkGeo,
+      this.puffGeo,
+      this.iceChunkGeo,
+      this.ringGeo,
+      this.discGeo,
+      this.bellGeo,
+    ]);
     this.sleighGroup = buildMiniSantaSleigh();
     this.sleighGroup.visible = false;
     this.group.add(this.sleighGroup);
@@ -493,25 +510,68 @@ export class HazardsAndVFX {
     this.group.add(this.refCharmHalo);
   }
 
+  private disposeObjectTree(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (mesh.geometry && !this.sharedGeoSet.has(mesh.geometry)) {
+        mesh.geometry.dispose();
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        if (!mat) continue;
+        // Skip cached shared spark materials
+        if (mat instanceof THREE.MeshBasicMaterial && this.sparkMatCache.get('#' + mat.color.getHexString()) === mat) {
+          continue;
+        }
+        mat.dispose();
+      }
+    });
+  }
+
   public clearAll(recordEvent = true): void {
     if (recordEvent) this.recordEmit({ kind: 'clear' });
-    for (const p of this.patches) this.group.remove(p.group);
+    for (const p of this.patches) {
+      this.group.remove(p.group);
+      this.disposeObjectTree(p.group);
+    }
     this.patches.length = 0;
-    for (const g of this.gifts) this.group.remove(g.mesh);
+    for (const g of this.gifts) {
+      this.group.remove(g.mesh);
+      this.disposeObjectTree(g.mesh);
+    }
     this.gifts.length = 0;
-    for (const r of this.rings) this.group.remove(r.mesh);
+    for (const r of this.rings) {
+      this.group.remove(r.mesh);
+      this.disposeObjectTree(r.mesh);
+    }
     this.rings.length = 0;
     for (const sp of this.sparks) this.group.remove(sp.mesh);
     this.sparks.length = 0;
-    for (const r of this.reindeer) this.group.remove(r.mesh);
+    for (const r of this.reindeer) {
+      this.group.remove(r.mesh);
+      this.disposeObjectTree(r.mesh);
+    }
     this.reindeer.length = 0;
-    for (const b of this.beams) this.group.remove(b.group);
+    for (const b of this.beams) {
+      this.group.remove(b.group);
+      this.disposeObjectTree(b.group);
+    }
     this.beams.length = 0;
-    for (const pl of this.pillars) this.group.remove(pl.mesh);
+    for (const pl of this.pillars) {
+      this.group.remove(pl.mesh);
+      this.disposeObjectTree(pl.mesh);
+    }
     this.pillars.length = 0;
-    for (const c of this.cones) this.group.remove(c.group);
+    for (const c of this.cones) {
+      this.group.remove(c.group);
+      this.disposeObjectTree(c.group);
+    }
     this.cones.length = 0;
-    for (const pr of this.props) this.group.remove(pr.mesh);
+    for (const pr of this.props) {
+      this.group.remove(pr.mesh);
+      this.disposeObjectTree(pr.mesh);
+    }
     this.props.length = 0;
     this.reindeerTimer = 0;
     this.sleighTimer = 0;
@@ -523,6 +583,7 @@ export class HazardsAndVFX {
     for (const c of this.auroraCurtains) c.visible = false;
     if (this.decoy) {
       this.group.remove(this.decoy.group);
+      this.disposeObjectTree(this.decoy.group);
       this.decoy = null;
     }
   }
@@ -561,6 +622,7 @@ export class HazardsAndVFX {
         this.spawnSteamCloud(p.x, p.z, p.radius * 0.6, 5, '#ffe8cc');
         this.spawnRingBurst(p.x, p.z, '#ffbe6b', p.radius * 1.25, 0.45);
         this.group.remove(p.group);
+        this.disposeObjectTree(p.group);
         this.patches.splice(i, 1);
         melted++;
       }
@@ -1227,7 +1289,11 @@ export class HazardsAndVFX {
   ): void {
     this.recordEmit({ kind: 'sparks', x, y, z, color, count, speed, gravity });
     if (this.sparks.length > 220) return;
-    const mat = new THREE.MeshBasicMaterial({ color });
+    let mat = this.sparkMatCache.get(color);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color });
+      this.sparkMatCache.set(color, mat);
+    }
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
       mesh.position.set(x, y, z);
@@ -1260,13 +1326,12 @@ export class HazardsAndVFX {
     windX: number,
     windZ: number
   ): IceModifierSample {
-    const out: IceModifierSample = {
-      speedMult: 1.0,
-      gripMult: 1.0,
-      slipSpin: false,
-      windX,
-      windZ,
-    };
+    const out = this.tmpIceSample;
+    out.speedMult = 1.0;
+    out.gripMult = 1.0;
+    out.slipSpin = false;
+    out.windX = windX;
+    out.windZ = windZ;
 
     for (const p of this.patches) {
       if (Math.hypot(x - p.x, z - p.z) > p.radius) continue;
@@ -1405,6 +1470,7 @@ export class HazardsAndVFX {
       p.timer -= delta;
       if (p.timer <= 0) {
         this.group.remove(p.group);
+        this.disposeObjectTree(p.group);
         this.patches.splice(i, 1);
       } else {
         const fade = Math.min(1, p.timer / 1.15);
@@ -1493,6 +1559,7 @@ export class HazardsAndVFX {
 
       if (triggered || g.timer <= 0) {
         this.group.remove(g.mesh);
+        this.disposeObjectTree(g.mesh);
         this.gifts.splice(i, 1);
       }
     }
@@ -1535,7 +1602,10 @@ export class HazardsAndVFX {
         }
       }
       if (this.reindeerTimer <= 0) {
-        for (const r of this.reindeer) this.group.remove(r.mesh);
+        for (const r of this.reindeer) {
+          this.group.remove(r.mesh);
+          this.disposeObjectTree(r.mesh);
+        }
         this.reindeer.length = 0;
       }
     }
@@ -1611,6 +1681,7 @@ export class HazardsAndVFX {
       if (this.decoy.timer <= 0) {
         this.spawnSparks(this.decoy.pos.x, RINK_DIMENSIONS.iceY + 0.15, this.decoy.pos.z, '#d4f6ff', 8, 3.8);
         this.group.remove(this.decoy.group);
+        this.disposeObjectTree(this.decoy.group);
         this.decoy = null;
       }
     }
@@ -1752,6 +1823,7 @@ export class HazardsAndVFX {
       const t = pr.age / pr.life;
       if (t >= 1) {
         this.group.remove(pr.mesh);
+        this.disposeObjectTree(pr.mesh);
         this.props.splice(i, 1);
       } else {
         pr.vel.y -= pr.gravity * delta;

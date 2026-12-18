@@ -55,7 +55,7 @@ const AURORA_FRAGMENT = /* glsl */ `
     float v = 0.0;
     float a = 0.5;
     mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
       v += a * noise(p);
       p = rot * p * 2.02;
       a *= 0.5;
@@ -64,6 +64,7 @@ const AURORA_FRAGMENT = /* glsl */ `
   }
 
   void main() {
+    if (uIntensity < 0.01) discard;
     // Seamless sinusoidal horizontal fade (clamped strictly > 0 to avoid pow(0.0, y) NaN in GLSL/D3D)
     float sinEdge = max(sin(clamp(vUv.x, 0.0, 1.0) * 3.14159265), 0.0);
     float edgeFade = sinEdge > 0.0001 ? pow(sinEdge, 1.7) : 0.0;

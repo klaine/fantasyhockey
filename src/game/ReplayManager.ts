@@ -173,6 +173,8 @@ export class ReplayManager {
   private sampleAccum = 0;
 
   private goalClips: StoredGoalClip[] = [];
+  private goalMetasCache: GoalReplayMeta[] = [];
+  private goalMetasDirty = false;
   private nextGoalId = 1;
   private pendingGoalClipId: number | null = null;
   private pendingGoalCaptureUntil = 0;
@@ -225,6 +227,8 @@ export class ReplayManager {
     this.rollingFrames = [];
     this.rollingEvents = [];
     this.goalClips = [];
+    this.goalMetasCache = [];
+    this.goalMetasDirty = false;
     this.recordTime = 0;
     this.sampleAccum = 0;
     this.nextGoalId = 1;
@@ -255,7 +259,11 @@ export class ReplayManager {
   }
 
   public getGoalMetas(): GoalReplayMeta[] {
-    return this.goalClips.map((c) => c.meta);
+    if (this.goalMetasDirty) {
+      this.goalMetasCache = this.goalClips.map((c) => c.meta);
+      this.goalMetasDirty = false;
+    }
+    return this.goalMetasCache;
   }
 
   public recordVfxEvent(ev: ReplayVfxEvent): void {
@@ -311,9 +319,9 @@ export class ReplayManager {
       this.rollingEvents.shift();
     }
 
-    // Keep extending a freshly scored goal clip through its brief celebration window
+    // Extend freshly scored goal clip incrementally (one frame clone instead of re-cloning all ~300 frames!)
     if (this.pendingGoalClipId !== null) {
-      this.refreshGoalClipFrames(this.pendingGoalClipId);
+      this.appendFrameToGoalClip(this.pendingGoalClipId, frame);
       if (this.recordTime >= this.pendingGoalCaptureUntil) {
         this.pendingGoalClipId = null;
       }
@@ -333,8 +341,13 @@ export class ReplayManager {
     awayScore: number;
   }): number {
     const id = this.nextGoalId++;
-    const pNames = ['1ST', '2ND', '3RD', 'OT'];
-    const pStr = pNames[Math.min(info.period - 1, 3)] ?? 'OT';
+    const pNames = ['1ST', '2ND', '3RD'];
+    const pStr =
+      info.period <= 3
+        ? (pNames[info.period - 1] ?? 'FINAL')
+        : info.period === 4
+          ? 'OT'
+          : `${info.period - 3}OT`;
     const mins = Math.floor(Math.max(0, info.clockSec) / 60);
     const secs = Math.floor(Math.max(0, info.clockSec) % 60);
     const clkStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
@@ -366,11 +379,39 @@ export class ReplayManager {
     if (this.goalClips.length > MAX_STORED_GOALS) {
       this.goalClips.shift();
     }
+    this.goalMetasDirty = true;
 
     this.pendingGoalClipId = id;
     this.pendingGoalCaptureUntil = this.recordTime + GOAL_POST_ROLL_SEC;
     this.refreshGoalClipFrames(id);
     return id;
+  }
+
+  private appendFrameToGoalClip(goalId: number, frame: ReplayFrame): void {
+    const clip = this.goalClips.find((c) => c.meta.id === goalId);
+    if (!clip) return;
+    clip.frames.push(cloneFrame(frame));
+    const startT = clip.frames[0].t;
+    const endT = frame.t;
+    clip.meta.durationSec = Math.max(0.1, endT - startT);
+    clip.meta.goalTimeOffset = THREE.MathUtils.clamp(
+      clip.goalRecordTime - startT,
+      0,
+      clip.meta.durationSec
+    );
+    // Append any newly recorded VFX events since the clip's last snapshotted event
+    const lastEvT = clip.events.length > 0 ? clip.events[clip.events.length - 1].t : startT - VFX_PREWARM_SEC;
+    for (let i = this.rollingEvents.length - 1; i >= 0; i--) {
+      const ev = this.rollingEvents[i];
+      if (ev.t <= lastEvT) break;
+      if (ev.t <= endT) {
+        clip.events.push(ev);
+      }
+    }
+    if (clip.events.length > 1 && clip.events[clip.events.length - 1].t < clip.events[clip.events.length - 2].t) {
+      clip.events.sort((a, b) => a.t - b.t);
+    }
+    this.goalMetasDirty = true;
   }
 
   private refreshGoalClipFrames(goalId: number): void {

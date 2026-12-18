@@ -88,6 +88,7 @@ export class CrowdSystem {
   private hopPhase = 0;
   private armPhase = 0;
   private swayPhase = 0;
+  private calmAccum = 0;
 
   private homeColor = new THREE.Color('#c41e2e');
   private awayColor = new THREE.Color('#4c752b');
@@ -312,6 +313,15 @@ export class CrowdSystem {
     this.hopPhase += delta * (2.2 + ex * 5.6);
     this.armPhase += delta * (3.6 + ex * 7.2);
     this.swayPhase += delta * 1.9;
+
+    // Throttle GPU instanceMatrix re-uploads to ~24Hz when crowd is calm
+    if (ex < 0.25 && this.waveTimer <= 0) {
+      this.calmAccum += delta;
+      if (this.calmAccum < 1 / 24) return;
+      this.calmAccum = 0;
+    } else {
+      this.calmAccum = 0;
+    }
 
     const waveX = this.waveTimer > 0 ? (4.5 - this.waveTimer) * 18 - 32 : -999;
 

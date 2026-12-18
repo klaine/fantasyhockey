@@ -56,6 +56,8 @@ function drawRoundedRect(
 /**
  * Draws the 3D WebGL canvas plus a crisp TV broadcast replay overlay onto the 1280x720 2D export canvas.
  */
+let cachedVignetteGrad: CanvasGradient | null = null;
+
 function compositeBroadcastFrame(
   ctx: CanvasRenderingContext2D,
   sourceCanvas: HTMLCanvasElement,
@@ -67,18 +69,20 @@ function compositeBroadcastFrame(
   ctx.clearRect(0, 0, EXPORT_WIDTH, EXPORT_HEIGHT);
   ctx.drawImage(sourceCanvas, 0, 0, EXPORT_WIDTH, EXPORT_HEIGHT);
 
-  // Subtle broadcast edge vignette
-  const grad = ctx.createRadialGradient(
-    EXPORT_WIDTH * 0.5,
-    EXPORT_HEIGHT * 0.5,
-    EXPORT_HEIGHT * 0.36,
-    EXPORT_WIDTH * 0.5,
-    EXPORT_HEIGHT * 0.5,
-    EXPORT_WIDTH * 0.65
-  );
-  grad.addColorStop(0, 'rgba(0,0,0,0)');
-  grad.addColorStop(1, 'rgba(3, 8, 20, 0.34)');
-  ctx.fillStyle = grad;
+  // Subtle broadcast edge vignette (cached once per session)
+  if (!cachedVignetteGrad) {
+    cachedVignetteGrad = ctx.createRadialGradient(
+      EXPORT_WIDTH * 0.5,
+      EXPORT_HEIGHT * 0.5,
+      EXPORT_HEIGHT * 0.36,
+      EXPORT_WIDTH * 0.5,
+      EXPORT_HEIGHT * 0.5,
+      EXPORT_WIDTH * 0.65
+    );
+    cachedVignetteGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    cachedVignetteGrad.addColorStop(1, 'rgba(3, 8, 20, 0.34)');
+  }
+  ctx.fillStyle = cachedVignetteGrad;
   ctx.fillRect(0, 0, EXPORT_WIDTH, EXPORT_HEIGHT);
 
   const rp = snap.replay;
@@ -453,6 +457,9 @@ export async function exportReplayClipToMP4(
     });
     return { filename, sizeBytes: blob.size, ext };
   } finally {
+    exportCanvas.width = 0;
+    exportCanvas.height = 0;
+    cachedVignetteGrad = null;
     hooks.endExport();
   }
 }

@@ -34,32 +34,31 @@ function heightCanvasToNormalCanvas(heightCanvas: HTMLCanvasElement, strength = 
   const outImg = outCtx.createImageData(w, h);
   const dst = outImg.data;
 
-  const sample = (x: number, y: number): number => {
-    const wx = ((x % w) + w) % w;
-    const wy = ((y % h) + h) % h;
-    return src[(wy * w + wx) * 4] / 255.0;
-  };
-
   for (let y = 0; y < h; y++) {
+    const yPrev = (y === 0 ? h - 1 : y - 1) * w;
+    const yCurr = y * w;
+    const yNext = (y === h - 1 ? 0 : y + 1) * w;
     for (let x = 0; x < w; x++) {
-      const tl = sample(x - 1, y - 1);
-      const t = sample(x, y - 1);
-      const tr = sample(x + 1, y - 1);
-      const l = sample(x - 1, y);
-      const r = sample(x + 1, y);
-      const bl = sample(x - 1, y + 1);
-      const b = sample(x, y + 1);
-      const br = sample(x + 1, y + 1);
+      const xPrev = x === 0 ? w - 1 : x - 1;
+      const xNext = x === w - 1 ? 0 : x + 1;
+      const tl = src[(yPrev + xPrev) * 4];
+      const t = src[(yPrev + x) * 4];
+      const tr = src[(yPrev + xNext) * 4];
+      const l = src[(yCurr + xPrev) * 4];
+      const r = src[(yCurr + xNext) * 4];
+      const bl = src[(yNext + xPrev) * 4];
+      const b = src[(yNext + x) * 4];
+      const br = src[(yNext + xNext) * 4];
 
-      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
-      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
-      const dz = 1.0;
-      const invLen = 1.0 / Math.hypot(dx, dy, dz);
+      const inv255 = strength / 255.0;
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * inv255;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * inv255;
+      const invLen = 1.0 / Math.sqrt(dx * dx + dy * dy + 1.0);
 
-      const idx = (y * w + x) * 4;
+      const idx = (yCurr + x) * 4;
       dst[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
       dst[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
-      dst[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
       dst[idx + 3] = 255;
     }
   }

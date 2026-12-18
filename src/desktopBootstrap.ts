@@ -87,7 +87,6 @@ export async function bootstrapDesktop(): Promise<void> {
     lighting.setQuality(level);
     particles.setQuality(level);
     crowd.setQuality(level);
-    engine.markShadowsDirty();
   };
 
   const overlay = new Overlay({
@@ -109,6 +108,23 @@ export async function bootstrapDesktop(): Promise<void> {
   let savedExportState: ReturnType<typeof game.replay.getTrimState> | null = null;
   let elapsed = 0;
 
+  const updateWorld = (dt: number) => {
+    const boostedAurora = auroraIntensity + game.coachManager.auroraBoostAmount;
+    const effectiveAurora =
+      boostedAurora *
+      THREE.MathUtils.lerp(0.14, 1.0, THREE.MathUtils.smoothstep(timeOfDay, 0.16, 0.78));
+    const effectiveSnow = snowIntensity + game.coachManager.snowBoostAmount;
+
+    cameraRig.update(dt > 0 ? dt : 0.001);
+    sky.update(elapsed, effectiveAurora, timeOfDay);
+    aurora.update(elapsed, effectiveAurora);
+    lighting.update(elapsed, boostedAurora, timeOfDay, engine.scene);
+    christmasTree.update(elapsed);
+    decorations.update(elapsed);
+    forest.update(elapsed);
+    particles.update(elapsed, dt, effectiveSnow);
+  };
+
   const replayExportHooks: ReplayExportHooks = {
     beginExport: (width, height, trimStartSec) => {
       isExportingReplay = true;
@@ -122,21 +138,7 @@ export async function bootstrapDesktop(): Promise<void> {
     renderFrame: (dt) => {
       if (dt > 0) elapsed += dt;
       game.stepReplayExportFrame(dt);
-
-      const boostedAurora = auroraIntensity + game.coachManager.auroraBoostAmount;
-      const effectiveAurora =
-        boostedAurora *
-        THREE.MathUtils.lerp(0.14, 1.0, THREE.MathUtils.smoothstep(timeOfDay, 0.16, 0.78));
-      const effectiveSnow = snowIntensity + game.coachManager.snowBoostAmount;
-
-      cameraRig.update(dt > 0 ? dt : 0.001);
-      sky.update(elapsed, effectiveAurora, timeOfDay);
-      aurora.update(elapsed, effectiveAurora);
-      lighting.update(elapsed, boostedAurora, timeOfDay, engine.scene);
-      christmasTree.update(elapsed);
-      decorations.update(elapsed);
-      forest.update(elapsed);
-      particles.update(elapsed, dt, effectiveSnow);
+      updateWorld(dt);
       engine.render();
 
       return { sourceCanvas: engine.canvas, snapshot: game.getHUDSnapshot() };
@@ -159,7 +161,14 @@ export async function bootstrapDesktop(): Promise<void> {
   overlay.setQualityUI(initialQuality);
   overlay.setRendererInfo(engine.diagnostics.rendererName);
 
-  window.addEventListener('resize', () => engine.resize());
+  let resizeRaf = 0;
+  window.addEventListener('resize', () => {
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      engine.resize();
+    });
+  });
 
   const clock = new THREE.Clock();
   let firstFrameDone = false;
@@ -179,22 +188,7 @@ export async function bootstrapDesktop(): Promise<void> {
 
     // Step fantasy hockey match, skaters, goalies, puck, referee, coaches, hazards & crowd
     game.update(delta, elapsed);
-
-    const boostedAurora = auroraIntensity + game.coachManager.auroraBoostAmount;
-    const effectiveAurora =
-      boostedAurora *
-      THREE.MathUtils.lerp(0.14, 1.0, THREE.MathUtils.smoothstep(timeOfDay, 0.16, 0.78));
-    const effectiveSnow = snowIntensity + game.coachManager.snowBoostAmount;
-
-    cameraRig.update(delta);
-    sky.update(elapsed, effectiveAurora, timeOfDay);
-    aurora.update(elapsed, effectiveAurora);
-    lighting.update(elapsed, boostedAurora, timeOfDay, engine.scene);
-    christmasTree.update(elapsed);
-    decorations.update(elapsed);
-    forest.update(elapsed);
-    particles.update(elapsed, delta, effectiveSnow);
-
+    updateWorld(delta);
     engine.render();
 
     // Sync HUD snapshot & live phone controller telemetry
