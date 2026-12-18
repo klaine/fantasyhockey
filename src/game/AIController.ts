@@ -155,7 +155,10 @@ export class AIController {
         const shootRate = distToNet < 9 ? 1.85 * aggro : 0.72 * aggro;
         if (Math.random() < 1 - Math.exp(-delta * shootRate)) {
           dec.moveX = enemyNetX - skater.pos.x;
-          dec.moveZ = (Math.random() - 0.5) * 1.4 - skater.pos.z;
+          // Higher difficulties pick corners more tightly instead of firing dead center
+          const cornerBias = skater.pos.z >= 0 ? -0.58 : 0.58;
+          const spread = difficulty === 'legend' ? 0.35 : difficulty === 'pro' ? 0.85 : 1.4;
+          dec.moveZ = cornerBias + (Math.random() - 0.5) * spread - skater.pos.z;
           dec.shoot = true;
           dec.slapShot = distToNet > 10.5 && closestOppDist > 3.2;
           this.thinkCooldowns.set(skater.id, 0.55);
@@ -177,10 +180,37 @@ export class AIController {
           ) {
             continue;
           }
-          const forwardGain = (mate.pos.x - skater.pos.x) * attackDir;
-          const dMate = Math.hypot(mate.pos.x - skater.pos.x, mate.pos.z - skater.pos.z);
+          const pdx = mate.pos.x - skater.pos.x;
+          const pdz = mate.pos.z - skater.pos.z;
+          const forwardGain = pdx * attackDir;
+          const dMate = Math.hypot(pdx, pdz);
           if (dMate < 4 || dMate > 26) continue;
-          const score = forwardGain * 1.4 - Math.abs(mate.pos.z) * 0.25 - dMate * 0.2;
+
+          // Penalize blocked pass lanes & tightly covered receivers
+          const lenSq = Math.max(0.01, pdx * pdx + pdz * pdz);
+          let lanePenalty = 0;
+          let receiverCovered = false;
+          for (const opp of opponents) {
+            if (opp.inPenaltyBox || opp.knockdownTimer > 0) continue;
+            const dRec = Math.hypot(opp.pos.x - mate.pos.x, opp.pos.z - mate.pos.z);
+            if (dRec < 2.4) receiverCovered = true;
+            const tProj = THREE.MathUtils.clamp(
+              ((opp.pos.x - skater.pos.x) * pdx + (opp.pos.z - skater.pos.z) * pdz) / lenSq,
+              0.08,
+              0.92
+            );
+            const cx = skater.pos.x + pdx * tProj;
+            const cz = skater.pos.z + pdz * tProj;
+            const dLine = Math.hypot(opp.pos.x - cx, opp.pos.z - cz);
+            if (dLine < 1.35) lanePenalty += 6.5;
+            else if (dLine < 2.1) lanePenalty += 2.2;
+          }
+          const score =
+            forwardGain * 1.4 -
+            Math.abs(mate.pos.z) * 0.25 -
+            dMate * 0.2 -
+            lanePenalty -
+            (receiverCovered ? 2.8 : 0);
           const minGain = delayingEntryForOffside ? -10 : -2;
           if (score > bestScore && forwardGain > minGain) {
             bestScore = score;
@@ -263,7 +293,7 @@ export class AIController {
     let myDist = Math.hypot(puck.pos.x - skater.pos.x, puck.pos.z - skater.pos.z);
     let closerCount = 0;
     for (const mate of teammates) {
-      if (mate.id === skater.id || mate.inPenaltyBox || mate.knockdownTimer > 0) continue;
+      if (mate.id === skater.id || mate.inPenaltyBox || mate.knockdownTimer > 0 || mate.stunTimer > 0) continue;
       const d = Math.hypot(puck.pos.x - mate.pos.x, puck.pos.z - mate.pos.z);
       if (d < myDist) closerCount++;
     }
@@ -332,13 +362,13 @@ export class AIController {
         anchorX = teamHasPuck
           ? THREE.MathUtils.clamp(puckZoneX - attackDir * 10, -20, 18)
           : THREE.MathUtils.clamp(ownNetX + attackDir * 9.5 + puckZoneX * 0.22, -22, 22);
-        anchorZ = -6.2;
+        anchorZ = teamHasPuck ? -6.2 : THREE.MathUtils.clamp(-5.2 + puck.pos.z * 0.32, -8.2, 0.8);
         break;
       case 'RD':
         anchorX = teamHasPuck
           ? THREE.MathUtils.clamp(puckZoneX - attackDir * 10, -20, 18)
           : THREE.MathUtils.clamp(ownNetX + attackDir * 9.5 + puckZoneX * 0.22, -22, 22);
-        anchorZ = 6.2;
+        anchorZ = teamHasPuck ? 6.2 : THREE.MathUtils.clamp(5.2 + puck.pos.z * 0.32, -0.8, 8.2);
         break;
       case 'LW':
         anchorX = teamHasPuck

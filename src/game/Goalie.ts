@@ -264,14 +264,17 @@ export class Goalie {
     const dzToPuck = trackZ;
     const distToPuck = Math.hypot(dxToPuck, dzToPuck);
 
-    // Signature goalie skill on big incoming shots
+    // Signature goalie skill on big incoming shots actually heading toward the net
     const incomingSpeed = puck.vel.x * -fwd;
+    const tToGoal = incomingSpeed > 0.5 ? Math.max(0, (puck.pos.x - netX) * fwd / incomingSpeed) : 99;
+    const predZ = puck.pos.z + puck.vel.z * tToGoal;
     const skillChance = difficulty === 'legend' ? 0.62 : difficulty === 'pro' ? 0.44 : 0.24;
     if (
       !puck.owner &&
       incomingSpeed > 13.0 &&
       distToPuck < 14.5 &&
       distToPuck > 2.2 &&
+      Math.abs(predZ) < 2.8 &&
       this.skillCooldown <= 0 &&
       this.stunTimer <= 0 &&
       Math.random() < skillChance * delta * 8

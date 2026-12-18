@@ -1210,8 +1210,12 @@ export class Skater implements PuckOwnerRef {
 
   public restoreLivePose(stickObstacles?: readonly StickObstacle[]): void {
     this.syncTransform();
+    const owlLift =
+      this.owlLeapTimer > 0
+        ? Math.sin(THREE.MathUtils.clamp(this.owlLeapTimer / 0.72, 0, 1) * Math.PI) * 1.15
+        : 0;
     this.rig.modelRoot.rotation.x = this.isBoulderRolling ? this.boulderRollAngle : 0;
-    this.rig.modelRoot.position.y = this.isBoulderRolling ? 0.58 : 0;
-    this.animateRig(0, 0, false, stickObstacles);
+    this.rig.modelRoot.position.y = this.isBoulderRolling ? 0.58 : owlLift;
+    this.animateRig(0, 0, this.reachCatchHoldTimer > 0, stickObstacles);
   }
 }

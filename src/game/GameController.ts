@@ -859,9 +859,13 @@ export class GameController {
       if (this.phaseTimer <= 0) {
         this.sound.playWhistle();
         this.puck.resetTo(this.faceoffDot.x, this.faceoffDot.y, 0.12);
-        // Quick faceoff draw win nudge if Home or Away tapped pass/shoot right at drop!
+        // Quick faceoff draw win nudge (contested by difficulty-scaled AI draw in 1P mode!)
         const homeDraw = inputFrame.shootHeld || inputFrame.passHeld;
-        const awayDraw = Boolean(awayFrame && (awayFrame.shootHeld || awayFrame.passHeld));
+        const aiDrawChance =
+          this.settings.difficulty === 'legend' ? 0.68 : this.settings.difficulty === 'pro' ? 0.48 : 0.25;
+        const awayDraw = awayHuman
+          ? Boolean(awayFrame && (awayFrame.shootHeld || awayFrame.passHeld))
+          : Math.random() < aiDrawChance;
         if (homeDraw && !awayDraw) {
           this.puck.vel.set(-5.5, 0, (Math.random() - 0.5) * 3.0);
         } else if (awayDraw && !homeDraw) {
@@ -997,14 +1001,28 @@ export class GameController {
     } else {
       this.aiCoachThinkTimer -= delta;
       if (this.aiCoachThinkTimer <= 0) {
-        this.aiCoachThinkTimer = 3.5 + Math.random() * 3.5;
+        const baseInterval =
+          this.settings.difficulty === 'legend' ? 3.2 : this.settings.difficulty === 'pro' ? 4.8 : 7.0;
+        const castScale =
+          this.settings.difficulty === 'legend' ? 1.1 : this.settings.difficulty === 'pro' ? 0.85 : 0.55;
+        this.aiCoachThinkTimer = baseInterval + Math.random() * 2.5;
         const awayMeter = this.coachManager.getMeter('away');
-        if (awayMeter >= 100 && Math.random() < 0.7) {
-          this.executeCoachSpell('away', 3);
-        } else if (awayMeter >= 65 && Math.random() < 0.45) {
-          this.executeCoachSpell('away', 2);
-        } else if (awayMeter >= 35 && Math.random() < 0.35) {
-          this.executeCoachSpell('away', 1);
+        const tryTier = (tier: 1 | 2 | 3) => {
+          const sp = this.awayTeam.coach.spells[tier - 1];
+          if (
+            !this.settings.rulesEnabled &&
+            (sp.id === 'nice_list_charm' || sp.id === 'stinky_fish_distraction')
+          ) {
+            return;
+          }
+          this.executeCoachSpell('away', tier);
+        };
+        if (awayMeter >= 100 && Math.random() < 0.72 * castScale) {
+          tryTier(3);
+        } else if (awayMeter >= 65 && Math.random() < 0.45 * castScale) {
+          tryTier(2);
+        } else if (awayMeter >= 35 && Math.random() < 0.35 * castScale) {
+          tryTier(1);
         }
       }
     }
@@ -2640,10 +2658,21 @@ export class GameController {
       return;
     }
 
-    // Clean poke-check steals or knocks puck loose
-    if (this.puck.owner?.id === target.id && dist < 1.95 && target.trickType !== 'airflip') {
-      this.puck.releaseWithImpulse(fx * 7.5, 0.4, fz * 7.5, poker.side, poker.id, 0.25);
-      this.sound.playPass();
+    // Clean poke-check steals or knocks puck loose (scaled slightly by checking vs trickiness/balance, deflects laterally!)
+    const pokeReach = 1.72 + poker.spec.stats.checking * 0.032;
+    if (this.puck.owner?.id === target.id && dist < pokeReach && target.trickType !== 'airflip') {
+      const resist = (target.spec.stats.trickiness + target.spec.stats.balance) * 0.015;
+      const pokeSuccess = Math.random() < THREE.MathUtils.clamp(0.92 + poker.spec.stats.checking * 0.02 - resist, 0.55, 0.98);
+      if (pokeSuccess) {
+        const rightX = -fz;
+        const rightZ = fx;
+        const sideSign = (dx * rightX + dz * rightZ) >= 0 ? 1 : -1;
+        // Deflect puck laterally away from victim's stride rather than straight ahead into a breakaway
+        const defX = fx * 4.4 + rightX * sideSign * 5.8;
+        const defZ = fz * 4.4 + rightZ * sideSign * 5.8;
+        this.puck.releaseWithImpulse(defX, 0.4, defZ, poker.side, poker.id, 0.26);
+        this.sound.playPass();
+      }
       poker.pokeTimer = 0;
       if (poker.sweepTripTimer <= 0) return;
     }

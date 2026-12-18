@@ -817,7 +817,12 @@ export class ReplayManager {
         this.playbackEventCursor++;
       }
       if (animDelta > 0) {
-        replayHazards.update(Math.min(0.06, animDelta), targetT, [], NOOP_GIFT, NOOP_REINDEER, this.tmpCoachCtx);
+        let rem = Math.min(0.25, animDelta);
+        while (rem > 1e-4) {
+          const step = Math.min(0.06, rem);
+          replayHazards.update(step, targetT - rem + step, [], NOOP_GIFT, NOOP_REINDEER, this.tmpCoachCtx);
+          rem -= step;
+        }
       }
     }
 

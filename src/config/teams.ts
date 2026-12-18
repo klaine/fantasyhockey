@@ -223,7 +223,7 @@ export const TEAMS: Record<TeamId, TeamSpec> = {
           name: 'Arctic Tailwind',
           cost: 65,
           durationSec: 7.5,
-          shortDesc: 'Howling wind sweeps the puck & skaters toward the away end',
+          shortDesc: "Howling wind sweeps the puck & skaters toward the opponent's end",
           color: '#7cd8ff',
         },
         {
