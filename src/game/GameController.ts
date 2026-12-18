@@ -809,6 +809,7 @@ export class GameController {
           this.stickObstacles
         );
       }
+      this.resolveCombatAndCollisions(allSkaters, false);
       this.hazards.update(delta, elapsed, allSkaters, () => {}, () => {});
       this.referee.update(delta, this.puck.pos.x, this.puck.pos.z, false);
       this.cameraRig.setFollowTarget(this.puck.pos.x * 0.85, 1.0, this.puck.pos.z * 0.6);
@@ -1219,6 +1220,12 @@ export class GameController {
         }
         this.showBanner('TUNDRA BELCH!', `${goalie.spec.name} blasts pucks & attackers clear!`, '#a4ff3d', 1.6);
       }
+    }
+
+    // 6a. Re-enforce skater-vs-goalie solid separation after goalies slide laterally in their crease
+    this.resolveSkaterGoalieCollisions(allSkaters, false);
+    for (const s of allSkaters) {
+      if (!s.inPenaltyBox) s.syncTransform();
     }
 
     // 6b. Evaluate Offsides BEFORE awarding a goal so an offside entry or delayed-offside shot is waved off!
@@ -1863,6 +1870,8 @@ export class GameController {
           resolveRinkBounds(skater.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius, 0, false);
           resolveSkaterGoalCageCollision(skater.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius);
         }
+        // Never land inside another skater or goalie after blinking!
+        this.resolveCombatAndCollisions([...this.homeSkaters, ...this.awaySkaters], false);
         skater.knockdownImmuneTimer = Math.max(skater.knockdownImmuneTimer, 0.5);
         skater.unTrippableTimer = Math.max(skater.unTrippableTimer, 0.5);
         skater.vel.x = fx * Math.max(Math.hypot(skater.vel.x, skater.vel.z), skater.maxSpeed * 1.15);
@@ -2137,49 +2146,210 @@ export class GameController {
     }
   }
 
-  private resolveCombatAndCollisions(allSkaters: Skater[]): void {
-    const minSep = MATCH_CONFIG.skaterRadius * 2.05;
+  private getSkaterBodyRadius(skater: Skater): number {
+    return MATCH_CONFIG.skaterRadius * THREE.MathUtils.clamp(skater.spec.widthScale, 0.92, 1.28);
+  }
 
+  private getGoalieBodyRadius(goalie: Goalie): number {
+    return MATCH_CONFIG.goalieRadius * THREE.MathUtils.clamp(goalie.spec.widthScale, 0.96, 1.32);
+  }
+
+  private resolveSkaterGoalieCollisions(allSkaters: Skater[], playBumpFeedback: boolean): void {
+    const goalies = [this.homeGoalie, this.awayGoalie];
     for (let i = 0; i < allSkaters.length; i++) {
-      const a = allSkaters[i];
-      if (a.inPenaltyBox) continue;
+      const s = allSkaters[i];
+      if (s.inPenaltyBox) continue;
+      const rS = this.getSkaterBodyRadius(s);
 
-      for (let j = i + 1; j < allSkaters.length; j++) {
-        const b = allSkaters[j];
-        if (b.inPenaltyBox) continue;
+      for (let gIdx = 0; gIdx < goalies.length; gIdx++) {
+        const g = goalies[gIdx];
+        if (!g) continue;
 
-        const dx = b.pos.x - a.pos.x;
-        const dz = b.pos.z - a.pos.z;
+        // 1. Solid goalie body / pads collision (goalie stays anchored in crease; skater deflects cleanly around)
+        const rG = this.getGoalieBodyRadius(g);
+        const minSep = rS + rG;
+        let dx = s.pos.x - g.pos.x;
+        let dz = s.pos.z - g.pos.z;
         const dist = Math.hypot(dx, dz);
 
-        // 1. Body separation & Body Checks!
-        if (dist < minSep && dist > 1e-4) {
-          const nx = dx / dist;
-          const nz = dz / dist;
-          const overlap = minSep - dist;
-          a.pos.x -= nx * overlap * 0.5;
-          a.pos.z -= nz * overlap * 0.5;
-          b.pos.x += nx * overlap * 0.5;
-          b.pos.z += nz * overlap * 0.5;
+        if (dist < minSep) {
+          let nx: number;
+          let nz: number;
+          if (dist > 1e-4) {
+            nx = dx / dist;
+            nz = dz / dist;
+          } else {
+            // Exact center overlap fallback: push straight out toward the slot
+            nx = g.forwardDirX;
+            nz = 0;
+          }
+          s.pos.x = g.pos.x + nx * minSep;
+          s.pos.z = g.pos.z + nz * minSep;
 
-          // Keep separated skaters strictly inside rounded rink boards & outside goal cages!
-          this.tmpVec2.set(0, 0, 0);
-          resolveRinkBounds(a.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius, 0, false);
-          resolveSkaterGoalCageCollision(a.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius);
-          resolveRinkBounds(b.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius, 0, false);
-          resolveSkaterGoalCageCollision(b.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius);
+          const vn = s.vel.x * nx + s.vel.z * nz;
+          if (vn < 0) {
+            const impact = -vn;
+            const bounce = 0.28;
+            s.vel.x -= (1 + bounce) * vn * nx;
+            s.vel.z -= (1 + bounce) * vn * nz;
+            if (playBumpFeedback && impact > 5.8) {
+              this.sound.playBoardHit(Math.min(0.65, impact / 16));
+              this.hazards.spawnSparks(
+                g.pos.x + nx * rG,
+                RINK_DIMENSIONS.iceY + 0.6,
+                g.pos.z + nz * rG,
+                '#d8f0ff',
+                5,
+                3.6
+              );
+            }
+          }
 
-          if (a.side !== b.side) {
+          resolveRinkBounds(s.pos, s.vel, rS, 0.25, false);
+          resolveSkaterGoalCageCollision(s.pos, s.vel, rS);
+        }
+
+        // 2. Solid active goalie crease barriers (Frost Crease Wall & Wrapped Gift Wall)
+        if (
+          s.side !== g.side &&
+          g.skillActiveTimer > 0 &&
+          (g.spec.skill.id === 'frost_crease_barrier' || g.spec.skill.id === 'wrapped_gift_wall')
+        ) {
+          const bx = g.defendedNetX + g.forwardDirX * 1.6;
+          const minX = bx - 0.28;
+          const maxX = bx + 0.28;
+          const minZ = -1.05;
+          const maxZ = 1.05;
+          const cx = THREE.MathUtils.clamp(s.pos.x, minX, maxX);
+          const cz = THREE.MathUtils.clamp(s.pos.z, minZ, maxZ);
+          dx = s.pos.x - cx;
+          dz = s.pos.z - cz;
+          const dWall = Math.hypot(dx, dz);
+          if (dWall < rS) {
+            const nx = dWall > 1e-4 ? dx / dWall : g.forwardDirX;
+            const nz = dWall > 1e-4 ? dz / dWall : 0;
+            s.pos.x = cx + nx * rS;
+            s.pos.z = cz + nz * rS;
+            const vn = s.vel.x * nx + s.vel.z * nz;
+            if (vn < 0) {
+              s.vel.x -= 1.3 * vn * nx;
+              s.vel.z -= 1.3 * vn * nz;
+            }
+            resolveRinkBounds(s.pos, s.vel, rS, 0.25, false);
+            resolveSkaterGoalCageCollision(s.pos, s.vel, rS);
+          }
+        }
+      }
+    }
+  }
+
+  private resolveCombatAndCollisions(allSkaters: Skater[], evaluateCombat = true): void {
+    // 1. Evaluate body checks & stick actions once before solid velocity impulses damp impact speed
+    if (evaluateCombat) {
+      for (let i = 0; i < allSkaters.length; i++) {
+        const a = allSkaters[i];
+        if (a.inPenaltyBox) continue;
+        const rA = this.getSkaterBodyRadius(a);
+
+        for (let j = i + 1; j < allSkaters.length; j++) {
+          const b = allSkaters[j];
+          if (b.inPenaltyBox || a.side === b.side) continue;
+
+          const dx = b.pos.x - a.pos.x;
+          const dz = b.pos.z - a.pos.z;
+          const dist = Math.hypot(dx, dz);
+          const minSep = rA + this.getSkaterBodyRadius(b) + 0.08;
+
+          if (dist < minSep && dist > 1e-4) {
+            const nx = dx / dist;
+            const nz = dz / dist;
             this.evaluateBodyCheck(a, b, nx, nz);
             this.evaluateBodyCheck(b, a, -nx, -nz);
           }
-        }
 
-        // 2. Poke Check & Sweep Tripping between opponents!
-        if (a.side !== b.side && dist < 2.25) {
-          this.evaluateStickAction(a, b, dist);
-          this.evaluateStickAction(b, a, dist);
+          if (dist < 2.25) {
+            this.evaluateStickAction(a, b, dist);
+            this.evaluateStickAction(b, a, dist);
+          }
         }
+      }
+    }
+
+    // 2. Multi-pass solid body solver: skaters can never skate through other skaters or goalies!
+    const solverIterations = 3;
+    for (let iter = 0; iter < solverIterations; iter++) {
+      for (let i = 0; i < allSkaters.length; i++) {
+        const a = allSkaters[i];
+        if (a.inPenaltyBox) continue;
+        const rA = this.getSkaterBodyRadius(a);
+        const invMassA = 1 / Math.max(0.65, a.weight);
+
+        for (let j = i + 1; j < allSkaters.length; j++) {
+          const b = allSkaters[j];
+          if (b.inPenaltyBox) continue;
+          const rB = this.getSkaterBodyRadius(b);
+          const minSep = rA + rB;
+
+          const dx = b.pos.x - a.pos.x;
+          const dz = b.pos.z - a.pos.z;
+          const dist = Math.hypot(dx, dz);
+
+          if (dist < minSep) {
+            let nx: number;
+            let nz: number;
+            if (dist > 1e-4) {
+              nx = dx / dist;
+              nz = dz / dist;
+            } else {
+              nx = Math.sin(a.yaw) || 1;
+              nz = Math.cos(a.yaw) || 0;
+              const nLen = Math.hypot(nx, nz) || 1;
+              nx /= nLen;
+              nz /= nLen;
+            }
+
+            const invMassB = 1 / Math.max(0.65, b.weight);
+            const invMassSum = invMassA + invMassB;
+            const overlap = minSep - dist;
+            const pushA = (overlap * invMassA) / invMassSum;
+            const pushB = (overlap * invMassB) / invMassSum;
+
+            a.pos.x -= nx * pushA;
+            a.pos.z -= nz * pushA;
+            b.pos.x += nx * pushB;
+            b.pos.z += nz * pushB;
+
+            // Cancel inward relative velocity with crisp solid shoulder-bump restitution
+            const rvx = b.vel.x - a.vel.x;
+            const rvz = b.vel.z - a.vel.z;
+            const vn = rvx * nx + rvz * nz;
+            if (vn < 0) {
+              const restitution = 0.22;
+              const jImpulse = (-(1 + restitution) * vn) / invMassSum;
+              a.vel.x -= nx * jImpulse * invMassA;
+              a.vel.z -= nz * jImpulse * invMassA;
+              b.vel.x += nx * jImpulse * invMassB;
+              b.vel.z += nz * jImpulse * invMassB;
+            }
+
+            // Keep separated skaters strictly inside rounded rink boards & outside goal cages
+            resolveRinkBounds(a.pos, a.vel, rA, 0.25, false);
+            resolveSkaterGoalCageCollision(a.pos, a.vel, rA);
+            resolveRinkBounds(b.pos, b.vel, rB, 0.25, false);
+            resolveSkaterGoalCageCollision(b.pos, b.vel, rB);
+          }
+        }
+      }
+
+      // Solid Skater-vs-Goalie & Crease Barrier collision inside each solver pass
+      this.resolveSkaterGoalieCollisions(allSkaters, evaluateCombat && iter === 0);
+    }
+
+    // 3. Immediately sync visual transforms so meshes never overlap even for a single frame
+    for (let i = 0; i < allSkaters.length; i++) {
+      const s = allSkaters[i];
+      if (!s.inPenaltyBox) {
+        s.syncTransform();
       }
     }
   }
