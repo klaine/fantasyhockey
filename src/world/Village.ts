@@ -29,6 +29,7 @@ interface InstanceBuckets {
   winPanes: THREE.Matrix4[];
   winSills: THREE.Matrix4[];
   winSillSnows: THREE.Matrix4[];
+  firewood: THREE.Matrix4[];
 }
 
 function createAwningTexture(): THREE.CanvasTexture {
@@ -39,19 +40,49 @@ function createAwningTexture(): THREE.CanvasTexture {
   const stripes = 8;
   const sw = canvas.width / stripes;
   for (let i = 0; i < stripes; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#a8222d' : '#f2e5d0';
+    ctx.fillStyle = i % 2 === 0 ? '#8c222a' : '#dfd2bc';
     ctx.fillRect(i * sw, 0, sw, canvas.height);
   }
-  const g = ctx.createLinearGradient(0, 0, 0, 42);
-  g.addColorStop(0, 'rgba(235,245,255,0.65)');
-  g.addColorStop(1, 'rgba(235,245,255,0)');
+  const g = ctx.createLinearGradient(0, 0, 0, 48);
+  g.addColorStop(0, 'rgba(228,238,250,0.72)');
+  g.addColorStop(1, 'rgba(228,238,250,0)');
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, canvas.width, 42);
+  ctx.fillRect(0, 0, canvas.width, 48);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Creates an organically sculpted uneven snowdrift slab for chalet roofs
+ * (replaces flat rigid rectangular snow blocks).
+ */
+function createSculptedRoofSnowGeometry(width: number, thickness: number, depth: number, seed: number): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(width, thickness, depth, 8, 2, 10);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nx = x / (width * 0.5); // -1..1
+    const nz = z / (depth * 0.5); // -1..1
+    const edgeSoften = (1.0 - nx * nx * 0.35) * (1.0 - nz * nz * 0.25);
+
+    if (y > 0) {
+      const drift =
+        Math.sin(x * 1.15 + seed) * Math.cos(z * 0.85 - seed) * 0.11 +
+        Math.cos(x * 2.1 - z * 1.6 + seed * 1.7) * 0.05;
+      pos.setY(i, y * (0.78 + edgeSoften * 0.45) + drift);
+    } else {
+      // Slightly uneven snow lip overhanging the shingles
+      const droop = Math.sin(z * 1.8 + seed) * 0.04;
+      pos.setY(i, y + droop);
+    }
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function pushLocalMatrix(
@@ -71,14 +102,16 @@ function pushLocalMatrix(
 
 function buildChalet(
   spec: ChaletSpec,
+  seed: number,
   worldMatrix: THREE.Matrix4,
   buckets: InstanceBuckets,
   assets: AssetFactory,
   sharedMats: {
     stone: THREE.MeshStandardMaterial;
     snow: THREE.MeshStandardMaterial;
+    shingle: THREE.MeshStandardMaterial;
     darkTimber: THREE.MeshStandardMaterial;
-    window: THREE.MeshStandardMaterial;
+    window: THREE.MeshPhysicalMaterial;
     roofTrim: THREE.MeshStandardMaterial;
     wreath: THREE.MeshStandardMaterial;
     redAccent: THREE.MeshStandardMaterial;
@@ -90,16 +123,17 @@ function buildChalet(
 
   const wallMat = new THREE.MeshStandardMaterial({
     map: assets.textures.timberColor,
-    bumpMap: assets.textures.timberBump,
-    bumpScale: 0.14,
+    normalMap: assets.textures.timberNormal,
+    normalScale: new THREE.Vector2(1.3, 1.3),
+    roughnessMap: assets.textures.timberRoughness,
     color: spec.wallTint,
-    roughness: 0.86,
+    roughness: 0.88,
   });
 
-  // 1. Chunky Stone Foundation
-  const foundH = 0.72;
+  // 1. Chunky Fieldstone Foundation with corbeled sill lip
+  const foundH = 0.78;
   const foundation = new THREE.Mesh(
-    new THREE.BoxGeometry(w + 0.34, foundH, d + 0.34),
+    new THREE.BoxGeometry(w + 0.38, foundH, d + 0.38),
     sharedMats.stone
   );
   foundation.position.y = foundH / 2;
@@ -115,7 +149,7 @@ function buildChalet(
   g.add(body);
 
   // Protruding notched corner logs batched into a single InstancedMesh across all chalets
-  const logRows = Math.max(4, Math.floor(h / 0.58));
+  const logRows = Math.max(4, Math.floor(h / 0.56));
   const rotLogX = new THREE.Euler(0, 0, Math.PI / 2);
   const rotLogZ = new THREE.Euler(Math.PI / 2, 0, 0);
   for (let r = 0; r < logRows; r++) {
@@ -126,7 +160,7 @@ function buildChalet(
         worldMatrix,
         new THREE.Vector3(0, ly, sz),
         rotLogX,
-        new THREE.Vector3(1, w + 0.65, 1)
+        new THREE.Vector3(1, w + 0.72, 1)
       );
     }
     for (const sx of [-w / 2 + 0.08, w / 2 - 0.08]) {
@@ -135,15 +169,15 @@ function buildChalet(
         worldMatrix,
         new THREE.Vector3(sx, ly + 0.18, 0),
         rotLogZ,
-        new THREE.Vector3(1, d + 0.65, 1)
+        new THREE.Vector3(1, d + 0.72, 1)
       );
     }
   }
 
-  // 3. Steeply Pitched Gable Roof + Thick Sculpted Snow Blanket
+  // 3. Steeply Pitched Gable Roof with Dark Slate Shingles + Sculpted Uneven Snow Blanket
   const roofBaseY = foundH + h;
-  const overhangX = 0.85;
-  const overhangZ = 0.85;
+  const overhangX = 0.92;
+  const overhangZ = 0.95;
 
   const gableShape = new THREE.Shape();
   gableShape.moveTo(-w / 2, 0);
@@ -169,27 +203,32 @@ function buildChalet(
   const icicleRot = new THREE.Euler(Math.PI, 0, 0);
 
   for (const side of [-1, 1]) {
-    const timberSlab = new THREE.Mesh(
-      new THREE.BoxGeometry(slopeLen + 0.2, 0.22, roofDepth),
-      sharedMats.darkTimber
+    // Weathered dark shingle roof deck visible along the overhanging eaves
+    const shingleSlab = new THREE.Mesh(
+      new THREE.BoxGeometry(slopeLen + 0.25, 0.22, roofDepth),
+      sharedMats.shingle
     );
-    timberSlab.position.set(
-      side * (halfSpan * 0.5 - 0.05),
+    shingleSlab.position.set(
+      side * (halfSpan * 0.5 - 0.04),
       roofBaseY + rh * 0.5 + 0.04,
       0
     );
-    timberSlab.rotation.z = -side * slopeAngle;
-    timberSlab.castShadow = true;
-    timberSlab.receiveShadow = true;
-    g.add(timberSlab);
+    shingleSlab.rotation.z = -side * slopeAngle;
+    shingleSlab.castShadow = true;
+    shingleSlab.receiveShadow = true;
+    g.add(shingleSlab);
 
-    const snowSlab = new THREE.Mesh(
-      new THREE.BoxGeometry(slopeLen + 0.32, 0.36, roofDepth + 0.22),
-      sharedMats.snow
+    // Sculpted uneven snow blanket recessed slightly back from the lowest shingle lip so dark roof shingles peek out!
+    const snowGeo = createSculptedRoofSnowGeometry(
+      slopeLen * 0.94,
+      0.34,
+      roofDepth * 0.97,
+      seed + side * 2.1
     );
+    const snowSlab = new THREE.Mesh(snowGeo, sharedMats.snow);
     snowSlab.position.set(
-      side * (halfSpan * 0.5 - 0.02),
-      roofBaseY + rh * 0.5 + 0.28,
+      side * (halfSpan * 0.46),
+      roofBaseY + rh * 0.53 + 0.25,
       0
     );
     snowSlab.rotation.z = -side * slopeAngle;
@@ -197,13 +236,28 @@ function buildChalet(
     snowSlab.receiveShadow = true;
     g.add(snowSlab);
 
-    // Sparkling icicles along the lower roof eave batched into 1 InstancedMesh
-    const eaveX = side * (w / 2 + overhangX * 0.82);
-    const eaveY = roofBaseY - 0.14;
+    // Carved dark timber bargeboards framing the front & back roof gable edges
+    for (const gz of [-roofDepth / 2 + 0.08, roofDepth / 2 - 0.08]) {
+      const barge = new THREE.Mesh(
+        new THREE.BoxGeometry(slopeLen + 0.35, 0.28, 0.14),
+        sharedMats.darkTimber
+      );
+      barge.position.set(
+        side * (halfSpan * 0.5 - 0.04),
+        roofBaseY + rh * 0.5 - 0.04,
+        gz
+      );
+      barge.rotation.z = -side * slopeAngle;
+      g.add(barge);
+    }
+
+    // Sparkling frosted icicles along the lower roof eave
+    const eaveX = side * (w / 2 + overhangX * 0.86);
+    const eaveY = roofBaseY - 0.16;
     const icicleCount = Math.floor(roofDepth / 0.95);
     for (let i = 0; i < icicleCount; i++) {
       const iz = -roofDepth / 2 + 0.45 + i * (roofDepth / icicleCount);
-      const len = 0.28 + ((i * 37) % 10) * 0.036;
+      const len = 0.26 + ((i * 37) % 10) * 0.036;
       pushLocalMatrix(
         buckets.icicles,
         worldMatrix,
@@ -214,50 +268,55 @@ function buildChalet(
     }
   }
 
-  const ridgeCap = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.32, roofDepth + 0.24, 8),
-    sharedMats.snow
+  // Timber ridge beam + organic snow crest along roof peak
+  const ridgeBeam = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.28, roofDepth + 0.48),
+    sharedMats.darkTimber
   );
-  ridgeCap.rotation.x = Math.PI / 2;
-  ridgeCap.position.set(0, roofBaseY + rh + 0.28, 0);
-  g.add(ridgeCap);
+  ridgeBeam.position.set(0, roofBaseY + rh + 0.08, 0);
+  g.add(ridgeBeam);
 
-  // Fantasy crooked wooden spire on grand lodge
+  const ridgeSnowGeo = createSculptedRoofSnowGeometry(0.62, 0.26, roofDepth + 0.12, seed + 5.4);
+  const ridgeSnow = new THREE.Mesh(ridgeSnowGeo, sharedMats.snow);
+  ridgeSnow.position.set(0, roofBaseY + rh + 0.28, 0);
+  g.add(ridgeSnow);
+
+  // Fantasy wooden turret / spire on the grand workshop lodge
   if (spec.hasSpire) {
     const spireGroup = new THREE.Group();
     spireGroup.position.set(0, roofBaseY + rh + 0.1, -d * 0.15);
 
     const towerBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.72, 0.88, 1.85, 8),
+      new THREE.CylinderGeometry(0.74, 0.92, 1.9, 8),
       sharedMats.darkTimber
     );
-    towerBase.position.y = 0.92;
+    towerBase.position.y = 0.95;
     towerBase.castShadow = true;
 
     const belfryGlow = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.62, 0.62, 0.68, 8),
+      new THREE.CylinderGeometry(0.64, 0.64, 0.68, 8),
       sharedMats.window
     );
-    belfryGlow.position.y = 1.4;
+    belfryGlow.position.y = 1.42;
 
     const spireCone = new THREE.Mesh(
-      new THREE.ConeGeometry(1.18, 2.7, 8),
-      sharedMats.roofTrim
+      new THREE.ConeGeometry(1.22, 2.8, 8),
+      sharedMats.shingle
     );
-    spireCone.position.y = 3.05;
+    spireCone.position.y = 3.1;
     spireCone.castShadow = true;
 
     const spireSnow = new THREE.Mesh(
-      new THREE.ConeGeometry(1.06, 2.25, 8),
+      new THREE.ConeGeometry(1.04, 2.15, 8),
       sharedMats.snow
     );
-    spireSnow.position.y = 3.35;
+    spireSnow.position.y = 3.45;
 
     spireGroup.add(towerBase, belfryGlow, spireCone, spireSnow);
     g.add(spireGroup);
   }
 
-  // 4. Warm Glowing Leaded-Glass Windows + Snowy Sills (batched via InstancedMesh!)
+  // 4. Deep Recessed Reflective Windows + Snowy Sills (batched via InstancedMesh)
   const addWindow = (wx: number, wy: number, wz: number, rotY: number, ww = 1.05, wh = 1.15) => {
     const winWorld = new THREE.Matrix4().multiplyMatrices(
       worldMatrix,
@@ -269,33 +328,34 @@ function buildChalet(
     );
     const idRot = new THREE.Euler(0, 0, 0);
 
+    // Deeper timber casing for architectural relief
     pushLocalMatrix(
       buckets.winFrames,
       winWorld,
-      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0, 0.02),
       idRot,
-      new THREE.Vector3(ww + 0.18, wh + 0.18, 0.14)
+      new THREE.Vector3(ww + 0.24, wh + 0.24, 0.22)
     );
     pushLocalMatrix(
       buckets.winPanes,
       winWorld,
-      new THREE.Vector3(0, 0, 0.08),
+      new THREE.Vector3(0, 0, 0.135),
       idRot,
       new THREE.Vector3(ww, wh, 1)
     );
     pushLocalMatrix(
       buckets.winSills,
       winWorld,
-      new THREE.Vector3(0, -wh / 2 - 0.08, 0.08),
+      new THREE.Vector3(0, -wh / 2 - 0.1, 0.12),
       idRot,
-      new THREE.Vector3(ww + 0.34, 0.12, 0.28)
+      new THREE.Vector3(ww + 0.4, 0.13, 0.34)
     );
     pushLocalMatrix(
       buckets.winSillSnows,
       winWorld,
-      new THREE.Vector3(0, -wh / 2 + 0.01, 0.1),
+      new THREE.Vector3(0, -wh / 2 - 0.01, 0.15),
       idRot,
-      new THREE.Vector3(ww + 0.3, 0.11, 0.24)
+      new THREE.Vector3(ww + 0.34, 0.1, 0.28)
     );
   };
 
@@ -309,62 +369,105 @@ function buildChalet(
   addWindow(-w / 2 - 0.04, winY, -d * 0.2, -Math.PI / 2, 1.05, 1.08);
   addWindow(-w / 2 - 0.04, winY, d * 0.22, -Math.PI / 2, 1.05, 1.08);
 
-  // Timber front door + festive wreath + porch canopy + warm lantern
-  const doorH = 2.05;
-  const doorW = 1.08;
-  const door = new THREE.Mesh(
-    new THREE.BoxGeometry(doorW, doorH, 0.14),
+  // Heavy Timber Front Door + Festive Wreath + Timber Porch with Knee Braces & Steps
+  const doorH = 2.08;
+  const doorW = 1.1;
+  const doorFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(doorW + 0.26, doorH + 0.18, 0.2),
     sharedMats.darkTimber
   );
-  door.position.set(0, foundH + doorH / 2, frontZ);
+  doorFrame.position.set(0, foundH + doorH / 2 + 0.04, frontZ + 0.02);
+  g.add(doorFrame);
+
+  const door = new THREE.Mesh(
+    new THREE.BoxGeometry(doorW, doorH, 0.14),
+    wallMat
+  );
+  door.position.set(0, foundH + doorH / 2, frontZ + 0.06);
   g.add(door);
+
+  // Stone porch steps leading down to the snow
+  const step1 = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.38, 1.2), sharedMats.stone);
+  step1.position.set(0, 0.58, frontZ + 0.65);
+  step1.receiveShadow = true;
+  const step2 = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.34, 1.65), sharedMats.stone);
+  step2.position.set(0, 0.22, frontZ + 0.82);
+  step2.receiveShadow = true;
+  g.add(step1, step2);
 
   const wreath = new THREE.Mesh(
     new THREE.TorusGeometry(0.26, 0.075, 7, 14),
     sharedMats.wreath
   );
-  wreath.position.set(0, foundH + 1.38, frontZ + 0.11);
+  wreath.position.set(0, foundH + 1.4, frontZ + 0.16);
   g.add(wreath);
 
   const bow = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.08), sharedMats.redAccent);
-  bow.position.set(0, foundH + 1.14, frontZ + 0.14);
+  bow.position.set(0, foundH + 1.16, frontZ + 0.19);
   g.add(bow);
 
+  // Porch canopy + diagonal timber knee braces + sculpted snow cap
   const porchRoof = new THREE.Mesh(
-    new THREE.BoxGeometry(2.1, 0.14, 1.15),
-    sharedMats.darkTimber
+    new THREE.BoxGeometry(2.35, 0.14, 1.35),
+    sharedMats.shingle
   );
-  porchRoof.position.set(0, foundH + doorH + 0.36, frontZ + 0.52);
+  porchRoof.position.set(0, foundH + doorH + 0.4, frontZ + 0.6);
   porchRoof.rotation.x = 0.24;
   porchRoof.castShadow = true;
 
-  const porchSnow = new THREE.Mesh(
-    new THREE.BoxGeometry(2.18, 0.22, 1.2),
-    sharedMats.snow
-  );
-  porchSnow.position.set(0, foundH + doorH + 0.5, frontZ + 0.54);
+  const porchSnowGeo = createSculptedRoofSnowGeometry(2.3, 0.2, 1.25, seed + 8.2);
+  const porchSnow = new THREE.Mesh(porchSnowGeo, sharedMats.snow);
+  porchSnow.position.set(0, foundH + doorH + 0.54, frontZ + 0.6);
   porchSnow.rotation.x = 0.24;
+
+  // Porch support posts + angled knee braces
+  for (const sx of [-0.98, 0.98]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.13, 2.25, 0.13), sharedMats.darkTimber);
+    post.position.set(sx, foundH + 1.12, frontZ + 1.12);
+    post.castShadow = true;
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.62, 0.09), sharedMats.darkTimber);
+    brace.position.set(sx, foundH + doorH - 0.04, frontZ + 0.9);
+    brace.rotation.x = 0.72;
+    g.add(post, brace);
+  }
   g.add(porchRoof, porchSnow);
+
+  // Stacked firewood pile tucked neatly beside the porch (batched via InstancedMesh)
+  const fwRot = new THREE.Euler(0, 0, Math.PI / 2);
+  for (let row = 0; row < 3; row++) {
+    const cols = 4 - row;
+    for (let c = 0; c < cols; c++) {
+      const fx = w * 0.32 + (c - (cols - 1) * 0.5) * 0.19;
+      const fy = foundH + 0.1 + row * 0.15;
+      pushLocalMatrix(
+        buckets.firewood,
+        worldMatrix,
+        new THREE.Vector3(fx, fy, frontZ + 0.34),
+        fwRot,
+        new THREE.Vector3(0.085, 0.56, 0.085)
+      );
+    }
+  }
 
   const porchLantern = new THREE.Mesh(
     new THREE.CylinderGeometry(0.11, 0.09, 0.24, 6),
     sharedMats.window
   );
-  porchLantern.position.set(0.76, foundH + doorH - 0.1, frontZ + 0.72);
+  porchLantern.position.set(0.76, foundH + doorH - 0.12, frontZ + 0.85);
   g.add(porchLantern);
 
   const lanternGlow = new THREE.Sprite(sharedMats.glowSprite);
   lanternGlow.position.copy(porchLantern.position);
-  lanternGlow.scale.set(1.75, 1.75, 1);
+  lanternGlow.scale.set(1.65, 1.65, 1);
   g.add(lanternGlow);
 
   const groundSpill = new THREE.Mesh(
     new THREE.CircleGeometry(w * 0.62, 18),
     new THREE.MeshBasicMaterial({
       map: assets.textures.softGlowSprite,
-      color: '#ffae4d',
+      color: '#ffaa44',
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.24,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
@@ -373,21 +476,21 @@ function buildChalet(
   groundSpill.position.set(0, 0.04, frontZ + 1.9);
   g.add(groundSpill);
 
-  // 5. Stone Chimney
+  // 5. Stone Chimney with corbeled crown
   let chimneyLocalTop: THREE.Vector3 | undefined;
   if (spec.hasChimney !== false) {
-    const chH = rh + 1.35;
+    const chH = rh + 1.45;
     const chX = w * 0.24;
     const chZ = -d * 0.18;
     const chimney = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, chH, 0.95),
+      new THREE.BoxGeometry(0.98, chH, 0.98),
       sharedMats.stone
     );
     chimney.position.set(chX, roofBaseY + chH / 2 - 0.2, chZ);
     chimney.castShadow = true;
 
     const rim = new THREE.Mesh(
-      new THREE.BoxGeometry(1.14, 0.2, 1.14),
+      new THREE.BoxGeometry(1.18, 0.22, 1.18),
       sharedMats.stone
     );
     rim.position.set(chX, roofBaseY + chH - 0.22, chZ);
@@ -402,8 +505,79 @@ function buildChalet(
     chimneyLocalTop = new THREE.Vector3(chX, roofBaseY + chH + 0.05, chZ);
   }
 
-  const eaveLocalAnchor = new THREE.Vector3(0, roofBaseY + 0.1, frontZ + overhangZ * 0.7);
+  const eaveLocalAnchor = new THREE.Vector3(0, roofBaseY + 0.1, frontZ + overhangZ * 0.72);
   return { mesh: g, chimneyLocalTop, eaveLocalAnchor };
+}
+
+/**
+ * Authentic Finnish Lapland slanted split-rail pine fence ("riukuaita")
+ */
+function buildLaplandFenceSegment(
+  pStart: THREE.Vector3,
+  pEnd: THREE.Vector3,
+  timberMat: THREE.MeshStandardMaterial,
+  snowMat: THREE.MeshStandardMaterial
+): THREE.Group {
+  const fence = new THREE.Group();
+  const dir = new THREE.Vector3().subVectors(pEnd, pStart);
+  const length = dir.length();
+  const segments = Math.max(2, Math.round(length / 2.2));
+  const yaw = Math.atan2(dir.x, dir.z);
+
+  const postGeo = new THREE.CylinderGeometry(0.055, 0.07, 1.32, 6);
+  const railGeo = new THREE.CylinderGeometry(0.042, 0.05, 2.85, 6);
+  railGeo.rotateX(Math.PI / 2);
+
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const x = THREE.MathUtils.lerp(pStart.x, pEnd.x, t);
+    const z = THREE.MathUtils.lerp(pStart.z, pEnd.z, t);
+    const y = getTerrainHeight(x, z);
+
+    // Paired slanted upright stakes
+    for (const side of [-0.07, 0.07]) {
+      const stake = new THREE.Mesh(postGeo, timberMat);
+      stake.position.set(
+        x + Math.cos(yaw) * side,
+        y + 0.62,
+        z - Math.sin(yaw) * side
+      );
+      stake.rotation.z = side * 0.6;
+      stake.castShadow = true;
+      fence.add(stake);
+    }
+
+    // Slanted diagonal pine rails between stakes
+    if (i < segments) {
+      const tMid = (i + 0.5) / segments;
+      const mx = THREE.MathUtils.lerp(pStart.x, pEnd.x, tMid);
+      const mz = THREE.MathUtils.lerp(pStart.z, pEnd.z, tMid);
+      const my = getTerrainHeight(mx, mz);
+
+      for (const rowY of [0.46, 0.84]) {
+        const rail = new THREE.Mesh(railGeo, timberMat);
+        rail.position.set(mx, my + rowY, mz);
+        rail.rotation.order = 'YXZ';
+        rail.rotation.y = yaw;
+        rail.rotation.x = 0.24; // signature Lapland diagonal slant!
+        rail.castShadow = true;
+        fence.add(rail);
+      }
+
+      // Thin snow crest dusted along the upper rail
+      const railSnow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.06, 2.35),
+        snowMat
+      );
+      railSnow.position.set(mx, my + 0.91, mz);
+      railSnow.rotation.order = 'YXZ';
+      railSnow.rotation.y = yaw;
+      railSnow.rotation.x = 0.24;
+      fence.add(railSnow);
+    }
+  }
+
+  return fence;
 }
 
 function buildMarketStall(
@@ -412,7 +586,7 @@ function buildMarketStall(
   sharedMats: {
     darkTimber: THREE.MeshStandardMaterial;
     snow: THREE.MeshStandardMaterial;
-    window: THREE.MeshStandardMaterial;
+    window: THREE.MeshPhysicalMaterial;
     glowSprite: THREE.SpriteMaterial;
   }
 ): THREE.Group {
@@ -420,8 +594,10 @@ function buildMarketStall(
 
   const counterMat = new THREE.MeshStandardMaterial({
     map: assets.textures.timberColor,
-    color: '#8e5f3b',
-    roughness: 0.85,
+    normalMap: assets.textures.timberNormal,
+    roughnessMap: assets.textures.timberRoughness,
+    color: '#845736',
+    roughness: 0.86,
   });
 
   const counter = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.1, 1.8), counterMat);
@@ -444,14 +620,14 @@ function buildMarketStall(
 
   const awning = new THREE.Mesh(
     new THREE.BoxGeometry(3.9, 0.12, 2.65),
-    new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.82 })
+    new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.85 })
   );
   awning.position.set(0, 2.72, 0.1);
   awning.rotation.x = 0.22;
   awning.castShadow = true;
 
   const awningSnow = new THREE.Mesh(
-    new THREE.BoxGeometry(3.85, 0.18, 2.2),
+    createSculptedRoofSnowGeometry(3.82, 0.18, 2.15, 3.1),
     sharedMats.snow
   );
   awningSnow.position.set(0, 2.86, -0.06);
@@ -465,16 +641,21 @@ function buildMarketStall(
 
   const halo = new THREE.Sprite(sharedMats.glowSprite);
   halo.position.copy(lantern.position);
-  halo.scale.set(2.1, 2.1, 1);
+  halo.scale.set(2.0, 2.0, 1);
 
-  const barrelMat = new THREE.MeshStandardMaterial({ color: '#6b4428', roughness: 0.88 });
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.78, 10), barrelMat);
+  const barrelMat = new THREE.MeshStandardMaterial({
+    map: assets.textures.timberColor,
+    normalMap: assets.textures.timberNormal,
+    color: '#6b4428',
+    roughness: 0.88,
+  });
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.78, 12), barrelMat);
   barrel.position.set(2.1, 0.39, 0.3);
   barrel.castShadow = true;
 
   const urn = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.18, 0.2, 0.44, 10),
-    new THREE.MeshStandardMaterial({ color: '#b57b3c', roughness: 0.35, metalness: 0.72 })
+    new THREE.CylinderGeometry(0.18, 0.2, 0.44, 12),
+    new THREE.MeshStandardMaterial({ color: '#c48a44', roughness: 0.24, metalness: 0.86 })
   );
   urn.position.set(-0.6, 1.38, 0.15);
 
@@ -482,39 +663,65 @@ function buildMarketStall(
   return stall;
 }
 
-function buildSnowman(snowMat: THREE.MeshStandardMaterial): THREE.Group {
+function createLumpySnowballGeometry(radius: number, seed: number): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(radius, 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const bump =
+      1.0 +
+      Math.sin(x * 7.0 + seed) * 0.055 +
+      Math.cos(y * 8.0 - z * 6.0 + seed) * 0.045;
+    pos.setXYZ(i, x * bump, y * bump * 0.94, z * bump);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildSnowman(snowMat: THREE.MeshStandardMaterial, twigMat: THREE.MeshStandardMaterial): THREE.Group {
   const sm = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), snowMat);
-  base.position.y = 0.48;
+  const base = new THREE.Mesh(createLumpySnowballGeometry(0.54, 1.1), snowMat);
+  base.position.y = 0.46;
   base.castShadow = true;
 
-  const mid = new THREE.Mesh(new THREE.SphereGeometry(0.39, 12, 10), snowMat);
-  mid.position.y = 1.18;
+  const mid = new THREE.Mesh(createLumpySnowballGeometry(0.38, 2.3), snowMat);
+  mid.position.y = 1.14;
   mid.castShadow = true;
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), snowMat);
-  head.position.y = 1.72;
+  const head = new THREE.Mesh(createLumpySnowballGeometry(0.25, 3.7), snowMat);
+  head.position.y = 1.66;
   head.castShadow = true;
 
+  // Natural birch twig arms
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.028, 0.65, 5), twigMat);
+    arm.position.set(side * 0.54, 1.24, 0.04);
+    arm.rotation.z = side * -1.18;
+    arm.rotation.y = side * 0.25;
+    sm.add(arm);
+  }
+
   const carrot = new THREE.Mesh(
-    new THREE.ConeGeometry(0.045, 0.26, 6),
-    new THREE.MeshStandardMaterial({ color: '#ee6f24', roughness: 0.7 })
+    new THREE.ConeGeometry(0.038, 0.22, 6),
+    new THREE.MeshStandardMaterial({ color: '#d45d1e', roughness: 0.78 })
   );
   carrot.rotation.x = Math.PI / 2;
-  carrot.position.set(0, 1.72, 0.31);
+  carrot.position.set(0, 1.66, 0.28);
 
   const scarf = new THREE.Mesh(
-    new THREE.TorusGeometry(0.24, 0.065, 6, 12),
-    new THREE.MeshStandardMaterial({ color: '#b82530', roughness: 0.85 })
+    new THREE.TorusGeometry(0.23, 0.06, 7, 14),
+    new THREE.MeshStandardMaterial({ color: '#9c222c', roughness: 0.92 })
   );
   scarf.rotation.x = Math.PI / 2;
-  scarf.position.y = 1.48;
+  scarf.position.y = 1.44;
 
-  const hatMat = new THREE.MeshStandardMaterial({ color: '#1b2230', roughness: 0.8 });
-  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.04, 10), hatMat);
-  brim.position.y = 1.94;
-  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.34, 10), hatMat);
-  crown.position.y = 2.12;
+  const hatMat = new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.88 });
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.038, 12), hatMat);
+  brim.position.y = 1.88;
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 0.32, 12), hatMat);
+  crown.position.y = 2.05;
 
   sm.add(base, mid, head, carrot, scarf, brim, crown);
   return sm;
@@ -527,7 +734,6 @@ function buildSquareBench(
 ): THREE.Group {
   const bench = new THREE.Group();
 
-  // Wrought-iron end frames
   for (const sx of [-0.95, 0.95]) {
     const legFront = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.48, 0.08), ironMat);
     legFront.position.set(sx, 0.24, 0.22);
@@ -538,7 +744,6 @@ function buildSquareBench(
     bench.add(legFront, legBack, armrest);
   }
 
-  // Timber seat & backrest planks
   const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 0.52), timberMat);
   seat.position.set(0, 0.48, 0.0);
   seat.castShadow = true;
@@ -549,7 +754,6 @@ function buildSquareBench(
   back.rotation.x = -0.14;
   back.castShadow = true;
 
-  // Snow dustings on backrest top & seat corners
   const topSnow = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.08, 0.13), snowMat);
   topSnow.position.set(0, 0.96, -0.26);
 
@@ -586,57 +790,74 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
     winPanes: [],
     winSills: [],
     winSillSnows: [],
+    firewood: [],
   };
 
   const sharedMats = {
     stone: new THREE.MeshStandardMaterial({
       map: assets.textures.stoneColor,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.15,
-      roughness: 0.9,
+      normalMap: assets.textures.stoneNormal,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughness: 0.88,
     }),
     snow: new THREE.MeshStandardMaterial({
-      color: '#eaf4ff',
+      color: '#e8f1fb',
       map: assets.textures.snowColor,
-      bumpMap: assets.textures.snowBump,
-      bumpScale: 0.14,
-      roughness: 0.66,
+      normalMap: assets.textures.snowNormal,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughnessMap: assets.textures.snowRoughness,
+      roughness: 0.76,
+    }),
+    shingle: new THREE.MeshStandardMaterial({
+      map: assets.textures.shingleColor,
+      normalMap: assets.textures.shingleNormal,
+      normalScale: new THREE.Vector2(1.3, 1.3),
+      roughness: 0.78,
+      metalness: 0.08,
     }),
     darkTimber: new THREE.MeshStandardMaterial({
       map: assets.textures.timberColor,
-      color: '#4f3320',
+      normalMap: assets.textures.timberNormal,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      color: '#462d1c',
       roughness: 0.9,
     }),
-    window: new THREE.MeshStandardMaterial({
+    // Glossy clearcoat glass over warm curtained interior glow (catches sky reflections!)
+    window: new THREE.MeshPhysicalMaterial({
       map: assets.textures.windowGlow,
       emissiveMap: assets.textures.windowGlow,
-      emissive: '#ffbe61',
-      emissiveIntensity: 2.35,
-      roughness: 0.22,
+      emissive: '#ffb654',
+      emissiveIntensity: 1.85,
+      roughness: 0.08,
+      metalness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      reflectivity: 0.95,
     }),
     roofTrim: new THREE.MeshStandardMaterial({
-      color: '#2b3d54',
-      roughness: 0.72,
+      color: '#253347',
+      roughness: 0.74,
     }),
     wreath: new THREE.MeshStandardMaterial({
-      color: '#1b4f2e',
+      map: assets.textures.pineNeedleColor,
+      normalMap: assets.textures.pineNeedleNormal,
+      color: '#215435',
       roughness: 0.9,
     }),
     redAccent: new THREE.MeshStandardMaterial({
-      color: '#c62834',
-      roughness: 0.6,
+      color: '#a8222d',
+      roughness: 0.65,
     }),
     glowSprite: new THREE.SpriteMaterial({
       map: assets.textures.softGlowSprite,
-      color: '#ffbe62',
+      color: '#ffba5c',
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.65,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
   };
 
-  // Frosted physical icicle material (batched across all chalets in 1 InstancedMesh)
   const icicleMat = new THREE.MeshPhysicalMaterial({
     color: '#c8ecff',
     roughness: 0.08,
@@ -646,7 +867,13 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
     opacity: 0.75,
   });
 
-  // 9 Stylized Fantasy Lapland Chalets framing the expanded 60m x 28m regulation rink square
+  const firewoodMat = new THREE.MeshStandardMaterial({
+    map: assets.textures.timberColor,
+    normalMap: assets.textures.timberNormal,
+    color: '#8f643e',
+    roughness: 0.92,
+  });
+
   const chalets: ChaletSpec[] = [
     {
       x: 19.5,
@@ -656,7 +883,7 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       depth: 6.8,
       wallHeight: 4.5,
       roofHeight: 4.1,
-      wallTint: '#9a6842',
+      wallTint: '#8a5d3b',
       hasSpire: true,
       hasChimney: true,
     },
@@ -668,7 +895,7 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       depth: 5.6,
       wallHeight: 3.5,
       roofHeight: 3.3,
-      wallTint: '#8e3834',
+      wallTint: '#7f322e',
       hasChimney: true,
     },
     {
@@ -679,7 +906,7 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       depth: 5.4,
       wallHeight: 3.3,
       roofHeight: 3.2,
-      wallTint: '#8a6244',
+      wallTint: '#7d593e',
       hasChimney: true,
     },
     {
@@ -690,7 +917,7 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       depth: 5.8,
       wallHeight: 3.6,
       roofHeight: 3.4,
-      wallTint: '#78563c',
+      wallTint: '#6c4d36',
       hasChimney: true,
     },
     {
@@ -701,7 +928,7 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       depth: 5.2,
       wallHeight: 3.2,
       roofHeight: 3.1,
-      wallTint: '#94433a',
+      wallTint: '#843b33',
       hasChimney: true,
     },
     {
@@ -712,7 +939,7 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       depth: 5.4,
       wallHeight: 3.2,
       roofHeight: 3.0,
-      wallTint: '#845a3d',
+      wallTint: '#765137',
       hasChimney: true,
     },
     {
@@ -723,7 +950,7 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       depth: 5.4,
       wallHeight: 3.3,
       roofHeight: 3.1,
-      wallTint: '#7f583d',
+      wallTint: '#724f37',
       hasChimney: true,
     },
     {
@@ -734,7 +961,7 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       depth: 5.4,
       wallHeight: 3.4,
       roofHeight: 3.2,
-      wallTint: '#8d6546',
+      wallTint: '#7e5a3e',
       hasChimney: true,
     },
     {
@@ -745,21 +972,21 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       depth: 5.6,
       wallHeight: 3.4,
       roofHeight: 3.2,
-      wallTint: '#913c36',
+      wallTint: '#823630',
       hasChimney: true,
     },
   ];
 
-  for (const spec of chalets) {
+  chalets.forEach((spec, idx) => {
     const groundY = getTerrainHeight(spec.x, spec.z);
     const worldMatrix = new THREE.Matrix4().compose(
-      new THREE.Vector3(spec.x, groundY - 0.12, spec.z),
+      new THREE.Vector3(spec.x, groundY - 0.14, spec.z),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(0, spec.rotY, 0)),
       new THREE.Vector3(1, 1, 1)
     );
 
-    const built = buildChalet(spec, worldMatrix, buckets, assets, sharedMats);
-    built.mesh.position.set(spec.x, groundY - 0.12, spec.z);
+    const built = buildChalet(spec, idx * 1.9 + 0.7, worldMatrix, buckets, assets, sharedMats);
+    built.mesh.position.set(spec.x, groundY - 0.14, spec.z);
     built.mesh.rotation.y = spec.rotY;
     built.mesh.updateMatrixWorld(true);
     group.add(built.mesh);
@@ -768,17 +995,29 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       chimneyTops.push(built.chimneyLocalTop.clone().applyMatrix4(worldMatrix));
     }
     lightAnchors.push(built.eaveLocalAnchor.clone().applyMatrix4(worldMatrix));
-  }
+  });
 
-  // Commit all batched chalet sub-elements in just 6 InstancedMesh draw calls (~630 meshes -> 6!)
+  // Commit all batched chalet sub-elements in just 7 InstancedMesh draw calls
   group.add(
     makeInstanced(new THREE.CylinderGeometry(0.14, 0.14, 1, 7), sharedMats.darkTimber, buckets.logs),
     makeInstanced(new THREE.ConeGeometry(0.045, 1, 5), icicleMat, buckets.icicles),
     makeInstanced(new THREE.BoxGeometry(1, 1, 1), sharedMats.darkTimber, buckets.winFrames),
     makeInstanced(new THREE.PlaneGeometry(1, 1), sharedMats.window, buckets.winPanes),
     makeInstanced(new THREE.BoxGeometry(1, 1, 1), sharedMats.darkTimber, buckets.winSills),
-    makeInstanced(new THREE.BoxGeometry(1, 1, 1), sharedMats.snow, buckets.winSillSnows)
+    makeInstanced(new THREE.BoxGeometry(1, 1, 1), sharedMats.snow, buckets.winSillSnows),
+    makeInstanced(new THREE.CylinderGeometry(1, 1, 1, 6), firewoodMat, buckets.firewood)
   );
+
+  // Authentic Lapland slanted split-rail wooden fences ("riukuaita") framing outer snowy paths
+  const fenceRuns: [THREE.Vector3, THREE.Vector3][] = [
+    [new THREE.Vector3(8.0, 0, 23.5), new THREE.Vector3(21.0, 0, 21.8)],
+    [new THREE.Vector3(-13.5, 0, 23.8), new THREE.Vector3(-6.8, 0, 24.4)],
+    [new THREE.Vector3(26.5, 0, -21.8), new THREE.Vector3(34.5, 0, -17.5)],
+    [new THREE.Vector3(-14.5, 0, -24.0), new THREE.Vector3(-9.0, 0, -24.5)],
+  ];
+  for (const [fA, fB] of fenceRuns) {
+    group.add(buildLaplandFenceSegment(fA, fB, sharedMats.darkTimber, sharedMats.snow));
+  }
 
   // Two Festive Market Stalls (Hot Glögi / Cocoa & Skate Rental)
   const awningTex = createAwningTexture();
@@ -800,9 +1039,9 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
 
   // Six Snow-Dusted Wooden Square Benches along the cobblestone walkways
   const ironBenchMat = new THREE.MeshStandardMaterial({
-    color: '#1e2734',
-    roughness: 0.48,
-    metalness: 0.72,
+    color: '#1c2430',
+    roughness: 0.34,
+    metalness: 0.85,
   });
   const benchPlacements: [number, number, number][] = [
     [-15.5, 17.6, Math.PI],
@@ -819,13 +1058,13 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
     group.add(bench);
   }
 
-  // Two Cheerful Snowmen welcoming visitors to the square
-  const sm1 = buildSnowman(sharedMats.snow);
+  // Two Hand-Packed Rough Snowmen with Birch Twig Arms
+  const sm1 = buildSnowman(sharedMats.snow, sharedMats.darkTimber);
   sm1.position.set(28.2, getTerrainHeight(28.2, 18.8), 18.8);
   sm1.rotation.y = -2.4;
   group.add(sm1);
 
-  const sm2 = buildSnowman(sharedMats.snow);
+  const sm2 = buildSnowman(sharedMats.snow, sharedMats.darkTimber);
   sm2.position.set(-29.2, getTerrainHeight(-29.2, -16.8), -16.8);
   sm2.rotation.y = 0.7;
   sm2.scale.setScalar(0.92);

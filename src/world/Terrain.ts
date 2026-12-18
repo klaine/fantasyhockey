@@ -4,38 +4,40 @@ import type { AssetFactory } from '../core/AssetFactory';
 
 /**
  * Elliptical distance normalized around the 60m x 28m regulation rink & village square:
- * - rNorm < 1.0 covers the flat 43m x 27m village core (rink + walkways + chalets)
+ * - rNorm < 1.0 covers the flat 43m x 27.5m village core (rink + walkways + chalets)
  */
 export function getSquareNormalizedRadius(x: number, z: number): number {
   return Math.hypot(x / 43.0, z / 27.5);
 }
 
 /**
- * Deterministic Lapland terrain heightfield:
- * - Level snow-packed elliptical basin across the village square
- * - Gentle snowbanks around the chalet perimeter
+ * Deterministic Lapland terrain heightfield with organic ridged snowdrifts and sweeping fells:
+ * - Level core under the 60m x 28m rink & immediate cobblestone walkways
+ * - Natural wind-carved snowdrifts around the square shoulder (replacing sphere mounds!)
  * - Sweeping rounded Lapland fells ("tunturi") rising smoothly out to 230m
  */
 export function getTerrainHeight(x: number, z: number): number {
   const norm = getSquareNormalizedRadius(x, z);
 
-  // Perfectly level core for the 60m x 28m hockey rink & immediate village square
-  if (norm < 0.92) {
+  // Perfectly level core for the 60m x 28m hockey rink & immediate walkways
+  if (norm < 0.86) {
     return 0;
   }
 
-  const innerT = THREE.MathUtils.smoothstep(norm, 0.92, 1.38);
-  const microUndulation =
-    (Math.sin(x * 0.11) * Math.cos(z * 0.1) * 0.4 +
-      Math.sin(x * 0.055 - z * 0.07) * 0.45) *
-    innerT;
+  // Organic wind-carved snowdrift shoulder around the square edge & behind cottages
+  const innerT = THREE.MathUtils.smoothstep(norm, 0.86, 1.32);
+  const driftRidge =
+    (Math.sin(x * 0.13 + Math.cos(z * 0.09) * 1.4) * 0.5 + 0.5) * 0.65 +
+    (Math.cos(x * 0.075 - z * 0.11) * 0.5 + 0.5) * 0.45;
+  const snowDrifts = driftRidge * innerT * 0.72;
 
   const dist = Math.hypot(x, z);
-  const outerT = THREE.MathUtils.smoothstep(norm, 1.25, 3.6);
+  const outerT = THREE.MathUtils.smoothstep(norm, 1.22, 3.55);
   const northRidgeBoost = THREE.MathUtils.smoothstep(-z, -25, 130) * 0.6 + 0.65;
   const fellShape =
-    (Math.sin(x * 0.025 + 0.6) * Math.cos(z * 0.022 - 0.4) * 0.5 + 0.5) * 19.0 +
-    (Math.cos(x * 0.044 - z * 0.036) * 0.5 + 0.5) * 8.0 +
+    (Math.sin(x * 0.025 + 0.6) * Math.cos(z * 0.022 - 0.4) * 0.5 + 0.5) * 19.5 +
+    (Math.cos(x * 0.044 - z * 0.036) * 0.5 + 0.5) * 8.2 +
+    (Math.sin(x * 0.09 + z * 0.08) * 0.5 + 0.5) * 1.8 +
     Math.max(0, dist - 82) * 0.18;
 
   // Keep a graceful valley pass opening toward south-east for the overview camera
@@ -44,15 +46,35 @@ export function getTerrainHeight(x: number, z: number): number {
     THREE.MathUtils.smoothstep(norm, 1.15, 2.4) *
     7.5;
 
-  return Math.max(0, microUndulation + outerT * fellShape * northRidgeBoost - passDip * 0.45);
+  return Math.max(0, snowDrifts + outerT * fellShape * northRidgeBoost - passDip * 0.45);
+}
+
+function createGraniteBoulderGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(1, 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const noise =
+      Math.sin(x * 3.1 + y * 2.4) * 0.16 +
+      Math.cos(y * 3.7 - z * 2.9) * 0.14 +
+      Math.sin(z * 4.2 + x * 1.9) * 0.1;
+    const scale = 1.0 + noise;
+    // Slightly flatten bottom so boulders look bedded naturally into the frozen ground
+    const yScaled = y < 0 ? y * scale * 0.62 : y * scale * 0.82;
+    pos.setXYZ(i, x * scale, yScaled, z * scale);
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 export function createTerrain(assets: AssetFactory): THREE.Group {
   const group = new THREE.Group();
 
-  // 1. Main Lapland snow terrain mesh (460m x 460m)
+  // 1. Main Lapland snow terrain mesh (460m x 460m, crisp vertex detail)
   const size = 460;
-  const segments = 160;
+  const segments = 190;
   const terrainGeo = new THREE.PlaneGeometry(size, size, segments, segments);
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -68,10 +90,11 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
 
     const norm = getSquareNormalizedRadius(x, z);
     const heightBlend = THREE.MathUtils.clamp(y / 24, 0, 1);
+    const microTint = Math.sin(x * 0.11) * Math.cos(z * 0.11) * 0.04;
     if (norm < 1.05) {
-      tmpColor.set('#dbe9f8');
+      tmpColor.set('#ddeaf7');
     } else {
-      tmpColor.set('#c4daf0').lerp(new THREE.Color('#eef6ff'), heightBlend * 0.72);
+      tmpColor.set('#cadcf0').lerp(new THREE.Color('#eef6ff'), heightBlend * 0.72 + microTint * 0.5);
     }
     colors[i * 3] = tmpColor.r;
     colors[i * 3 + 1] = tmpColor.g;
@@ -83,11 +106,12 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
 
   const snowMat = new THREE.MeshStandardMaterial({
     map: assets.textures.snowColor,
-    bumpMap: assets.textures.snowBump,
-    bumpScale: 0.24,
+    normalMap: assets.textures.snowNormal,
+    normalScale: new THREE.Vector2(0.38, 0.38),
+    roughnessMap: assets.textures.snowRoughness,
     vertexColors: true,
-    roughness: 0.72,
-    metalness: 0.04,
+    roughness: 0.78,
+    metalness: 0.03,
   });
 
   // View-dependent crystalline snow sparkle glints as the camera orbits
@@ -126,7 +150,7 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
         vec3 facetNormal = normalize(vec3((h1 - 0.5) * 1.4, 1.0, (h2 - 0.5) * 1.4));
         float align = max(dot(facetNormal, normalize(viewDirSnow + vec3(-0.35, 0.75, -0.35))), 0.0);
         float sparkle = step(0.965, h1) * smoothstep(0.986, 0.9985, align) * distFade;
-        gl_FragColor.rgb += vec3(0.85, 0.95, 1.0) * sparkle * 0.95;
+        gl_FragColor.rgb += vec3(0.85, 0.95, 1.0) * sparkle * 0.9;
         #include <dithering_fragment>`
       );
   };
@@ -135,16 +159,15 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
 
-  // 2. Expanded Village Square Cobblestone Apron with a clean cutout hole for the 60m x 28m rink
+  // 2. Organically Snow-Feathered Village Cobblestone Apron (zero hard geometric sticker edge!)
   const cobbleShape = new THREE.Shape();
-  const rx = 38.5;
-  const rz = 22.8;
+  const rx = 41.0;
+  const rz = 24.5;
   const segs = 64;
   for (let i = 0; i <= segs; i++) {
     const a = (i / segs) * Math.PI * 2;
-    const wobble = 1 + Math.sin(a * 5) * 0.025 + Math.cos(a * 3 + 1.1) * 0.022;
-    const px = Math.cos(a) * rx * wobble;
-    const py = Math.sin(a) * rz * wobble;
+    const px = Math.cos(a) * rx;
+    const py = Math.sin(a) * rz;
     if (i === 0) cobbleShape.moveTo(px, py);
     else cobbleShape.lineTo(px, py);
   }
@@ -170,60 +193,151 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
 
   const uv = cobbleGeo.attributes.uv;
   for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, uv.getX(i) * 0.032, uv.getY(i) * 0.045);
+    uv.setXY(i, uv.getX(i) * 0.036, uv.getY(i) * 0.05);
   }
 
   const cobbleMat = new THREE.MeshStandardMaterial({
     map: assets.textures.cobbleColor,
-    bumpMap: assets.textures.cobbleBump,
-    bumpScale: 0.14,
-    roughness: 0.85,
-    metalness: 0.05,
+    normalMap: assets.textures.cobbleNormal,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    roughnessMap: assets.textures.cobbleRoughness,
+    roughness: 0.78,
+    metalness: 0.08,
+    transparent: true,
+    depthWrite: false,
   });
 
+  // Noise-dithered organic snow feathering along outer plaza edges + frosty snow patches across cobbles
+  cobbleMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vCobbleWorldPos;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vCobbleWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vCobbleWorldPos;
+        float cobbleHash(vec2 p) {
+          p = fract(p * vec2(234.34, 435.345));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+        float cobbleNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(cobbleHash(i), cobbleHash(i + vec2(1.0, 0.0)), u.x),
+            mix(cobbleHash(i + vec2(0.0, 1.0)), cobbleHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float ellipDist = length(vec2(vCobbleWorldPos.x / 37.5, vCobbleWorldPos.z / 21.8));
+        float nBig = cobbleNoise(vCobbleWorldPos.xz * 0.18);
+        float nSmall = cobbleNoise(vCobbleWorldPos.xz * 0.85);
+        float snowCreep = smoothstep(0.68, 1.04, ellipDist + (nBig - 0.5) * 0.34 + (nSmall - 0.5) * 0.14);
+        // Subtle wind-blown snow patches even across the walkway stones
+        float snowPatch = smoothstep(0.58, 0.82, nBig * 0.72 + nSmall * 0.28) * 0.45;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.90, 0.97), max(snowCreep * 0.55, snowPatch));
+        diffuseColor.a *= (1.0 - snowCreep);`
+      );
+  };
+
   const cobbleMesh = new THREE.Mesh(cobbleGeo, cobbleMat);
-  cobbleMesh.position.y = 0.025;
+  cobbleMesh.position.y = 0.028;
   cobbleMesh.receiveShadow = true;
   group.add(cobbleMesh);
 
-  // 3. Sculpted snow drifts tucked safely outside the 60m x 28m rink & lampposts
-  const moundGeo = new THREE.SphereGeometry(1, 14, 10);
-  const moundMat = new THREE.MeshStandardMaterial({
-    color: '#e5f0fc',
-    map: assets.textures.snowColor,
-    bumpMap: assets.textures.snowBump,
-    bumpScale: 0.16,
-    roughness: 0.68,
-    metalness: 0.05,
+  // 3. Natural Frost-Dusted Granite Lapland Boulders embedded along snowbanks & fell edges
+  const boulderGeo = createGraniteBoulderGeometry();
+  const boulderMat = new THREE.MeshStandardMaterial({
+    map: assets.textures.stoneColor,
+    normalMap: assets.textures.stoneNormal,
+    normalScale: new THREE.Vector2(1.5, 1.5),
+    roughness: 0.88,
+    metalness: 0.06,
   });
 
-  const moundPlacements: [number, number, number, number, number][] = [
-    [-36.5, 9.5, 3.4, 0.68, 2.5],
-    [-36.8, -10.5, 3.2, 0.64, 2.4],
-    [36.8, -9.8, 3.5, 0.72, 2.6],
-    [36.4, 8.8, 3.2, 0.64, 2.4],
-    [-16.0, -19.8, 4.4, 0.66, 2.2],
-    [16.5, -19.8, 4.2, 0.68, 2.2],
-    [-21.5, 21.8, 4.5, 0.72, 2.6],
-    [22.5, 22.0, 4.4, 0.7, 2.5],
-    [0.0, 22.8, 4.8, 0.68, 2.4],
-    [-39.0, 0.5, 3.8, 0.82, 3.0],
-    [39.2, -0.8, 3.8, 0.8, 3.0],
+  // Top-down snow cap shader on granite boulders
+  boulderMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vBoulderNormal;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        #ifdef USE_INSTANCING
+          vBoulderNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+        #else
+          vBoulderNormal = normalize(mat3(modelMatrix) * objectNormal);
+        #endif`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vBoulderNormal;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float topSnow = smoothstep(0.45, 0.78, vBoulderNormal.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.91, 0.98), topSnow * 0.92);`
+      );
+  };
+
+  const boulderPlacements: [number, number, number, number, number][] = [
+    [-37.5, 10.5, 1.45, 0.95, 1.25],
+    [-39.2, 8.8, 0.9, 0.65, 0.85],
+    [37.2, 11.2, 1.35, 0.9, 1.15],
+    [39.0, 9.6, 0.82, 0.58, 0.78],
+    [-25.8, 20.6, 1.55, 1.0, 1.3],
+    [-23.6, 21.5, 0.92, 0.62, 0.88],
+    [22.4, 21.8, 1.42, 0.88, 1.22],
+    [24.4, 20.9, 0.85, 0.56, 0.82],
+    [-37.0, -13.2, 1.4, 0.95, 1.2],
+    [34.5, -18.5, 1.6, 1.05, 1.35],
+    [10.2, -23.5, 1.3, 0.82, 1.1],
+    [-14.5, -24.2, 1.45, 0.92, 1.25],
+    [-46.0, -24.0, 2.4, 1.65, 2.1],
+    [48.5, -26.0, 2.6, 1.8, 2.2],
+    [-52.0, 18.0, 2.3, 1.5, 1.9],
+    [54.0, -4.0, 2.5, 1.7, 2.0],
+    [-16.0, -48.0, 3.2, 2.1, 2.6],
+    [22.0, -56.0, 3.5, 2.2, 2.8],
+    [-44.0, -52.0, 2.9, 1.9, 2.4],
+    [45.0, -48.0, 3.1, 2.0, 2.5],
   ];
 
-  const moundInst = new THREE.InstancedMesh(moundGeo, moundMat, moundPlacements.length);
-  moundInst.receiveShadow = true;
-  moundInst.castShadow = true;
+  const boulderInst = new THREE.InstancedMesh(boulderGeo, boulderMat, boulderPlacements.length);
+  boulderInst.castShadow = true;
+  boulderInst.receiveShadow = true;
   const dummy = new THREE.Object3D();
-  moundPlacements.forEach(([x, z, sx, sy, sz], i) => {
-    dummy.position.set(x, getTerrainHeight(x, z) - sy * 0.18, z);
+  boulderPlacements.forEach(([x, z, sx, sy, sz], i) => {
+    dummy.position.set(x, getTerrainHeight(x, z) + sy * 0.2, z);
+    dummy.rotation.set((i % 3) * 0.12, i * 1.17, ((i + 1) % 3) * 0.09);
     dummy.scale.set(sx, sy, sz);
-    dummy.rotation.set(0, i * 0.7, 0);
     dummy.updateMatrix();
-    moundInst.setMatrixAt(i, dummy.matrix);
+    boulderInst.setMatrixAt(i, dummy.matrix);
   });
-  moundInst.instanceMatrix.needsUpdate = true;
-  group.add(moundInst);
+  boulderInst.instanceMatrix.needsUpdate = true;
+  group.add(boulderInst);
 
   return group;
 }

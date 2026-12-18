@@ -157,17 +157,21 @@ export function createDecorations(
   const animatedFlames: { flame: THREE.Mesh; halo: THREE.Sprite; seed: number }[] = [];
 
   const ironMat = new THREE.MeshStandardMaterial({
-    color: '#1e2734',
-    roughness: 0.48,
-    metalness: 0.76,
+    color: '#1b222e',
+    roughness: 0.34,
+    metalness: 0.86,
   });
   const snowMat = new THREE.MeshStandardMaterial({
-    color: '#eaf4ff',
-    roughness: 0.68,
+    color: '#e6f0fc',
+    map: assets.textures.snowColor,
+    normalMap: assets.textures.snowNormal,
+    roughness: 0.7,
   });
   const stoneMat = new THREE.MeshStandardMaterial({
     map: assets.textures.stoneColor,
-    roughness: 0.9,
+    normalMap: assets.textures.stoneNormal,
+    normalScale: new THREE.Vector2(1.3, 1.3),
+    roughness: 0.88,
   });
   const bulbMat = new THREE.MeshStandardMaterial({
     color: '#fff7dd',

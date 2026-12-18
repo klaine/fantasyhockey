@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { AssetFactory } from '../core/AssetFactory';
 import { getTerrainHeight } from './Terrain';
+import { applySpruceSnowAndWindShader, createShaggySpruceCrownGeometry } from './Forest';
 
 export interface ChristmasTreeSystem {
   group: THREE.Group;
@@ -12,104 +13,98 @@ export function createChristmasTree(assets: AssetFactory): ChristmasTreeSystem {
   const tx = -34.0;
   const tz = -17.5;
   group.position.set(tx, getTerrainHeight(tx, tz), tz);
-  group.scale.setScalar(1.22);
+  group.scale.setScalar(1.25);
 
-  // 1. Thick Spruce Trunk & Stone Ring Planter
+  const windUniform = { value: 0 };
+
+  // 1. Stone Ring Planter & Thick Bark Trunk
   const planter = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.15, 2.35, 0.55, 14),
+    new THREE.CylinderGeometry(2.2, 2.42, 0.58, 16),
     new THREE.MeshStandardMaterial({
       map: assets.textures.stoneColor,
-      bumpMap: assets.textures.stoneBump,
-      bumpScale: 0.14,
+      normalMap: assets.textures.stoneNormal,
+      normalScale: new THREE.Vector2(1.2, 1.2),
       roughness: 0.9,
     })
   );
-  planter.position.y = 0.275;
+  planter.position.y = 0.29;
   planter.castShadow = true;
   planter.receiveShadow = true;
   group.add(planter);
 
+  // Snow cap rim on the stone planter
+  const planterRim = new THREE.Mesh(
+    new THREE.TorusGeometry(2.22, 0.14, 8, 24),
+    new THREE.MeshStandardMaterial({
+      color: '#e5f0fc',
+      map: assets.textures.snowColor,
+      normalMap: assets.textures.snowNormal,
+      roughness: 0.68,
+    })
+  );
+  planterRim.rotation.x = Math.PI / 2;
+  planterRim.position.y = 0.6;
+  group.add(planterRim);
+
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.32, 0.52, 3.2, 10),
+    new THREE.CylinderGeometry(0.32, 0.54, 3.0, 10),
     new THREE.MeshStandardMaterial({
       map: assets.textures.timberColor,
+      normalMap: assets.textures.timberNormal,
       color: '#4c3220',
       roughness: 0.92,
     })
   );
-  trunk.position.y = 1.6;
+  trunk.position.y = 1.5;
   trunk.castShadow = true;
   group.add(trunk);
 
-  // 2. Seven Layered Lush Snow-Dusted Pine Bough Tiers
-  const foliageMat = new THREE.MeshStandardMaterial({
-    color: '#143c27',
-    roughness: 0.88,
+  // 2. Lush 9-Whorl Organic Shaggy Nordic Spruce Crown with Natural Top-Down Snow Dusting
+  const crownGeo = createShaggySpruceCrownGeometry(9, 9.8, 3.45);
+  const crownMat = new THREE.MeshStandardMaterial({
+    map: assets.textures.pineNeedleColor,
+    normalMap: assets.textures.pineNeedleNormal,
+    normalScale: new THREE.Vector2(1.2, 1.2),
+    vertexColors: true,
+    roughness: 0.86,
     metalness: 0.04,
   });
-  const snowTierMat = new THREE.MeshStandardMaterial({
-    color: '#e8f3ff',
-    map: assets.textures.snowColor,
-    roughness: 0.68,
-  });
+  applySpruceSnowAndWindShader(crownMat, windUniform, 0.52);
 
-  const tiers = [
-    { y: 2.35, r: 3.4, h: 2.6 },
-    { y: 3.75, r: 2.95, h: 2.45 },
-    { y: 5.1, r: 2.5, h: 2.3 },
-    { y: 6.35, r: 2.05, h: 2.15 },
-    { y: 7.5, r: 1.6, h: 1.95 },
-    { y: 8.55, r: 1.18, h: 1.75 },
-    { y: 9.5, r: 0.78, h: 1.55 },
-  ];
+  const crownMesh = new THREE.Mesh(crownGeo, crownMat);
+  crownMesh.castShadow = true;
+  crownMesh.receiveShadow = true;
+  group.add(crownMesh);
 
-  tiers.forEach((tier, idx) => {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(tier.r, tier.h, 11), foliageMat);
-    cone.position.y = tier.y;
-    cone.rotation.y = idx * 0.48;
-    cone.castShadow = true;
-    cone.receiveShadow = true;
-    group.add(cone);
-
-    // Sculpted snow cap draped over upper part of each bough tier
-    const snowCap = new THREE.Mesh(
-      new THREE.ConeGeometry(tier.r * 0.82, tier.h * 0.58, 11),
-      snowTierMat
-    );
-    snowCap.position.y = tier.y + tier.h * 0.24;
-    snowCap.rotation.y = idx * 0.48 + 0.14;
-    snowCap.receiveShadow = true;
-    group.add(snowCap);
-  });
-
-  // 3. Spiral Glowing Fairy Lights (InstancedMesh)
-  const bulbCount = 156;
-  const bulbGeo = new THREE.SphereGeometry(0.068, 7, 7);
+  // 3. Spiral Glowing Fairy Lights draped organically around the drooping boughs
+  const bulbCount = 180;
+  const bulbGeo = new THREE.SphereGeometry(0.062, 7, 7);
   const bulbMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     emissive: '#ffffff',
-    emissiveIntensity: 3.2,
+    emissiveIntensity: 3.1,
     roughness: 0.15,
   });
   const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, bulbCount);
 
   const bulbPalette = [
-    new THREE.Color('#ffca62'),
-    new THREE.Color('#ff8e42'),
-    new THREE.Color('#ffefad'),
-    new THREE.Color('#5ef2d6'),
-    new THREE.Color('#ff5a65'),
+    new THREE.Color('#ffd074'),
+    new THREE.Color('#ff9c4a'),
+    new THREE.Color('#fff2c4'),
+    new THREE.Color('#70f0d6'),
+    new THREE.Color('#ff6e72'),
   ];
   const dummy = new THREE.Object3D();
 
   for (let i = 0; i < bulbCount; i++) {
     const t = i / (bulbCount - 1);
-    const y = 1.45 + t * 8.6;
-    const radius = (1 - t * 0.92) * 3.32;
-    const angle = t * Math.PI * 15.5 + (i % 2) * 0.25;
+    const y = 1.4 + t * 9.0;
+    const radius = Math.pow(1 - t * 0.9, 0.92) * 3.38;
+    const angle = t * Math.PI * 16.5 + (i % 2) * 0.22;
+    const rJitter = 0.92 + Math.sin(angle * 6.0) * 0.1;
 
-    dummy.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
-    dummy.scale.setScalar(0.85 + (i % 3) * 0.16);
+    dummy.position.set(Math.cos(angle) * radius * rJitter, y, Math.sin(angle) * radius * rJitter);
+    dummy.scale.setScalar(0.82 + (i % 3) * 0.16);
     dummy.updateMatrix();
     bulbInst.setMatrixAt(i, dummy.matrix);
     bulbInst.setColorAt(i, bulbPalette[i % bulbPalette.length]);
@@ -118,29 +113,29 @@ export function createChristmasTree(assets: AssetFactory): ChristmasTreeSystem {
   if (bulbInst.instanceColor) bulbInst.instanceColor.needsUpdate = true;
   group.add(bulbInst);
 
-  // 4. Reflective Metallic Bauble Ornaments (InstancedMesh)
-  const baubleCount = 64;
-  const baubleGeo = new THREE.SphereGeometry(0.14, 10, 10);
+  // 4. Reflective Metallic Bauble Ornaments catching the new HDR environment map
+  const baubleCount = 72;
+  const baubleGeo = new THREE.SphereGeometry(0.135, 12, 12);
   const baubleMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
-    roughness: 0.22,
-    metalness: 0.85,
+    roughness: 0.14,
+    metalness: 0.92,
   });
   const baubleInst = new THREE.InstancedMesh(baubleGeo, baubleMat, baubleCount);
   const baubleColors = [
     new THREE.Color('#e0a63a'),
-    new THREE.Color('#c82834'),
-    new THREE.Color('#2ca889'),
+    new THREE.Color('#b82430'),
+    new THREE.Color('#248c74'),
     new THREE.Color('#d9e4f5'),
   ];
 
   for (let i = 0; i < baubleCount; i++) {
     const t = (i + 0.5) / baubleCount;
-    const y = 1.7 + t * 7.8;
-    const radius = (1 - t * 0.9) * 3.18;
-    const angle = i * 2.39996; // Golden angle distribution
+    const y = 1.7 + t * 8.1;
+    const radius = Math.pow(1 - t * 0.88, 0.92) * 3.16;
+    const angle = i * 2.39996;
     dummy.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
-    dummy.scale.setScalar(0.85 + (i % 4) * 0.12);
+    dummy.scale.setScalar(0.84 + (i % 4) * 0.11);
     dummy.updateMatrix();
     baubleInst.setMatrixAt(i, dummy.matrix);
     baubleInst.setColorAt(i, baubleColors[i % baubleColors.length]);
@@ -149,30 +144,30 @@ export function createChristmasTree(assets: AssetFactory): ChristmasTreeSystem {
   if (baubleInst.instanceColor) baubleInst.instanceColor.needsUpdate = true;
   group.add(baubleInst);
 
-  // 5. Radiant Fantasy Golden Star Topper
+  // 5. Radiant Sculpted Golden Star Topper
   const starGroup = new THREE.Group();
-  starGroup.position.y = 10.62;
+  starGroup.position.y = 10.95;
 
   const starMat = new THREE.MeshStandardMaterial({
-    color: '#fff6c7',
+    color: '#fff4c2',
     emissive: '#ffc94d',
-    emissiveIntensity: 3.8,
-    roughness: 0.15,
-    metalness: 0.4,
+    emissiveIntensity: 3.4,
+    roughness: 0.18,
+    metalness: 0.65,
   });
-  const starOctaA = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), starMat);
-  starOctaA.scale.set(0.55, 1.3, 0.55);
-  const starOctaB = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), starMat);
-  starOctaB.scale.set(1.3, 0.55, 0.55);
-  const starOctaC = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), starMat);
-  starOctaC.scale.set(0.55, 0.55, 1.3);
+  const starOctaA = new THREE.Mesh(new THREE.OctahedronGeometry(0.54, 0), starMat);
+  starOctaA.scale.set(0.45, 1.35, 0.45);
+  const starOctaB = new THREE.Mesh(new THREE.OctahedronGeometry(0.54, 0), starMat);
+  starOctaB.scale.set(1.35, 0.45, 0.45);
+  const starOctaC = new THREE.Mesh(new THREE.OctahedronGeometry(0.54, 0), starMat);
+  starOctaC.scale.set(0.45, 0.45, 1.35);
 
   const starHalo = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: assets.textures.softGlowSprite,
       color: '#ffd670',
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.85,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
@@ -182,13 +177,13 @@ export function createChristmasTree(assets: AssetFactory): ChristmasTreeSystem {
   starGroup.add(starOctaA, starOctaB, starOctaC, starHalo);
   group.add(starGroup);
 
-  // 6. Wrapped Christmas Gift Boxes around the Tree Planter
+  // 6. Wrapped Christmas Gift Boxes around the Stone Planter
   const gifts: [number, number, number, number, number, string, string][] = [
-    [2.3, 0.9, 0.8, 0.72, 0.8, '#b82532', '#f5c762'],
-    [1.6, 1.85, 0.65, 0.55, 0.75, '#1d6e58', '#f0e2c6'],
-    [2.6, -0.4, 0.72, 0.62, 0.68, '#285296', '#ffcb6b'],
-    [-2.1, 1.2, 0.85, 0.68, 0.72, '#c78c2e', '#9c202c'],
-    [0.4, 2.35, 0.92, 0.62, 0.7, '#9c2332', '#eef5ff'],
+    [2.35, 0.95, 0.78, 0.68, 0.78, '#9e202b', '#e5b852'],
+    [1.65, 1.9, 0.64, 0.52, 0.72, '#1a5c49', '#e8d8bc'],
+    [2.65, -0.4, 0.7, 0.6, 0.66, '#224680', '#f0be5b'],
+    [-2.15, 1.25, 0.82, 0.64, 0.7, '#b27b26', '#8c1d28'],
+    [0.4, 2.4, 0.88, 0.58, 0.68, '#8a1f2c', '#e6effa'],
   ];
 
   for (const [gx, gz, gw, gh, gd, boxCol, ribCol] of gifts) {
@@ -197,18 +192,18 @@ export function createChristmasTree(assets: AssetFactory): ChristmasTreeSystem {
     gift.rotation.y = gx * 0.8 + gz;
     const box = new THREE.Mesh(
       new THREE.BoxGeometry(gw, gh, gd),
-      new THREE.MeshStandardMaterial({ color: boxCol, roughness: 0.6 })
+      new THREE.MeshStandardMaterial({ color: boxCol, roughness: 0.68 })
     );
     box.castShadow = true;
     box.receiveShadow = true;
 
     const ribMat = new THREE.MeshStandardMaterial({
       color: ribCol,
-      roughness: 0.35,
-      metalness: 0.45,
+      roughness: 0.3,
+      metalness: 0.55,
     });
-    const rib1 = new THREE.Mesh(new THREE.BoxGeometry(gw + 0.03, gh + 0.03, 0.11), ribMat);
-    const rib2 = new THREE.Mesh(new THREE.BoxGeometry(0.11, gh + 0.03, gd + 0.03), ribMat);
+    const rib1 = new THREE.Mesh(new THREE.BoxGeometry(gw + 0.03, gh + 0.03, 0.1), ribMat);
+    const rib2 = new THREE.Mesh(new THREE.BoxGeometry(0.1, gh + 0.03, gd + 0.03), ribMat);
     gift.add(box, rib1, rib2);
     group.add(gift);
   }
@@ -216,8 +211,9 @@ export function createChristmasTree(assets: AssetFactory): ChristmasTreeSystem {
   return {
     group,
     update(elapsed: number) {
-      starGroup.rotation.y = elapsed * 0.45;
-      const pulse = 1 + Math.sin(elapsed * 2.2) * 0.08;
+      windUniform.value = elapsed * 0.65;
+      starGroup.rotation.y = elapsed * 0.42;
+      const pulse = 1 + Math.sin(elapsed * 2.2) * 0.07;
       starHalo.scale.set(3.8 * pulse, 3.8 * pulse, 1);
     },
   };

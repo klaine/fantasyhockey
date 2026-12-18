@@ -44,6 +44,8 @@ export class Engine {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#040814');
     this.scene.fog = new THREE.FogExp2('#081326', 0.0052);
+    this.scene.environment = this.buildArcticEnvironmentMap();
+    this.scene.environmentIntensity = 0.85;
 
     this.camera = new THREE.PerspectiveCamera(
       48,
@@ -81,6 +83,64 @@ export class Engine {
     // Auto-select Low quality when running on a CPU software rasterizer (SwiftShader / Basic Render Driver)
     this.setQuality(this.diagnostics.isSoftware ? 'low' : 'high');
     this.resize();
+  }
+
+  /**
+   * Generates a procedural Arctic HDR PMREM environment map (polar sky + aurora zenith + warm village horizon)
+   * so all PBR materials (ice, snow, metal, glass, damp stone) receive authentic image-based reflections.
+   */
+  private buildArcticEnvironmentMap(): THREE.Texture {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+
+    const envScene = new THREE.Scene();
+    const domeGeo = new THREE.SphereGeometry(50, 32, 20);
+    const domeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vec3 d = normalize(vDir);
+          float h = d.y;
+          vec3 ground = vec3(0.08, 0.13, 0.22);
+          vec3 horizon = vec3(0.18, 0.27, 0.44);
+          vec3 zenith = vec3(0.03, 0.06, 0.14);
+          vec3 col = h >= 0.0
+            ? mix(horizon, zenith, smoothstep(0.0, 0.75, h))
+            : mix(horizon, ground, smoothstep(0.0, -0.5, h));
+
+          // Aurora emerald-cyan reflection band in the northern sky
+          float north = smoothstep(-0.1, 0.9, -d.z);
+          float auroraBand = exp(-pow(h - 0.34, 2.0) * 18.0);
+          col += vec3(0.14, 0.72, 0.56) * north * auroraBand * 1.1;
+
+          // Subtle warm golden village glow ring near horizon
+          float warmRing = exp(-pow(h - 0.04, 2.0) * 45.0);
+          col += vec3(0.75, 0.45, 0.18) * warmRing * 0.65;
+
+          // Crisp moonlight specular key highlight
+          vec3 moonD = normalize(vec3(0.36, 0.37, -0.86));
+          float moonSpec = pow(max(dot(d, moonD), 0.0001), 42.0);
+          col += vec3(0.85, 0.92, 1.0) * moonSpec * 2.4;
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+
+    envScene.add(new THREE.Mesh(domeGeo, domeMat));
+    const rt = pmrem.fromScene(envScene, 0.035);
+    domeGeo.dispose();
+    domeMat.dispose();
+    pmrem.dispose();
+    return rt.texture;
   }
 
   private detectRendererDiagnostics(): RendererDiagnostics {

@@ -262,69 +262,124 @@ function buildHockeyStick(): THREE.Group {
   return stick;
 }
 
-function buildFloodlightTower(assets: AssetFactory): THREE.Group {
+function createVolumetricBeamMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+
+      void main() {
+        // Soft edge falloff so volumetric light cone never shows hard geometric cone sides
+        float fresnel = pow(max(abs(dot(vNormalView, vViewDir)), 0.0001), 1.9);
+        // Strongest near the lamp lens (vUv.y = 1), smoothly dissolving down onto the ice (vUv.y = 0)
+        float lengthFade = smoothstep(0.0, 0.85, vUv.y) * smoothstep(1.0, 0.9, vUv.y);
+        float alpha = fresnel * lengthFade * 0.11;
+        gl_FragColor = vec4(1.0, 0.82, 0.52, alpha);
+      }
+    `,
+  });
+}
+
+function buildFloodlightTower(
+  assets: AssetFactory,
+  beamMat: THREE.ShaderMaterial
+): THREE.Group {
   const tower = new THREE.Group();
 
   const poleMat = new THREE.MeshStandardMaterial({
     map: assets.textures.timberColor,
-    bumpMap: assets.textures.timberBump,
-    bumpScale: 0.08,
-    color: '#704b30',
+    normalMap: assets.textures.timberNormal,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughnessMap: assets.textures.timberRoughness,
+    color: '#6b4930',
     roughness: 0.86,
   });
   const ironMat = new THREE.MeshStandardMaterial({
-    color: '#222b38',
-    roughness: 0.45,
-    metalness: 0.75,
+    color: '#202834',
+    roughness: 0.36,
+    metalness: 0.85,
   });
   const bulbMat = new THREE.MeshStandardMaterial({
     color: '#fff5d6',
     emissive: '#ffbf63',
-    emissiveIntensity: 3.2,
+    emissiveIntensity: 3.1,
     roughness: 0.15,
   });
   const snowMat = new THREE.MeshStandardMaterial({
     color: '#eaf3ff',
+    map: assets.textures.snowColor,
+    normalMap: assets.textures.snowNormal,
     roughness: 0.72,
   });
 
   const plinth = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.36, 0.48, 0.6, 8),
+    new THREE.CylinderGeometry(0.36, 0.48, 0.65, 8),
     new THREE.MeshStandardMaterial({
       map: assets.textures.stoneColor,
+      normalMap: assets.textures.stoneNormal,
       roughness: 0.9,
     })
   );
-  plinth.position.y = 0.3;
+  plinth.position.y = 0.325;
   plinth.castShadow = true;
   plinth.receiveShadow = true;
   tower.add(plinth);
 
+  // Steel base collar + anchor flange
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.25, 10), ironMat);
+  collar.position.y = 0.72;
+  tower.add(collar);
+
   // Tall stadium-proportioned Nordic timber pole (9.6m tall for a 60m rink)
   const poleH = 9.6;
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.24, poleH, 10), poleMat);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.23, poleH, 10), poleMat);
   pole.position.y = poleH / 2 + 0.35;
   pole.castShadow = true;
   tower.add(pole);
 
-  // Crossbar, angled lamp hoods, lenses, and halos built facing local +Z so tower.lookAt() aims them cleanly onto the ice
-  const crossArm = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.22, 0.2), poleMat);
+  // Diagonal steel support struts bracing the crossbar
+  for (const dx of [-0.62, 0.62]) {
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.05, 6), ironMat);
+    strut.position.set(dx * 0.55, poleH - 0.48, 0.1);
+    strut.rotation.z = dx > 0 ? -0.62 : 0.62;
+    tower.add(strut);
+  }
+
+  // Crossbar, angled lamp hoods, lenses, halos & volumetric winter light shaft facing local +Z
+  const crossArm = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.2, 0.2), ironMat);
   crossArm.position.set(0, poleH - 0.1, 0.14);
   crossArm.castShadow = true;
   tower.add(crossArm);
 
-  const armSnow = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.1, 0.24), snowMat);
-  armSnow.position.set(0, poleH + 0.04, 0.14);
+  const armSnow = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.08, 0.22), snowMat);
+  armSnow.position.set(0, poleH + 0.03, 0.14);
   tower.add(armSnow);
 
-  for (const dx of [-0.62, 0.62]) {
+  for (const dx of [-0.64, 0.64]) {
     const housing = new THREE.Group();
     housing.position.set(dx, poleH - 0.22, 0.38);
-    // Positive X rotation tilts local +Z downward toward the ice surface
     housing.rotation.x = 0.54;
 
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.28, 0.42), ironMat);
-    const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.34), bulbMat);
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.26, 0.42), ironMat);
+    const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.32), bulbMat);
     lens.position.z = 0.215;
 
     const halo = new THREE.Sprite(
@@ -332,17 +387,27 @@ function buildFloodlightTower(assets: AssetFactory): THREE.Group {
         map: assets.textures.softGlowSprite,
         color: '#ffd285',
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.65,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     halo.position.set(0, -0.04, 0.4);
-    halo.scale.set(3.4, 3.4, 1);
+    halo.scale.set(3.0, 3.0, 1);
 
     housing.add(hood, lens, halo);
     tower.add(housing);
   }
+
+  // Soft volumetric light beam cone sweeping from the dual lamps down across the falling snow
+  const beamLen = 11.5;
+  const beamGeo = new THREE.ConeGeometry(4.4, beamLen, 20, 1, true);
+  beamGeo.translate(0, -beamLen / 2, 0);
+  beamGeo.rotateX(-Math.PI / 2); // cone tip at origin, opening along +Z
+  const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+  beamMesh.position.set(0, poleH - 0.25, 0.42);
+  beamMesh.rotation.x = 0.54;
+  tower.add(beamMesh);
 
   return tower;
 }
@@ -377,20 +442,20 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   baseIceMesh.receiveShadow = true;
   group.add(baseIceMesh);
 
-  // 2. Glossy Skate-Scratched Clearcoat Surface Ice Layer
+  // 2. Glossy Skate-Scratched Clearcoat Surface Ice Layer (with true normal map + HDR sky reflections)
   const topIceGeo = baseIceGeo.clone();
   const topIceMat = new THREE.MeshPhysicalMaterial({
     color: '#d8f0ff',
-    roughness: 0.22,
+    roughness: 0.18,
     roughnessMap: assets.textures.iceScratchRoughness,
-    bumpMap: assets.textures.iceScratchBump,
-    bumpScale: 0.025,
-    metalness: 0.06,
+    normalMap: assets.textures.iceScratchNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    metalness: 0.08,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.14,
-    reflectivity: 0.96,
+    clearcoatRoughness: 0.1,
+    reflectivity: 1.0,
     transparent: true,
-    opacity: 0.38,
+    opacity: 0.42,
     depthWrite: false,
   });
   const topIceMesh = new THREE.Mesh(topIceGeo, topIceMat);
@@ -411,8 +476,10 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   const innerWallGeo = buildExtrudedWallAlongPoints(innerPoints, 0.02, boardHeight, true, true);
   const innerBoardMat = new THREE.MeshStandardMaterial({
     map: assets.textures.boardWoodColor,
-    roughness: 0.48,
-    metalness: 0.05,
+    normalMap: assets.textures.boardWoodNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.42,
+    metalness: 0.06,
   });
   const innerWallMesh = new THREE.Mesh(innerWallGeo, innerBoardMat);
   innerWallMesh.castShadow = true;
@@ -422,8 +489,9 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   const outerWallGeo = buildExtrudedWallAlongPoints(outerPoints, 0.0, boardHeight, true, false);
   const outerBoardMat = new THREE.MeshStandardMaterial({
     map: assets.textures.timberColor,
-    bumpMap: assets.textures.timberBump,
-    bumpScale: 0.08,
+    normalMap: assets.textures.timberNormal,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughnessMap: assets.textures.timberRoughness,
     color: '#885d3c',
     roughness: 0.85,
   });
@@ -571,6 +639,7 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   group.add(eastGoal);
 
   // 7. Six Stadium-Spaced Timber Floodlight Towers along the North & South Rink Sides
+  const beamMat = createVolumetricBeamMaterial();
   const towerConfigs: { pos: [number, number]; aimX: number }[] = [
     { pos: [-21.5, -15.4], aimX: -17.5 },
     { pos: [0.0, -15.8], aimX: 0.0 },
@@ -580,7 +649,7 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
     { pos: [21.5, 15.4], aimX: 17.5 },
   ];
   for (const { pos: [tx, tz], aimX } of towerConfigs) {
-    const tower = buildFloodlightTower(assets);
+    const tower = buildFloodlightTower(assets, beamMat);
     tower.position.set(tx, 0, tz);
     // Aim local +Z directly inward toward each tower's zone on the ice
     tower.lookAt(aimX, 0, 0);
@@ -590,17 +659,18 @@ export function createHockeyRink(assets: AssetFactory): THREE.Group {
   // 8. Regulation-Scale Covered Wooden Player Benches + Rustic Scoreboard along North Rinkside
   const timberMat = new THREE.MeshStandardMaterial({
     map: assets.textures.timberColor,
-    bumpMap: assets.textures.timberBump,
-    bumpScale: 0.09,
+    normalMap: assets.textures.timberNormal,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughnessMap: assets.textures.timberRoughness,
     color: '#7a5234',
     roughness: 0.86,
   });
   const snowRoofMat = new THREE.MeshStandardMaterial({
     color: '#e8f3ff',
     map: assets.textures.snowColor,
-    bumpMap: assets.textures.snowBump,
-    bumpScale: 0.14,
-    roughness: 0.68,
+    normalMap: assets.textures.snowNormal,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    roughness: 0.74,
   });
 
   // Two 9.0m covered player benches flanking center ice on the north side

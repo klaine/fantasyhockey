@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import type { AssetFactory } from '../core/AssetFactory';
 import { getSquareNormalizedRadius, getTerrainHeight } from './Terrain';
 
+export interface ForestSystem {
+  group: THREE.Group;
+  update: (elapsed: number) => void;
+}
+
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -13,30 +18,184 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-export interface ForestSystem {
-  group: THREE.Group;
-  update: (elapsed: number) => void;
+/**
+ * Procedurally sculpts a multi-whorl, shaggy, drooping Lapland spruce crown into a single BufferGeometry:
+ * - 7 overlapping irregular branch whorls with 6-9 drooping bough lobes each
+ * - Jagged branch-tip hems so silhouettes read as organic evergreens rather than smooth cones
+ * - Baked vertex ambient occlusion (deep shadow core -> sunlit outer pine needles)
+ */
+export function createShaggySpruceCrownGeometry(whorlCount = 7, height = 7.4, baseRadius = 2.15): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  const radialSegs = 20;
+  const ringSegs = 4; // apex -> upper -> mid -> lower drooping hem -> tucked underside
+  let vertexOffset = 0;
+
+  const innerCol = new THREE.Color('#0c2117');
+  const outerCol = new THREE.Color('#27543b');
+  const tmpCol = new THREE.Color();
+
+  for (let w = 0; w < whorlCount; w++) {
+    const tW = w / (whorlCount - 1); // 0 bottom .. 1 top
+    const whorlBaseY = 1.05 + tW * (height - 1.35);
+    const whorlH = THREE.MathUtils.lerp(2.25, 1.45, tW);
+    const maxR = baseRadius * Math.pow(1 - tW * 0.86, 0.92);
+    const lobes = Math.max(5, Math.round(9 - tW * 3.5));
+    const seed = w * 2.37 + 0.65;
+
+    for (let j = 0; j <= ringSegs; j++) {
+      const v = j / ringSegs; // 0 = top peak of whorl, 0.75 = outer drooping tip, 1.0 = tucked underside
+      const isUnderside = j === ringSegs;
+      const rFactor = isUnderside ? 0.32 : Math.pow(v / 0.75, 0.95);
+      const yProfile = isUnderside
+        ? 0.08
+        : 1.0 - Math.pow(v / 0.75, 1.15) * 0.92;
+
+      for (let i = 0; i <= radialSegs; i++) {
+        const u = i / radialSegs;
+        const angle = u * Math.PI * 2;
+
+        // Organic branch lobe clustering + secondary twig raggedness
+        const lobeWave =
+          Math.sin(angle * lobes + seed) * 0.24 +
+          Math.cos(angle * (lobes * 2 - 1) - seed * 1.4) * 0.11 +
+          Math.sin(angle * 3.0 + seed * 0.5) * 0.08;
+
+        const r = maxR * rFactor * (1.0 + lobeWave * Math.min(1, rFactor * 1.25));
+
+        // Heavy Arctic snow bends outer branch tips gracefully downward
+        const droop = isUnderside
+          ? 0.0
+          : Math.pow(rFactor, 1.8) * (0.34 + 0.18 * Math.max(0, lobeWave));
+        const hemJitter = isUnderside
+          ? 0.0
+          : Math.sin(angle * (lobes * 2 + 1) + seed) * 0.09 * rFactor;
+
+        const px = Math.cos(angle) * r;
+        const pz = Math.sin(angle) * r;
+        const py = whorlBaseY + yProfile * whorlH - droop + hemJitter;
+
+        positions.push(px, py, pz);
+        uvs.push(u * 2.5, v * 1.4 + tW);
+
+        // Baked AO: dark shadowed underside & interior, brighter tips & upper canopy
+        const ao = isUnderside ? 0.18 : THREE.MathUtils.clamp(0.28 + rFactor * 0.52 + tW * 0.28, 0, 1);
+        tmpCol.copy(innerCol).lerp(outerCol, ao);
+        colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+      }
+    }
+
+    const rowStride = radialSegs + 1;
+    for (let j = 0; j < ringSegs; j++) {
+      for (let i = 0; i < radialSegs; i++) {
+        const a = vertexOffset + j * rowStride + i;
+        const b = a + 1;
+        const c = a + rowStride;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    vertexOffset += (ringSegs + 1) * rowStride;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
-function applyWindSway(mat: THREE.MeshStandardMaterial, timeUniform: { value: number }): void {
+/**
+ * Enhances a spruce foliage PBR material with:
+ * 1. Per-tree organic wind sway in the vertex shader
+ * 2. World-normal top-down snow accumulation in the fragment shader (snow clings naturally to shaggy bough tops!)
+ */
+export function applySpruceSnowAndWindShader(
+  mat: THREE.MeshStandardMaterial,
+  timeUniform: { value: number },
+  snowAmount = 0.62
+): void {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = timeUniform;
+    shader.uniforms.uSnowAmount = { value: snowAmount };
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
-        uniform float uWindTime;`
+        uniform float uWindTime;
+        varying vec3 vSpruceWorldPos;
+        varying vec3 vSpruceWorldNormal;`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+        float spruceHeightRatio = clamp((position.y - 1.0) / 7.5, 0.0, 1.0);
+        float spruceBend = spruceHeightRatio * spruceHeightRatio;
         #ifdef USE_INSTANCING
           float windPhase = instanceMatrix[3].x * 0.21 + instanceMatrix[3].z * 0.17;
-          float heightRatio = clamp((position.y - 1.1) / 6.5, 0.0, 1.0);
-          float bend = heightRatio * heightRatio;
-          transformed.x += sin(uWindTime * 1.15 + windPhase) * 0.22 * bend;
-          transformed.z += cos(uWindTime * 0.85 + windPhase * 1.3) * 0.14 * bend;
+        #else
+          float windPhase = 0.7;
+        #endif
+        transformed.x += sin(uWindTime * 1.12 + windPhase) * 0.22 * spruceBend;
+        transformed.z += cos(uWindTime * 0.84 + windPhase * 1.3) * 0.14 * spruceBend;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        #ifdef USE_INSTANCING
+          vSpruceWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+          vSpruceWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+        #else
+          vSpruceWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          vSpruceWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
         #endif`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uSnowAmount;
+        varying vec3 vSpruceWorldPos;
+        varying vec3 vSpruceWorldNormal;
+        float spruceHash(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+        float spruceNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(spruceHash(i), spruceHash(i + vec2(1.0, 0.0)), u.x),
+            mix(spruceHash(i + vec2(0.0, 1.0)), spruceHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float nSnow = spruceNoise(vSpruceWorldPos.xz * 1.35 + vSpruceWorldPos.y * 0.45);
+        float nFine = spruceNoise(vSpruceWorldPos.xz * 4.5 - vSpruceWorldPos.y * 1.2);
+        float upDot = vSpruceWorldNormal.y;
+        float snowThreshold = 1.0 - uSnowAmount;
+        float snowMask = smoothstep(snowThreshold - 0.16, snowThreshold + 0.22, upDot + (nSnow - 0.45) * 0.36 + (nFine - 0.5) * 0.14);
+        vec3 snowTint = mix(vec3(0.76, 0.85, 0.96), vec3(0.92, 0.96, 1.0), nFine);
+        diffuseColor.rgb = mix(diffuseColor.rgb, snowTint, snowMask * 0.92);`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float rSnowMask = smoothstep(0.32, 0.68, vSpruceWorldNormal.y);
+        roughnessFactor = mix(roughnessFactor, 0.62, rSnowMask * 0.7);`
       );
   };
 }
@@ -47,7 +206,16 @@ export function createForest(assets: AssetFactory): ForestSystem {
   const windTimeUniform = { value: 0 };
 
   // Collect valid tree placements in concentric Lapland forest rings outside the expanded 60m square
-  const trees: { x: number; y: number; z: number; scale: number; rotY: number; tiltX: number; tiltZ: number }[] = [];
+  const trees: {
+    x: number;
+    y: number;
+    z: number;
+    scale: number;
+    scaleY: number;
+    rotY: number;
+    tiltX: number;
+    tiltZ: number;
+  }[] = [];
   const targetCount = 420;
   let attempts = 0;
 
@@ -58,18 +226,15 @@ export function createForest(assets: AssetFactory): ForestSystem {
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
 
-    // Stay strictly outside the elliptical village square & chalet perimeter
-    if (getSquareNormalizedRadius(x, z) < 1.14) continue;
+    if (getSquareNormalizedRadius(x, z) < 1.16) continue;
+    // Keep immediate south-east overview camera corridor clear
+    if (x > 20 && x < 58 && z > 20 && z < 62) continue;
 
-    // Keep immediate south-east overview camera corridor airy and unobstructed
-    if (x > 20 && x < 56 && z > 20 && z < 60) continue;
-
-    // Minimum spacing between nearby trees
     let tooClose = false;
     for (let i = Math.max(0, trees.length - 55); i < trees.length; i++) {
       const dx = trees[i].x - x;
       const dz = trees[i].z - z;
-      if (dx * dx + dz * dz < 14.5) {
+      if (dx * dx + dz * dz < 15.0) {
         tooClose = true;
         break;
       }
@@ -77,106 +242,72 @@ export function createForest(assets: AssetFactory): ForestSystem {
     if (tooClose) continue;
 
     const y = getTerrainHeight(x, z);
-    const scale = 0.8 + rand() * 1.05;
+    const scale = 0.78 + rand() * 0.95;
     trees.push({
       x,
       y,
       z,
       scale,
+      scaleY: scale * (0.9 + rand() * 0.32),
       rotY: rand() * Math.PI * 2,
-      tiltX: (rand() - 0.5) * 0.07,
-      tiltZ: (rand() - 0.5) * 0.07,
+      tiltX: (rand() - 0.5) * 0.06,
+      tiltZ: (rand() - 0.5) * 0.06,
     });
   }
 
   const count = trees.length;
 
-  // Build all 300+ snow-laden Nordic spruce trees in only 5 InstancedMesh draw calls
-  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.28, 1.9, 6);
-  trunkGeo.translate(0, 0.95, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#3b2719', roughness: 0.95 });
+  // All 420 shaggy snow-laden Lapland spruce trees rendered in just 2 InstancedMesh draw calls!
+  const trunkGeo = new THREE.CylinderGeometry(0.14, 0.34, 2.5, 8);
+  trunkGeo.translate(0, 1.25, 0);
+  const trunkMat = new THREE.MeshStandardMaterial({
+    map: assets.textures.timberColor,
+    normalMap: assets.textures.timberNormal,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    color: '#4a3222',
+    roughness: 0.94,
+  });
 
-  const tier1Geo = new THREE.ConeGeometry(1.95, 3.1, 8);
-  tier1Geo.translate(0, 2.75, 0);
-  const tier2Geo = new THREE.ConeGeometry(1.52, 2.75, 8);
-  tier2Geo.translate(0, 4.55, 0);
-  const tier3Geo = new THREE.ConeGeometry(1.05, 2.35, 8);
-  tier3Geo.translate(0, 6.2, 0);
-
-  const foliageMat = new THREE.MeshStandardMaterial({
-    color: '#133524',
-    roughness: 0.9,
+  const crownGeo = createShaggySpruceCrownGeometry(7, 7.6, 2.25);
+  const crownMat = new THREE.MeshStandardMaterial({
+    map: assets.textures.pineNeedleColor,
+    normalMap: assets.textures.pineNeedleNormal,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    vertexColors: true,
+    roughness: 0.88,
     metalness: 0.03,
   });
-  applyWindSway(foliageMat, windTimeUniform);
-
-  // Combined sculpted snow cap silhouettes on upper boughs
-  const snowCap1Geo = new THREE.ConeGeometry(1.56, 1.65, 8);
-  snowCap1Geo.translate(0, 3.55, 0);
-  const snowCap2Geo = new THREE.ConeGeometry(1.22, 1.5, 8);
-  snowCap2Geo.translate(0, 5.25, 0);
-  const snowCap3Geo = new THREE.ConeGeometry(0.86, 1.4, 8);
-  snowCap3Geo.translate(0, 6.72, 0);
-
-  const snowMat = new THREE.MeshStandardMaterial({
-    color: '#dcebfa',
-    map: assets.textures.snowColor,
-    roughness: 0.72,
-  });
-  const swaySnowMat = snowMat.clone();
-  applyWindSway(swaySnowMat, windTimeUniform);
+  applySpruceSnowAndWindShader(crownMat, windTimeUniform, 0.64);
 
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
-  const t1Inst = new THREE.InstancedMesh(tier1Geo, foliageMat, count);
-  const t2Inst = new THREE.InstancedMesh(tier2Geo, foliageMat, count);
-  const t3Inst = new THREE.InstancedMesh(tier3Geo, foliageMat, count);
-  const s1Inst = new THREE.InstancedMesh(snowCap1Geo, swaySnowMat, count);
-  const s2Inst = new THREE.InstancedMesh(snowCap2Geo, swaySnowMat, count);
-  const s3Inst = new THREE.InstancedMesh(snowCap3Geo, swaySnowMat, count);
-
-  // Only closest inner-ring trees need shadow casting? InstancedMesh casts globally; enable on main cones
-  t1Inst.castShadow = true;
-  t1Inst.receiveShadow = true;
-  t2Inst.castShadow = true;
-  t2Inst.receiveShadow = true;
-  t3Inst.castShadow = true;
-  s1Inst.receiveShadow = true;
-  s2Inst.receiveShadow = true;
-  s3Inst.receiveShadow = true;
+  const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, count);
+  trunkInst.castShadow = true;
+  crownInst.castShadow = true;
+  crownInst.receiveShadow = true;
 
   const dummy = new THREE.Object3D();
   const pinePalette = [
-    new THREE.Color('#133725'),
-    new THREE.Color('#18422d'),
-    new THREE.Color('#0f2d20'),
-    new THREE.Color('#1b4934'),
+    new THREE.Color('#c8e2d2'),
+    new THREE.Color('#d6ece0'),
+    new THREE.Color('#b6d4c4'),
+    new THREE.Color('#e0f0e6'),
   ];
 
   trees.forEach((tr, i) => {
-    dummy.position.set(tr.x, tr.y - 0.15, tr.z);
+    dummy.position.set(tr.x, tr.y - 0.22, tr.z);
     dummy.rotation.set(tr.tiltX, tr.rotY, tr.tiltZ);
-    dummy.scale.set(tr.scale * (0.9 + (i % 3) * 0.08), tr.scale * (0.95 + (i % 5) * 0.06), tr.scale);
+    dummy.scale.set(tr.scale, tr.scaleY, tr.scale);
     dummy.updateMatrix();
 
     trunkInst.setMatrixAt(i, dummy.matrix);
-    t1Inst.setMatrixAt(i, dummy.matrix);
-    t2Inst.setMatrixAt(i, dummy.matrix);
-    t3Inst.setMatrixAt(i, dummy.matrix);
-    s1Inst.setMatrixAt(i, dummy.matrix);
-    s2Inst.setMatrixAt(i, dummy.matrix);
-    s3Inst.setMatrixAt(i, dummy.matrix);
-
-    const col = pinePalette[i % pinePalette.length];
-    t1Inst.setColorAt(i, col);
-    t2Inst.setColorAt(i, col);
-    t3Inst.setColorAt(i, col);
+    crownInst.setMatrixAt(i, dummy.matrix);
+    crownInst.setColorAt(i, pinePalette[i % pinePalette.length]);
   });
 
-  for (const inst of [trunkInst, t1Inst, t2Inst, t3Inst, s1Inst, s2Inst, s3Inst]) {
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    group.add(inst);
-  }
+  trunkInst.instanceMatrix.needsUpdate = true;
+  crownInst.instanceMatrix.needsUpdate = true;
+  if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+  group.add(trunkInst, crownInst);
 
   // Distant cozy silhouette hillside cabins perched on the snowy Lapland fells
   const distantCabins: [number, number, number][] = [
@@ -185,7 +316,16 @@ export function createForest(assets: AssetFactory): ForestSystem {
     [-116, -38, 1.15],
     [108, -58, -1.0],
   ];
-  const distWallMat = new THREE.MeshStandardMaterial({ color: '#3b261a', roughness: 0.92 });
+  const distWallMat = new THREE.MeshStandardMaterial({
+    map: assets.textures.timberColor,
+    color: '#3e291c',
+    roughness: 0.92,
+  });
+  const distSnowMat = new THREE.MeshStandardMaterial({
+    color: '#dcebfa',
+    map: assets.textures.snowColor,
+    roughness: 0.72,
+  });
   const distWinMat = new THREE.MeshStandardMaterial({
     color: '#ffe29c',
     emissive: '#ffad44',
@@ -201,7 +341,7 @@ export function createForest(assets: AssetFactory): ForestSystem {
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.4, 3.2), distWallMat);
     body.position.y = 1.2;
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 2.1, 4), snowMat);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 2.1, 4), distSnowMat);
     roof.rotation.y = Math.PI / 4;
     roof.position.y = 3.35;
     const win = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.85), distWinMat);

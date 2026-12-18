@@ -9,7 +9,6 @@ function createCanvas(width: number, height: number): [HTMLCanvasElement, Canvas
   return [canvas, ctx];
 }
 
-// Deterministic seeded PRNG for consistent crisp procedural textures
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -21,20 +20,76 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/**
+ * Generates a true tangent-space RGB Normal Map from a grayscale height canvas using a Sobel filter.
+ * Dramatically sharper and more realistic PBR surface micro-shading than bumpMap alone.
+ */
+function heightCanvasToNormalCanvas(heightCanvas: HTMLCanvasElement, strength = 2.6): HTMLCanvasElement {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const srcCtx = heightCanvas.getContext('2d')!;
+  const src = srcCtx.getImageData(0, 0, w, h).data;
+
+  const [outCanvas, outCtx] = createCanvas(w, h);
+  const outImg = outCtx.createImageData(w, h);
+  const dst = outImg.data;
+
+  const sample = (x: number, y: number): number => {
+    const wx = ((x % w) + w) % w;
+    const wy = ((y % h) + h) % h;
+    return src[(wy * w + wx) * 4] / 255.0;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const invLen = 1.0 / Math.hypot(dx, dy, dz);
+
+      const idx = (y * w + x) * 4;
+      dst[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+
+  outCtx.putImageData(outImg, 0, 0);
+  return outCanvas;
+}
+
 export interface TextureBundle {
   snowColor: THREE.CanvasTexture;
-  snowBump: THREE.CanvasTexture;
+  snowNormal: THREE.CanvasTexture;
+  snowRoughness: THREE.CanvasTexture;
   timberColor: THREE.CanvasTexture;
-  timberBump: THREE.CanvasTexture;
+  timberNormal: THREE.CanvasTexture;
+  timberRoughness: THREE.CanvasTexture;
+  shingleColor: THREE.CanvasTexture;
+  shingleNormal: THREE.CanvasTexture;
   stoneColor: THREE.CanvasTexture;
-  stoneBump: THREE.CanvasTexture;
+  stoneNormal: THREE.CanvasTexture;
   cobbleColor: THREE.CanvasTexture;
-  cobbleBump: THREE.CanvasTexture;
+  cobbleNormal: THREE.CanvasTexture;
+  cobbleRoughness: THREE.CanvasTexture;
+  pineNeedleColor: THREE.CanvasTexture;
+  pineNeedleNormal: THREE.CanvasTexture;
   windowGlow: THREE.CanvasTexture;
   rinkLinesColor: THREE.CanvasTexture;
   iceScratchRoughness: THREE.CanvasTexture;
-  iceScratchBump: THREE.CanvasTexture;
+  iceScratchNormal: THREE.CanvasTexture;
   boardWoodColor: THREE.CanvasTexture;
+  boardWoodNormal: THREE.CanvasTexture;
   softGlowSprite: THREE.CanvasTexture;
   snowflakeSprite: THREE.CanvasTexture;
 }
@@ -45,30 +100,46 @@ export class AssetFactory {
   constructor() {
     const snow = this.buildSnowTextures();
     const timber = this.buildTimberTextures();
+    const shingle = this.buildShingleTextures();
     const stone = this.buildStoneTextures();
     const cobble = this.buildCobbleTextures();
+    const pine = this.buildPineNeedleTextures();
     const iceScratches = this.buildIceScratchTextures();
+    const board = this.buildBoardWoodTextures();
 
     this.textures = {
       snowColor: snow.color,
-      snowBump: snow.bump,
+      snowNormal: snow.normal,
+      snowRoughness: snow.roughness,
       timberColor: timber.color,
-      timberBump: timber.bump,
+      timberNormal: timber.normal,
+      timberRoughness: timber.roughness,
+      shingleColor: shingle.color,
+      shingleNormal: shingle.normal,
       stoneColor: stone.color,
-      stoneBump: stone.bump,
+      stoneNormal: stone.normal,
       cobbleColor: cobble.color,
-      cobbleBump: cobble.bump,
+      cobbleNormal: cobble.normal,
+      cobbleRoughness: cobble.roughness,
+      pineNeedleColor: pine.color,
+      pineNeedleNormal: pine.normal,
       windowGlow: this.buildWindowGlowTexture(),
       rinkLinesColor: this.buildRinkLinesTexture(),
       iceScratchRoughness: iceScratches.roughness,
-      iceScratchBump: iceScratches.bump,
-      boardWoodColor: this.buildBoardWoodTexture(),
+      iceScratchNormal: iceScratches.normal,
+      boardWoodColor: board.color,
+      boardWoodNormal: board.normal,
       softGlowSprite: this.buildSoftGlowSprite(),
       snowflakeSprite: this.buildSnowflakeSprite(),
     };
   }
 
-  private configureRepeat(tex: THREE.CanvasTexture, rx: number, ry: number, srgb = true): THREE.CanvasTexture {
+  private configureRepeat(
+    tex: THREE.CanvasTexture,
+    rx: number,
+    ry: number,
+    srgb = true
+  ): THREE.CanvasTexture {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(rx, ry);
@@ -80,61 +151,93 @@ export class AssetFactory {
     return tex;
   }
 
-  private buildSnowTextures(): { color: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  private buildSnowTextures(): {
+    color: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+  } {
     const size = 512;
     const [cCanvas, cCtx] = createCanvas(size, size);
-    const [bCanvas, bCtx] = createCanvas(size, size);
+    const [hCanvas, hCtx] = createCanvas(size, size);
+    const [rCanvas, rCtx] = createCanvas(size, size);
     const rand = mulberry32(101);
 
-    // Subtle cool-white snow base
-    cCtx.fillStyle = '#dce8f7';
+    cCtx.fillStyle = '#dfe9f5';
     cCtx.fillRect(0, 0, size, size);
+    hCtx.fillStyle = '#808080';
+    hCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#c4c4c4';
+    rCtx.fillRect(0, 0, size, size);
 
-    bCtx.fillStyle = '#808080';
-    bCtx.fillRect(0, 0, size, size);
-
-    // Soft wind-drifted ripples
-    for (let i = 0; i < 95; i++) {
+    // Gentle, soft wind-swept powder snow swells (low contrast, velvety roll-off)
+    for (let i = 0; i < 85; i++) {
       const x = rand() * size;
       const y = rand() * size;
-      const r = 24 + rand() * 72;
-      const isLight = rand() > 0.45;
-      const gradC = cCtx.createRadialGradient(x, y, 2, x, y, r);
-      gradC.addColorStop(0, isLight ? 'rgba(248,252,255,0.22)' : 'rgba(170,198,230,0.16)');
-      gradC.addColorStop(1, 'rgba(220,232,247,0)');
-      cCtx.fillStyle = gradC;
-      cCtx.fillRect(x - r, y - r, r * 2, r * 2);
+      const rx = 44 + rand() * 96;
+      const ry = 22 + rand() * 48;
+      const isCrest = rand() > 0.48;
 
-      const gradB = bCtx.createRadialGradient(x, y, 2, x, y, r);
-      gradB.addColorStop(0, isLight ? 'rgba(205,205,205,0.28)' : 'rgba(65,65,65,0.28)');
-      gradB.addColorStop(1, 'rgba(128,128,128,0)');
-      bCtx.fillStyle = gradB;
-      bCtx.fillRect(x - r, y - r, r * 2, r * 2);
+      hCtx.save();
+      hCtx.translate(x, y);
+      hCtx.rotate(0.24 + (rand() - 0.5) * 0.35);
+      hCtx.scale(1, ry / rx);
+      const gradH = hCtx.createRadialGradient(0, 0, 4, 0, 0, rx);
+      gradH.addColorStop(0, isCrest ? 'rgba(164,164,164,0.16)' : 'rgba(96,96,96,0.14)');
+      gradH.addColorStop(1, 'rgba(128,128,128,0)');
+      hCtx.fillStyle = gradH;
+      hCtx.beginPath();
+      hCtx.arc(0, 0, rx, 0, Math.PI * 2);
+      hCtx.fill();
+      hCtx.restore();
+
+      cCtx.save();
+      cCtx.translate(x, y);
+      cCtx.rotate(0.24 + (rand() - 0.5) * 0.35);
+      cCtx.scale(1, ry / rx);
+      const gradC = cCtx.createRadialGradient(0, 0, 4, 0, 0, rx);
+      gradC.addColorStop(0, isCrest ? 'rgba(248,252,255,0.12)' : 'rgba(196,214,236,0.09)');
+      gradC.addColorStop(1, 'rgba(223,233,245,0)');
+      cCtx.fillStyle = gradC;
+      cCtx.beginPath();
+      cCtx.arc(0, 0, rx, 0, Math.PI * 2);
+      cCtx.fill();
+      cCtx.restore();
+
+      rCtx.fillStyle = isCrest ? 'rgba(145,145,145,0.1)' : 'rgba(218,218,218,0.1)';
+      rCtx.beginPath();
+      rCtx.ellipse(x, y, rx * 0.7, ry * 0.7, 0.24, 0, Math.PI * 2);
+      rCtx.fill();
     }
 
-    // Crisp micro-crystalline sparkles in snow grain
-    for (let i = 0; i < 4200; i++) {
+    // Very subtle micro-grain (softened so Sobel normal map stays plush rather than noisy)
+    for (let i = 0; i < 2400; i++) {
       const x = rand() * size;
       const y = rand() * size;
       const v = rand();
-      cCtx.fillStyle = v > 0.85 ? 'rgba(255,255,255,0.65)' : 'rgba(190,214,240,0.24)';
+      cCtx.fillStyle = v > 0.85 ? 'rgba(255,255,255,0.22)' : 'rgba(202,218,238,0.1)';
       cCtx.fillRect(x, y, 1.5, 1.5);
-
-      const bVal = Math.floor(105 + rand() * 55);
-      bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
-      bCtx.fillRect(x, y, 2, 2);
+      const hVal = Math.floor(122 + rand() * 12);
+      hCtx.fillStyle = `rgb(${hVal},${hVal},${hVal})`;
+      hCtx.fillRect(x, y, 2.0, 2.0);
     }
 
+    const nCanvas = heightCanvasToNormalCanvas(hCanvas, 1.05);
     return {
-      color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 22, 22, true),
-      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 22, 22, false),
+      color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 14, 14, true),
+      normal: this.configureRepeat(new THREE.CanvasTexture(nCanvas), 14, 14, false),
+      roughness: this.configureRepeat(new THREE.CanvasTexture(rCanvas), 14, 14, false),
     };
   }
 
-  private buildTimberTextures(): { color: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  private buildTimberTextures(): {
+    color: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+  } {
     const size = 512;
     const [cCanvas, cCtx] = createCanvas(size, size);
-    const [bCanvas, bCtx] = createCanvas(size, size);
+    const [hCanvas, hCtx] = createCanvas(size, size);
+    const [rCanvas, rCtx] = createCanvas(size, size);
     const rand = mulberry32(202);
 
     const logCount = 8;
@@ -142,73 +245,146 @@ export class AssetFactory {
 
     for (let row = 0; row < logCount; row++) {
       const y0 = row * logH;
-      const shadeShift = (rand() - 0.5) * 18;
+      const shade = (rand() - 0.5) * 22;
 
-      // Cylindrical log shading
       const gradC = cCtx.createLinearGradient(0, y0, 0, y0 + logH);
-      gradC.addColorStop(0.0, `rgb(${52 + shadeShift}, ${32 + shadeShift * 0.6}, ${20 + shadeShift * 0.4})`);
-      gradC.addColorStop(0.24, `rgb(${102 + shadeShift}, ${66 + shadeShift * 0.6}, ${40 + shadeShift * 0.4})`);
-      gradC.addColorStop(0.55, `rgb(${116 + shadeShift}, ${76 + shadeShift * 0.6}, ${46 + shadeShift * 0.4})`);
-      gradC.addColorStop(0.88, `rgb(${68 + shadeShift}, ${42 + shadeShift * 0.6}, ${25 + shadeShift * 0.4})`);
-      gradC.addColorStop(1.0, '#20130b');
+      gradC.addColorStop(0.0, '#180f09');
+      gradC.addColorStop(0.14, `rgb(${64 + shade}, ${42 + shade * 0.6}, ${26 + shade * 0.4})`);
+      gradC.addColorStop(0.42, `rgb(${98 + shade}, ${66 + shade * 0.6}, ${42 + shade * 0.4})`);
+      gradC.addColorStop(0.75, `rgb(${78 + shade}, ${52 + shade * 0.6}, ${32 + shade * 0.4})`);
+      gradC.addColorStop(0.94, `rgb(${38 + shade * 0.4}, ${24 + shade * 0.3}, ${15 + shade * 0.2})`);
+      gradC.addColorStop(1.0, '#110a06');
       cCtx.fillStyle = gradC;
       cCtx.fillRect(0, y0, size, logH);
 
-      const gradB = bCtx.createLinearGradient(0, y0, 0, y0 + logH);
-      gradB.addColorStop(0.0, '#181818');
-      gradB.addColorStop(0.22, '#c8c8c8');
-      gradB.addColorStop(0.5, '#f0f0f0');
-      gradB.addColorStop(0.82, '#9a9a9a');
-      gradB.addColorStop(1.0, '#101010');
-      bCtx.fillStyle = gradB;
-      bCtx.fillRect(0, y0, size, logH);
+      const gradH = hCtx.createLinearGradient(0, y0, 0, y0 + logH);
+      gradH.addColorStop(0.0, '#0a0a0a');
+      gradH.addColorStop(0.18, '#b5b5b5');
+      gradH.addColorStop(0.5, '#f2f2f2');
+      gradH.addColorStop(0.84, '#929292');
+      gradH.addColorStop(1.0, '#080808');
+      hCtx.fillStyle = gradH;
+      hCtx.fillRect(0, y0, size, logH);
 
-      // Wood grain streaks
-      for (let g = 0; g < 36; g++) {
-        const gy = y0 + 5 + rand() * (logH - 10);
-        cCtx.strokeStyle = rand() > 0.5 ? 'rgba(35,18,8,0.22)' : 'rgba(175,130,88,0.12)';
-        cCtx.lineWidth = 1 + rand() * 1.8;
+      rCtx.fillStyle = `rgb(${195 + Math.floor(rand() * 35)}, ${195 + Math.floor(rand() * 35)}, ${195 + Math.floor(rand() * 35)})`;
+      rCtx.fillRect(0, y0, size, logH);
+
+      // Deep weathered grain cracks & fibrous bark streaks
+      for (let g = 0; g < 55; g++) {
+        const gy = y0 + 4 + rand() * (logH - 8);
+        const darkCrack = rand() > 0.35;
+        cCtx.strokeStyle = darkCrack ? 'rgba(22,12,6,0.34)' : 'rgba(155,118,84,0.16)';
+        cCtx.lineWidth = 0.8 + rand() * 1.8;
         cCtx.beginPath();
         cCtx.moveTo(0, gy);
         cCtx.bezierCurveTo(
-          size * 0.33,
-          gy + (rand() - 0.5) * 6,
-          size * 0.66,
-          gy + (rand() - 0.5) * 6,
+          size * 0.3,
+          gy + (rand() - 0.5) * 7,
+          size * 0.7,
+          gy + (rand() - 0.5) * 7,
           size,
           gy
         );
         cCtx.stroke();
 
-        bCtx.strokeStyle = 'rgba(70,70,70,0.22)';
-        bCtx.lineWidth = 1;
-        bCtx.beginPath();
-        bCtx.moveTo(0, gy);
-        bCtx.lineTo(size, gy);
-        bCtx.stroke();
+        hCtx.strokeStyle = darkCrack ? 'rgba(30,30,30,0.45)' : 'rgba(220,220,220,0.22)';
+        hCtx.lineWidth = 1.0;
+        hCtx.beginPath();
+        hCtx.moveTo(0, gy);
+        hCtx.lineTo(size, gy);
+        hCtx.stroke();
       }
 
-      // Frosty chinking highlight in log seam
-      cCtx.fillStyle = 'rgba(205, 224, 245, 0.28)';
-      cCtx.fillRect(0, y0 + logH - 3, size, 2.5);
+      // Wood knots
+      for (let k = 0; k < 3; k++) {
+        const kx = rand() * size;
+        const ky = y0 + 12 + rand() * (logH - 24);
+        cCtx.fillStyle = 'rgba(26,14,7,0.55)';
+        cCtx.beginPath();
+        cCtx.ellipse(kx, ky, 7 + rand() * 8, 3.5 + rand() * 3, 0, 0, Math.PI * 2);
+        cCtx.fill();
+        hCtx.fillStyle = 'rgba(45,45,45,0.6)';
+        hCtx.beginPath();
+        hCtx.ellipse(kx, ky, 7, 3.5, 0, 0, Math.PI * 2);
+        hCtx.fill();
+      }
+
+      // Frosted moss/snow chinking in the log joint
+      cCtx.fillStyle = 'rgba(195, 214, 236, 0.32)';
+      cCtx.fillRect(0, y0 + logH - 4, size, 3);
+      rCtx.fillStyle = '#888888';
+      rCtx.fillRect(0, y0 + logH - 4, size, 3);
     }
 
+    const nCanvas = heightCanvasToNormalCanvas(hCanvas, 3.6);
     return {
       color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 2, 1.5, true),
-      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 2, 1.5, false),
+      normal: this.configureRepeat(new THREE.CanvasTexture(nCanvas), 2, 1.5, false),
+      roughness: this.configureRepeat(new THREE.CanvasTexture(rCanvas), 2, 1.5, false),
     };
   }
 
-  private buildStoneTextures(): { color: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  private buildShingleTextures(): { color: THREE.CanvasTexture; normal: THREE.CanvasTexture } {
     const size = 512;
     const [cCanvas, cCtx] = createCanvas(size, size);
-    const [bCanvas, bCtx] = createCanvas(size, size);
+    const [hCanvas, hCtx] = createCanvas(size, size);
+    const rand = mulberry32(252);
+
+    cCtx.fillStyle = '#1e2430';
+    cCtx.fillRect(0, 0, size, size);
+    hCtx.fillStyle = '#202020';
+    hCtx.fillRect(0, 0, size, size);
+
+    const rows = 12;
+    const cols = 10;
+    const rh = size / rows;
+    const cw = size / cols;
+
+    for (let r = 0; r < rows; r++) {
+      const offset = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const x = c * cw + offset;
+        const y = r * rh;
+        const lum = 36 + Math.floor(rand() * 24);
+        const gradC = cCtx.createLinearGradient(0, y, 0, y + rh);
+        gradC.addColorStop(0, `rgb(${lum - 8}, ${lum - 4}, ${lum + 6})`);
+        gradC.addColorStop(0.8, `rgb(${lum + 6}, ${lum + 10}, ${lum + 18})`);
+        gradC.addColorStop(1, '#11151d');
+        cCtx.fillStyle = gradC;
+        cCtx.fillRect(x + 2, y + 1, cw - 3, rh - 2);
+
+        const gradH = hCtx.createLinearGradient(0, y, 0, y + rh);
+        gradH.addColorStop(0, '#555555');
+        gradH.addColorStop(0.85, '#e2e2e2');
+        gradH.addColorStop(1, '#181818');
+        hCtx.fillStyle = gradH;
+        hCtx.fillRect(x + 2, y + 1, cw - 3, rh - 2);
+
+        // Subtle frost dusting on shingle bottom edge
+        if (rand() > 0.45) {
+          cCtx.fillStyle = `rgba(205, 224, 245, ${0.08 + rand() * 0.16})`;
+          cCtx.fillRect(x + 3, y + rh - 7, cw - 5, 4);
+        }
+      }
+    }
+
+    const nCanvas = heightCanvasToNormalCanvas(hCanvas, 3.2);
+    return {
+      color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 3, 2, true),
+      normal: this.configureRepeat(new THREE.CanvasTexture(nCanvas), 3, 2, false),
+    };
+  }
+
+  private buildStoneTextures(): { color: THREE.CanvasTexture; normal: THREE.CanvasTexture } {
+    const size = 512;
+    const [cCanvas, cCtx] = createCanvas(size, size);
+    const [hCanvas, hCtx] = createCanvas(size, size);
     const rand = mulberry32(303);
 
-    cCtx.fillStyle = '#394558';
+    cCtx.fillStyle = '#2c3544';
     cCtx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#242424';
-    bCtx.fillRect(0, 0, size, size);
+    hCtx.fillStyle = '#181818';
+    hCtx.fillRect(0, 0, size, size);
 
     const rows = 9;
     const rowH = size / rows;
@@ -216,49 +392,67 @@ export class AssetFactory {
       let x = -rand() * 24;
       const y = r * rowH;
       while (x < size) {
-        const w = 44 + rand() * 54;
+        const w = 42 + rand() * 56;
         const h = rowH - 5;
-        const lum = 72 + Math.floor(rand() * 44);
-        const blueTint = Math.floor(rand() * 18);
-        cCtx.fillStyle = `rgb(${lum}, ${lum + 5}, ${lum + 14 + blueTint})`;
-        bCtx.fillStyle = `rgb(${150 + Math.floor(rand() * 75)}, ${150 + Math.floor(rand() * 75)}, ${150 + Math.floor(rand() * 75)})`;
+        const lum = 62 + Math.floor(rand() * 44);
+        const warmShift = Math.floor((rand() - 0.5) * 14);
+        cCtx.fillStyle = `rgb(${lum + warmShift}, ${lum + 4}, ${lum + 14})`;
+        hCtx.fillStyle = `rgb(${155 + Math.floor(rand() * 80)}, ${155 + Math.floor(rand() * 80)}, ${155 + Math.floor(rand() * 80)})`;
 
         cCtx.beginPath();
-        cCtx.roundRect(x + 3, y + 3, w - 6, h - 2, 7);
+        cCtx.roundRect(x + 3, y + 3, w - 6, h - 2, 8);
         cCtx.fill();
 
-        bCtx.beginPath();
-        bCtx.roundRect(x + 3, y + 3, w - 6, h - 2, 7);
-        bCtx.fill();
+        hCtx.beginPath();
+        hCtx.roundRect(x + 3, y + 3, w - 6, h - 2, 8);
+        hCtx.fill();
 
-        // Frost highlight on top edge of stone
-        cCtx.fillStyle = 'rgba(215, 232, 250, 0.25)';
-        cCtx.fillRect(x + 8, y + 4, w - 16, 3);
+        // Mineral speckles inside stone
+        for (let s = 0; s < 14; s++) {
+          const sx = x + 6 + rand() * Math.max(4, w - 12);
+          const sy = y + 6 + rand() * Math.max(4, h - 10);
+          cCtx.fillStyle = rand() > 0.5 ? 'rgba(20,24,32,0.28)' : 'rgba(205,220,238,0.18)';
+          cCtx.fillRect(sx, sy, 3, 2);
+          hCtx.fillStyle = rand() > 0.5 ? 'rgba(60,60,60,0.35)' : 'rgba(235,235,235,0.25)';
+          hCtx.fillRect(sx, sy, 3, 2);
+        }
+
+        // Frost rim on upper stone edge
+        cCtx.fillStyle = 'rgba(215, 232, 250, 0.24)';
+        cCtx.fillRect(x + 8, y + 4, Math.max(4, w - 16), 3);
 
         x += w;
       }
     }
 
+    const nCanvas = heightCanvasToNormalCanvas(hCanvas, 4.0);
     return {
       color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 2, 2, true),
-      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 2, 2, false),
+      normal: this.configureRepeat(new THREE.CanvasTexture(nCanvas), 2, 2, false),
     };
   }
 
-  private buildCobbleTextures(): { color: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  private buildCobbleTextures(): {
+    color: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+  } {
     const size = 512;
     const [cCanvas, cCtx] = createCanvas(size, size);
-    const [bCanvas, bCtx] = createCanvas(size, size);
+    const [hCanvas, hCtx] = createCanvas(size, size);
+    const [rCanvas, rCtx] = createCanvas(size, size);
     const rand = mulberry32(404);
 
-    // Snow-filled mortar between cobblestones
-    cCtx.fillStyle = '#c8dbf0';
+    // Packed snowy frost mortar in crevices
+    cCtx.fillStyle = '#adc2d8';
     cCtx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#404040';
-    bCtx.fillRect(0, 0, size, size);
+    hCtx.fillStyle = '#282828';
+    hCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#dcdcdc';
+    rCtx.fillRect(0, 0, size, size);
 
-    const rows = 10;
-    const cols = 10;
+    const rows = 11;
+    const cols = 11;
     const cellW = size / cols;
     const cellH = size / rows;
 
@@ -267,26 +461,80 @@ export class AssetFactory {
         const offsetX = (r % 2) * (cellW * 0.5);
         const cx = (c * cellW + offsetX) % size;
         const cy = r * cellH;
-        const w = cellW * (0.76 + rand() * 0.12);
+        const w = cellW * (0.76 + rand() * 0.14);
         const h = cellH * (0.72 + rand() * 0.14);
-        const tone = 72 + Math.floor(rand() * 34);
+        const tone = 56 + Math.floor(rand() * 38);
+        const hue = Math.floor((rand() - 0.5) * 10);
 
-        cCtx.fillStyle = `rgb(${tone}, ${tone + 6}, ${tone + 18})`;
+        cCtx.fillStyle = `rgb(${tone + hue}, ${tone + 5}, ${tone + 15})`;
         cCtx.beginPath();
-        cCtx.roundRect(cx + 4, cy + 4, w, h, 8);
+        cCtx.roundRect(cx + 3, cy + 3, w, h, 8);
         cCtx.fill();
 
-        const bTone = 170 + Math.floor(rand() * 65);
-        bCtx.fillStyle = `rgb(${bTone}, ${bTone}, ${bTone})`;
-        bCtx.beginPath();
-        bCtx.roundRect(cx + 4, cy + 4, w, h, 8);
-        bCtx.fill();
+        const hTone = 175 + Math.floor(rand() * 70);
+        hCtx.fillStyle = `rgb(${hTone}, ${hTone}, ${hTone})`;
+        hCtx.beginPath();
+        hCtx.roundRect(cx + 3, cy + 3, w, h, 8);
+        hCtx.fill();
+
+        // Damp/icy cobble tops catch realistic moonlight & warm lantern reflections!
+        const rTone = 85 + Math.floor(rand() * 75);
+        rCtx.fillStyle = `rgb(${rTone}, ${rTone}, ${rTone})`;
+        rCtx.beginPath();
+        rCtx.roundRect(cx + 4, cy + 4, w - 2, h - 2, 7);
+        rCtx.fill();
       }
     }
 
+    const nCanvas = heightCanvasToNormalCanvas(hCanvas, 3.8);
     return {
-      color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 12, 8, true),
-      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 12, 8, false),
+      color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 14, 10, true),
+      normal: this.configureRepeat(new THREE.CanvasTexture(nCanvas), 14, 10, false),
+      roughness: this.configureRepeat(new THREE.CanvasTexture(rCanvas), 14, 10, false),
+    };
+  }
+
+  private buildPineNeedleTextures(): { color: THREE.CanvasTexture; normal: THREE.CanvasTexture } {
+    const size = 256;
+    const [cCanvas, cCtx] = createCanvas(size, size);
+    const [hCanvas, hCtx] = createCanvas(size, size);
+    const rand = mulberry32(616);
+
+    cCtx.fillStyle = '#0e2418';
+    cCtx.fillRect(0, 0, size, size);
+    hCtx.fillStyle = '#404040';
+    hCtx.fillRect(0, 0, size, size);
+
+    // Dense overlapping pine needle clusters & drooping twig fans
+    for (let i = 0; i < 620; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const len = 10 + rand() * 18;
+      const ang = Math.PI * 0.5 + (rand() - 0.5) * 1.15;
+      const g = 34 + Math.floor(rand() * 44);
+      const b = 24 + Math.floor(rand() * 24);
+      const r = 14 + Math.floor(rand() * 18);
+
+      cCtx.strokeStyle = `rgb(${r}, ${g}, ${b})`;
+      cCtx.lineWidth = 1.6 + rand() * 1.6;
+      cCtx.beginPath();
+      cCtx.moveTo(x, y);
+      cCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      cCtx.stroke();
+
+      const hv = 110 + Math.floor(rand() * 135);
+      hCtx.strokeStyle = `rgb(${hv}, ${hv}, ${hv})`;
+      hCtx.lineWidth = 1.8;
+      hCtx.beginPath();
+      hCtx.moveTo(x, y);
+      hCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      hCtx.stroke();
+    }
+
+    const nCanvas = heightCanvasToNormalCanvas(hCanvas, 3.2);
+    return {
+      color: this.configureRepeat(new THREE.CanvasTexture(cCanvas), 3, 2, true),
+      normal: this.configureRepeat(new THREE.CanvasTexture(nCanvas), 3, 2, false),
     };
   }
 
@@ -294,35 +542,56 @@ export class AssetFactory {
     const size = 256;
     const [canvas, ctx] = createCanvas(size, size);
 
-    // Warm golden hearth interior gradient
+    // Richer, moody warm cottage interior (less flat neon yellow, more cozy room depth + curtains)
     const grad = ctx.createRadialGradient(
       size * 0.5,
-      size * 0.58,
-      14,
+      size * 0.65,
+      12,
       size * 0.5,
-      size * 0.5,
-      size * 0.68
+      size * 0.52,
+      size * 0.72
     );
-    grad.addColorStop(0, '#fff4cf');
-    grad.addColorStop(0.45, '#ffbe59');
-    grad.addColorStop(0.82, '#e37e26');
-    grad.addColorStop(1, '#7c3412');
+    grad.addColorStop(0, '#ffefc4');
+    grad.addColorStop(0.38, '#f0a647');
+    grad.addColorStop(0.76, '#a95119');
+    grad.addColorStop(1, '#3d1909');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
-    // Soft frost corners inside panes
-    ctx.fillStyle = 'rgba(195, 228, 255, 0.2)';
-    ctx.fillRect(0, 0, size, 18);
-    ctx.fillRect(0, size - 22, size, 22);
+    // Subtle interior curtain & ceiling beam silhouettes for believable depth
+    ctx.fillStyle = 'rgba(42, 16, 8, 0.45)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(54, 0);
+    ctx.quadraticCurveTo(38, size * 0.48, 22, size);
+    ctx.lineTo(0, size);
+    ctx.closePath();
+    ctx.fill();
 
-    // Timber window mullions (2x2 leaded panes)
-    ctx.fillStyle = '#2b190f';
-    ctx.fillRect(0, 0, size, 14);
-    ctx.fillRect(0, size - 14, size, 14);
-    ctx.fillRect(0, 0, 14, size);
-    ctx.fillRect(size - 14, 0, 14, size);
-    ctx.fillRect(size * 0.5 - 6, 0, 12, size);
-    ctx.fillRect(0, size * 0.5 - 6, size, 12);
+    ctx.beginPath();
+    ctx.moveTo(size, 0);
+    ctx.lineTo(size - 54, 0);
+    ctx.quadraticCurveTo(size - 38, size * 0.48, size - 22, size);
+    ctx.lineTo(size, size);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle frosted condensation near the lower corners of each pane
+    const frostGrad = ctx.createLinearGradient(0, size * 0.78, 0, size);
+    frostGrad.addColorStop(0, 'rgba(185, 215, 245, 0)');
+    frostGrad.addColorStop(1, 'rgba(185, 215, 245, 0.34)');
+    ctx.fillStyle = frostGrad;
+    ctx.fillRect(0, size * 0.78, size, size * 0.22);
+
+    // Timber window mullions (2x3 Nordic leaded panes)
+    ctx.fillStyle = '#22140c';
+    ctx.fillRect(0, 0, size, 12);
+    ctx.fillRect(0, size - 12, size, 12);
+    ctx.fillRect(0, 0, 12, size);
+    ctx.fillRect(size - 12, 0, 12, size);
+    ctx.fillRect(size * 0.5 - 5, 0, 10, size);
+    ctx.fillRect(0, size * 0.36 - 4, size, 8);
+    ctx.fillRect(0, size * 0.68 - 4, size, 8);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -349,7 +618,6 @@ export class AssetFactory {
       creaseRadius,
     } = RINK_DIMENSIONS;
 
-    // Exact meter-to-pixel conversion (accounts for 60m x 28m mapped onto 2048 x 1024)
     const sx = W / L;
     const sz = H / RW;
     const toPxX = (mx: number) => (mx + L / 2) * sx;
@@ -360,38 +628,35 @@ export class AssetFactory {
       ctx.ellipse(toPxX(mx), toPxZ(mz), rMeters * sx, rMeters * sz, 0, 0, Math.PI * 2);
     };
 
-    // Cool translucent frozen ice under-base
     const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.5, 80, W * 0.5, H * 0.5, W * 0.62);
-    bgGrad.addColorStop(0, '#ddeef9');
-    bgGrad.addColorStop(0.7, '#cfe4f4');
-    bgGrad.addColorStop(1, '#bed6ea');
+    bgGrad.addColorStop(0, '#dae9f5');
+    bgGrad.addColorStop(0.7, '#c8dfef');
+    bgGrad.addColorStop(1, '#b6cfe4');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
-    // Organic frozen ice cloudiness layers beneath paint
-    for (let i = 0; i < 140; i++) {
+    // Organic frozen ice depth cloudiness & Zamboni-pass subtle lanes
+    for (let i = 0; i < 160; i++) {
       const x = rand() * W;
       const y = rand() * H;
-      const r = 45 + rand() * 140;
+      const r = 45 + rand() * 145;
       const g = ctx.createRadialGradient(x, y, 4, x, y, r);
-      g.addColorStop(0, rand() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(145,186,220,0.13)');
+      g.addColorStop(0, rand() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(130,174,212,0.15)');
       g.addColorStop(1, 'rgba(205,228,245,0)');
       ctx.fillStyle = g;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
     }
 
-    const redLine = 'rgba(196, 32, 46, 0.92)';
-    const blueLine = 'rgba(26, 86, 186, 0.90)';
-    const creaseFill = 'rgba(92, 172, 236, 0.62)';
+    const redLine = 'rgba(182, 32, 46, 0.9)';
+    const blueLine = 'rgba(26, 82, 174, 0.88)';
+    const creaseFill = 'rgba(84, 162, 224, 0.58)';
 
-    // Regulation goal lines (5 cm wide, 4.0 m from each end board -> x = ±26.0 m)
     const goalX = L / 2 - goalLineOffset;
     const goalLinePxW = Math.max(4, 0.08 * sx);
     ctx.fillStyle = redLine;
     ctx.fillRect(toPxX(-goalX) - goalLinePxW / 2, 0, goalLinePxW, H);
     ctx.fillRect(toPxX(goalX) - goalLinePxW / 2, 0, goalLinePxW, H);
 
-    // Goalie trapezoid lines behind each goal line (regulation IIHF/NHL touch)
     ctx.strokeStyle = redLine;
     ctx.lineWidth = Math.max(3, 0.06 * sx);
     for (const sign of [-1, 1]) {
@@ -405,32 +670,29 @@ export class AssetFactory {
       }
     }
 
-    // Regulation blue lines (30 cm wide, 22.86 m from each end -> x = ±7.14 m)
     const blueX = L / 2 - blueLineFromEnd;
     const blueLinePxW = Math.max(10, 0.32 * sx);
     ctx.fillStyle = blueLine;
     ctx.fillRect(toPxX(-blueX) - blueLinePxW / 2, 0, blueLinePxW, H);
     ctx.fillRect(toPxX(blueX) - blueLinePxW / 2, 0, blueLinePxW, H);
 
-    // Regulation center red line (30 cm wide with crisp white dashes)
     ctx.fillStyle = redLine;
     ctx.fillRect(toPxX(0) - blueLinePxW / 2, 0, blueLinePxW, H);
-    ctx.fillStyle = '#e2f1fb';
+    ctx.fillStyle = '#ddebf6';
     for (let mz = -RW / 2 + 0.8; mz < RW / 2 - 0.8; mz += 1.6) {
       ctx.fillRect(toPxX(0) - blueLinePxW * 0.25, toPxZ(mz), blueLinePxW * 0.5, 0.72 * sz);
     }
 
-    // Center ice circle (exact 4.5 m radius)
     ctx.strokeStyle = blueLine;
     ctx.lineWidth = Math.max(4, 0.08 * sx);
     drawCircleMeters(0, 0, faceoffCircleRadius);
     ctx.stroke();
 
-    // Stylized Lapland Snowflake Emblem centered cleanly inside the 4.5 m center circle
+    // Stylized Lapland Snowflake Emblem centered inside the 4.5 m center circle
     ctx.save();
     ctx.translate(toPxX(0), toPxZ(0));
     ctx.scale(sx, sz);
-    ctx.strokeStyle = 'rgba(42, 134, 172, 0.62)';
+    ctx.strokeStyle = 'rgba(40, 126, 164, 0.58)';
     ctx.lineWidth = 0.16;
     ctx.lineCap = 'round';
     for (let a = 0; a < 6; a++) {
@@ -450,13 +712,12 @@ export class AssetFactory {
       ctx.stroke();
       ctx.restore();
     }
-    ctx.fillStyle = '#d48b2c';
+    ctx.fillStyle = '#c88028';
     ctx.beginPath();
     ctx.arc(0, 0, 0.35, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // 4 Regulation End-Zone Faceoff Circles (4.5 m radius, 6.0 m from goal line, ±7.0 m off center)
     const endFaceoffX = goalX - faceoffDotFromGoal;
     const endCircles: [number, number][] = [
       [-endFaceoffX, -faceoffDotOffsetZ],
@@ -470,12 +731,10 @@ export class AssetFactory {
       drawCircleMeters(cx, cz, faceoffCircleRadius);
       ctx.stroke();
 
-      // 60 cm diameter faceoff dot (0.30 m radius)
       ctx.fillStyle = redLine;
       drawCircleMeters(cx, cz, 0.32);
       ctx.fill();
 
-      // Outer hash marks (0.6 m long, spaced 1.7 m apart along X)
       ctx.lineWidth = Math.max(3, 0.06 * sx);
       for (const zSide of [-1, 1]) {
         for (const dx of [-0.85, 0.85]) {
@@ -486,7 +745,6 @@ export class AssetFactory {
         }
       }
 
-      // Inner L-shaped restraint lines around dot
       for (const xSide of [-1, 1]) {
         for (const zSide of [-1, 1]) {
           const lx = cx + xSide * 0.65;
@@ -500,7 +758,6 @@ export class AssetFactory {
       }
     }
 
-    // 4 Regulation Neutral-Zone Faceoff Dots (1.5 m inside blue lines, ±7.0 m off center)
     const neutralDotX = blueX - neutralDotFromBlue;
     const neutralDots: [number, number][] = [
       [-neutralDotX, -faceoffDotOffsetZ],
@@ -514,7 +771,6 @@ export class AssetFactory {
       ctx.fill();
     }
 
-    // Regulation Goal Creases (1.80 m radius semicircular blue crease centered on goal line)
     const drawCrease = (gx: number, dir: 1 | -1) => {
       ctx.save();
       ctx.fillStyle = creaseFill;
@@ -538,7 +794,17 @@ export class AssetFactory {
     drawCrease(-goalX, 1);
     drawCrease(goalX, -1);
 
-    // Subtle frozen sheen veil over the painted markings so they look embedded UNDER ice
+    // Subtle shaved-ice frost clouds near creases & faceoff circles
+    for (const [fx, fz] of [...endCircles, [-goalX + 1.5, 0], [goalX - 1.5, 0]] as [number, number][]) {
+      const g = ctx.createRadialGradient(toPxX(fx), toPxZ(fz), 6, toPxX(fx), toPxZ(fz), 95);
+      g.addColorStop(0, 'rgba(242, 249, 255, 0.25)');
+      g.addColorStop(1, 'rgba(242, 249, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(toPxX(fx), toPxZ(fz), 95, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.fillStyle = 'rgba(222, 238, 250, 0.12)';
     ctx.fillRect(0, 0, W, H);
 
@@ -551,102 +817,115 @@ export class AssetFactory {
 
   private buildIceScratchTextures(): {
     roughness: THREE.CanvasTexture;
-    bump: THREE.CanvasTexture;
+    normal: THREE.CanvasTexture;
   } {
     const size = 1024;
     const [rCanvas, rCtx] = createCanvas(size, size);
-    const [bCanvas, bCtx] = createCanvas(size, size);
+    const [hCanvas, hCtx] = createCanvas(size, size);
     const rand = mulberry32(909);
 
-    // Base glossy wet/polished ice (dark = smoother in roughness map)
-    rCtx.fillStyle = 'rgb(28, 28, 28)';
+    rCtx.fillStyle = 'rgb(26, 26, 26)';
     rCtx.fillRect(0, 0, size, size);
+    hCtx.fillStyle = 'rgb(128, 128, 128)';
+    hCtx.fillRect(0, 0, size, size);
 
-    bCtx.fillStyle = 'rgb(128, 128, 128)';
-    bCtx.fillRect(0, 0, size, size);
-
-    // Frosty snow-spray patches (higher roughness where skates stop/turn)
-    for (let i = 0; i < 85; i++) {
+    for (let i = 0; i < 95; i++) {
       const x = rand() * size;
       const y = rand() * size;
       const r = 30 + rand() * 95;
       const g = rCtx.createRadialGradient(x, y, 4, x, y, r);
-      g.addColorStop(0, 'rgba(135, 135, 135, 0.36)');
-      g.addColorStop(1, 'rgba(28, 28, 28, 0)');
+      g.addColorStop(0, 'rgba(145, 145, 145, 0.36)');
+      g.addColorStop(1, 'rgba(26, 26, 26, 0)');
       rCtx.fillStyle = g;
       rCtx.fillRect(x - r, y - r, r * 2, r * 2);
     }
 
-    // Hundreds of curved skate blade carvings
-    for (let i = 0; i < 950; i++) {
+    for (let i = 0; i < 1200; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const rad = 35 + rand() * 210;
+      const rad = 32 + rand() * 210;
       const a0 = rand() * Math.PI * 2;
       const span = 0.22 + rand() * 0.78;
-      const alpha = 0.14 + rand() * 0.42;
+      const alpha = 0.16 + rand() * 0.44;
 
-      rCtx.strokeStyle = `rgba(225, 225, 225, ${alpha})`;
+      rCtx.strokeStyle = `rgba(232, 232, 232, ${alpha})`;
       rCtx.lineWidth = 0.7 + rand() * 1.4;
       rCtx.beginPath();
       rCtx.arc(cx, cy, rad, a0, a0 + span);
       rCtx.stroke();
 
-      bCtx.strokeStyle = `rgba(210, 210, 210, ${alpha * 0.7})`;
-      bCtx.lineWidth = 0.8 + rand() * 1.1;
-      bCtx.beginPath();
-      bCtx.arc(cx, cy, rad, a0, a0 + span);
-      bCtx.stroke();
+      hCtx.strokeStyle = `rgba(215, 215, 215, ${alpha * 0.75})`;
+      hCtx.lineWidth = 0.9 + rand() * 1.1;
+      hCtx.beginPath();
+      hCtx.arc(cx, cy, rad, a0, a0 + span);
+      hCtx.stroke();
     }
 
+    const nCanvas = heightCanvasToNormalCanvas(hCanvas, 1.8);
     return {
       roughness: this.configureRepeat(new THREE.CanvasTexture(rCanvas), 4.5, 2.2, false),
-      bump: this.configureRepeat(new THREE.CanvasTexture(bCanvas), 4.5, 2.2, false),
+      normal: this.configureRepeat(new THREE.CanvasTexture(nCanvas), 4.5, 2.2, false),
     };
   }
 
-  private buildBoardWoodTexture(): THREE.CanvasTexture {
+  private buildBoardWoodTextures(): { color: THREE.CanvasTexture; normal: THREE.CanvasTexture } {
     const size = 512;
     const [canvas, ctx] = createCanvas(size, size);
+    const [hCanvas, hCtx] = createCanvas(size, size);
     const rand = mulberry32(515);
 
-    ctx.fillStyle = '#e7edf5';
+    ctx.fillStyle = '#dde6f0';
     ctx.fillRect(0, 0, size, size);
+    hCtx.fillStyle = '#c8c8c8';
+    hCtx.fillRect(0, 0, size, size);
 
-    // Subtle vertical dasher board panel joints & scuffs
     for (let x = 0; x < size; x += 128) {
-      ctx.fillStyle = 'rgba(90, 110, 132, 0.22)';
+      ctx.fillStyle = 'rgba(72, 92, 114, 0.34)';
       ctx.fillRect(x, 0, 3, size);
+      hCtx.fillStyle = '#404040';
+      hCtx.fillRect(x, 0, 3, size);
     }
 
-    // Puck marks near the lower half of the boards
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < 140; i++) {
       const x = rand() * size;
-      const y = size * (0.42 + rand() * 0.48);
-      ctx.fillStyle = `rgba(34, 40, 50, ${0.12 + rand() * 0.28})`;
+      const y = size * (0.38 + rand() * 0.52);
+      ctx.fillStyle = `rgba(28, 34, 44, ${0.14 + rand() * 0.32})`;
       ctx.beginPath();
-      ctx.ellipse(x, y, 4 + rand() * 10, 1.5 + rand() * 3, (rand() - 0.5) * 0.4, 0, Math.PI * 2);
+      ctx.ellipse(x, y, 4 + rand() * 11, 1.5 + rand() * 3.2, (rand() - 0.5) * 0.4, 0, Math.PI * 2);
       ctx.fill();
+      hCtx.fillStyle = 'rgba(90, 90, 90, 0.35)';
+      hCtx.beginPath();
+      hCtx.ellipse(x, y, 5, 2, 0, 0, Math.PI * 2);
+      hCtx.fill();
     }
 
-    // Yellow kickplate at bottom
-    ctx.fillStyle = '#e2ad38';
+    ctx.fillStyle = '#dba434';
     ctx.fillRect(0, size * 0.84, size, size * 0.16);
-    ctx.fillStyle = 'rgba(60, 42, 12, 0.25)';
+    ctx.fillStyle = 'rgba(45, 32, 10, 0.3)';
     ctx.fillRect(0, size * 0.84, size, 4);
+    hCtx.fillStyle = '#e5e5e5';
+    hCtx.fillRect(0, size * 0.84, size, size * 0.16);
 
-    // Classic blue/crimson top rail trim
-    ctx.fillStyle = '#9c252f';
+    ctx.fillStyle = '#8e222c';
     ctx.fillRect(0, 0, size, size * 0.08);
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.repeat.set(20, 1);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    tex.needsUpdate = true;
-    return tex;
+    const nCanvas = heightCanvasToNormalCanvas(hCanvas, 2.2);
+    const color = new THREE.CanvasTexture(canvas);
+    color.wrapS = THREE.RepeatWrapping;
+    color.wrapT = THREE.ClampToEdgeWrapping;
+    color.repeat.set(20, 1);
+    color.colorSpace = THREE.SRGBColorSpace;
+    color.anisotropy = 8;
+    color.needsUpdate = true;
+
+    const normal = new THREE.CanvasTexture(nCanvas);
+    normal.wrapS = THREE.RepeatWrapping;
+    normal.wrapT = THREE.ClampToEdgeWrapping;
+    normal.repeat.set(20, 1);
+    normal.anisotropy = 8;
+    normal.needsUpdate = true;
+
+    return { color, normal };
   }
 
   private buildSoftGlowSprite(): THREE.CanvasTexture {
