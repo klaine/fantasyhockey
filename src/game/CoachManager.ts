@@ -73,6 +73,19 @@ export class CoachManager {
     return (side === 'home' ? this.home : this.away)?.meter ?? 0;
   }
 
+  public getActiveDrumbeatSide(): 'home' | 'away' | null {
+    if ((this.home?.activeSpells.get('drumbeat_cadence') ?? 0) > 0) return 'home';
+    if ((this.away?.activeSpells.get('drumbeat_cadence') ?? 0) > 0) return 'away';
+    return null;
+  }
+
+  public isAuroraSurgeActive(): boolean {
+    return (
+      (this.home?.activeSpells.get('aurora_borealis_surge') ?? 0) > 0 ||
+      (this.away?.activeSpells.get('aurora_borealis_surge') ?? 0) > 0
+    );
+  }
+
   public tryCastSpell(side: 'home' | 'away', tier: 1 | 2 | 3): CoachSpellSpec | null {
     const actor = side === 'home' ? this.home : this.away;
     if (!actor) return null;

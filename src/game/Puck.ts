@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
-import { checkCarriedPuckGoal, resolvePuckGoalInteraction, resolveRinkBounds, type GoalCheckResult, type RinkBounceResult } from './Physics';
+import {
+  checkCarriedPuckGoal,
+  resolvePuckGoalInteraction,
+  resolveRinkBounds,
+  type GoalCheckResult,
+  type RinkBounceResult,
+} from './Physics';
 
 export interface PuckOwnerRef {
   id: string;
@@ -13,10 +19,12 @@ export class Puck {
   public readonly mesh: THREE.Mesh;
   private readonly shadowMesh: THREE.Mesh;
   private readonly glowHalo: THREE.Mesh;
-  private readonly trailLine: THREE.Line;
-  private readonly trailPositions: Float32Array;
-  private readonly trailMat: THREE.LineBasicMaterial;
-  private readonly trailCount = 16;
+  private readonly magicCore: THREE.Mesh;
+  private readonly trailMesh: THREE.Mesh;
+  private readonly trailHistory: THREE.Vector3[] = [];
+  private readonly ribbonPositions: Float32Array;
+  private readonly trailMat: THREE.MeshBasicMaterial;
+  private readonly trailCount = 18;
 
   public readonly pos = new THREE.Vector3(0, RINK_DIMENSIONS.iceY + 0.025, 0);
   public readonly prevPos = new THREE.Vector3(0, RINK_DIMENSIONS.iceY + 0.025, 0);
@@ -28,11 +36,11 @@ export class Puck {
   public pickupCooldown = 0;
 
   // Special fantasy modifiers on the puck
-  public cometTimer = 0;         // Santa Hyper Sleigh: blazing mega-speed puck
-  public ricochetTimer = 0;      // Troll Moss-Tosser: super bouncy muck puck
+  public cometTimer = 0; // Santa Hyper Sleigh: blazing mega-speed puck
+  public ricochetTimer = 0; // Troll Moss-Tosser: super bouncy muck puck
   public auroraCurveSide: 'home' | 'away' | null = null; // Sami Aurora Surge / Owl-Swoop homing
   public auroraCurveTimer = 0;
-  public crackerBlast = false;   // Elf Paukku explosive slap shot
+  public crackerBlast = false; // Elf Paukku explosive slap shot
 
   // Pass tracking for One-Timers & Tape-to-Tape Reception
   public passTargetId: string | null = null;
@@ -64,17 +72,34 @@ export class Puck {
     this.group.add(this.mesh);
 
     // Subtle visibility rim / magical aura disc around puck so it reads crisply on bright ice
-    const haloGeo = new THREE.RingGeometry(MATCH_CONFIG.puckRadius * 1.05, MATCH_CONFIG.puckRadius * 2.1, 20);
+    const haloGeo = new THREE.RingGeometry(
+      MATCH_CONFIG.puckRadius * 1.05,
+      MATCH_CONFIG.puckRadius * 2.35,
+      24
+    );
     haloGeo.rotateX(-Math.PI / 2);
     const haloMat = new THREE.MeshBasicMaterial({
       color: '#ffffff',
       transparent: true,
       opacity: 0.28,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
     this.glowHalo = new THREE.Mesh(haloGeo, haloMat);
     this.glowHalo.position.y = 0.008;
     this.group.add(this.glowHalo);
+
+    // Volumetric glowing shell for enchanted puck states (Comet, Aurora, Ricochet, Cracker)
+    const coreGeo = new THREE.SphereGeometry(MATCH_CONFIG.puckRadius * 1.65, 12, 10);
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: '#ffba42',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.magicCore = new THREE.Mesh(coreGeo, coreMat);
+    this.magicCore.visible = false;
+    this.group.add(this.magicCore);
 
     // Contact shadow on ice
     const shadowGeo = new THREE.CircleGeometry(MATCH_CONFIG.puckRadius * 1.5, 14);
@@ -89,19 +114,32 @@ export class Puck {
     this.shadowMesh.position.y = RINK_DIMENSIONS.iceY + 0.004;
     this.group.add(this.shadowMesh);
 
-    // Dynamic speed / magic ribbon trail
-    this.trailPositions = new Float32Array(this.trailCount * 3);
-    const trailGeo = new THREE.BufferGeometry();
-    trailGeo.setAttribute('position', new THREE.BufferAttribute(this.trailPositions, 3));
-    this.trailMat = new THREE.LineBasicMaterial({
+    // Dynamic 3D tapered volumetric ribbon trail (reads crisply on every GPU unlike 1px WebGL lines!)
+    for (let i = 0; i < this.trailCount; i++) {
+      this.trailHistory.push(new THREE.Vector3());
+    }
+    this.ribbonPositions = new Float32Array(this.trailCount * 2 * 3);
+    const indices: number[] = [];
+    for (let i = 0; i < this.trailCount - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = (i + 1) * 2;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+    const ribbonGeo = new THREE.BufferGeometry();
+    ribbonGeo.setAttribute('position', new THREE.BufferAttribute(this.ribbonPositions, 3));
+    ribbonGeo.setIndex(indices);
+    this.trailMat = new THREE.MeshBasicMaterial({
       color: '#7cd8ff',
       transparent: true,
       opacity: 0.0,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    this.trailLine = new THREE.Line(trailGeo, this.trailMat);
-    this.trailLine.frustumCulled = false;
-    this.group.add(this.trailLine);
+    this.trailMesh = new THREE.Mesh(ribbonGeo, this.trailMat);
+    this.trailMesh.frustumCulled = false;
+    this.group.add(this.trailMesh);
 
     this.resetTo(0, 0);
   }
@@ -121,10 +159,9 @@ export class Puck {
     this.prevPos.copy(this.pos);
     this.vel.set(0, 0, 0);
     for (let i = 0; i < this.trailCount; i++) {
-      this.trailPositions[i * 3] = this.pos.x;
-      this.trailPositions[i * 3 + 1] = this.pos.y;
-      this.trailPositions[i * 3 + 2] = this.pos.z;
+      this.trailHistory[i].copy(this.pos);
     }
+    this.rebuildRibbon(0.05);
     this.syncMeshes();
   }
 
@@ -186,7 +223,11 @@ export class Puck {
       const followAlpha = 1 - Math.exp(-delta * 30);
       this.pos.x = THREE.MathUtils.lerp(this.pos.x, this.tmpBlade.x, followAlpha);
       this.pos.z = THREE.MathUtils.lerp(this.pos.z, this.tmpBlade.z, followAlpha);
-      this.pos.y = THREE.MathUtils.lerp(this.pos.y, Math.max(RINK_DIMENSIONS.iceY + 0.025, this.tmpBlade.y), followAlpha);
+      this.pos.y = THREE.MathUtils.lerp(
+        this.pos.y,
+        Math.max(RINK_DIMENSIONS.iceY + 0.025, this.tmpBlade.y),
+        followAlpha
+      );
       this.vel.subVectors(this.pos, this.prevPos).divideScalar(Math.max(delta, 0.001));
       this.lastTouchSide = this.owner.side;
       const carryGoal = checkCarriedPuckGoal(this.prevPos, this.pos);
@@ -216,7 +257,7 @@ export class Puck {
       if (movingToward && Math.abs(toNetX) < 26) {
         const targetZ = this.pos.z >= 0 ? 0.62 : -0.62;
         const steerZ = THREE.MathUtils.clamp(targetZ - this.pos.z, -1, 1);
-        this.vel.z += steerZ * 18.0 * delta;
+        this.vel.z += steerZ * 20.0 * delta;
       }
     }
 
@@ -281,7 +322,7 @@ export class Puck {
       );
       if (bRes.hitBoard) {
         combinedBounce = bRes;
-        // Slight chaotic deflection if coated in Troll Ricochet Muck
+        // Chaotic deflection if coated in Troll Ricochet Muck
         if (this.ricochetTimer > 0) {
           this.vel.z += (Math.random() - 0.5) * 4.5;
         }
@@ -293,61 +334,124 @@ export class Puck {
     return { bounce: combinedBounce, goal: combinedGoal };
   }
 
+  private rebuildRibbon(baseHalfWidth: number): void {
+    for (let i = 0; i < this.trailCount; i++) {
+      const p = this.trailHistory[i];
+      const next = this.trailHistory[Math.min(i + 1, this.trailCount - 1)];
+      const prev = this.trailHistory[Math.max(i - 1, 0)];
+      let tx = prev.x - next.x;
+      let tz = prev.z - next.z;
+      const len = Math.hypot(tx, tz);
+      if (len > 1e-4) {
+        tx /= len;
+        tz /= len;
+      } else {
+        tx = 1;
+        tz = 0;
+      }
+      // Horizontal ribbon perpendicular to travel direction
+      const px = -tz;
+      const pz = tx;
+      const taper = 1 - i / (this.trailCount - 1);
+      const hw = baseHalfWidth * taper;
+      const y = p.y + 0.025;
+      const idx = i * 6;
+      this.ribbonPositions[idx] = p.x + px * hw;
+      this.ribbonPositions[idx + 1] = y;
+      this.ribbonPositions[idx + 2] = p.z + pz * hw;
+      this.ribbonPositions[idx + 3] = p.x - px * hw;
+      this.ribbonPositions[idx + 4] = y;
+      this.ribbonPositions[idx + 5] = p.z - pz * hw;
+    }
+    (this.trailMesh.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
   private updateTrailAndVisuals(): void {
     // Shift trail history
     for (let i = this.trailCount - 1; i > 0; i--) {
-      this.trailPositions[i * 3] = this.trailPositions[(i - 1) * 3];
-      this.trailPositions[i * 3 + 1] = this.trailPositions[(i - 1) * 3 + 1];
-      this.trailPositions[i * 3 + 2] = this.trailPositions[(i - 1) * 3 + 2];
+      this.trailHistory[i].copy(this.trailHistory[i - 1]);
     }
-    this.trailPositions[0] = this.pos.x;
-    this.trailPositions[1] = this.pos.y + 0.01;
-    this.trailPositions[2] = this.pos.z;
-    (this.trailLine.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    this.trailHistory[0].copy(this.pos);
 
     const speed = Math.hypot(this.vel.x, this.vel.z);
     const haloMat = this.glowHalo.material as THREE.MeshBasicMaterial;
+    const coreMat = this.magicCore.material as THREE.MeshBasicMaterial;
+    const pulse = 1 + Math.sin(performance.now() * 0.018) * 0.18;
 
+    let ribbonWidth = 0.12;
     if (this.cometTimer > 0) {
       this.baseMat.emissive.set('#ff8824');
-      this.baseMat.emissiveIntensity = 3.2;
-      haloMat.color.set('#ffba42');
-      haloMat.opacity = 0.85;
-      this.trailMat.color.set('#ff9933');
-      this.trailMat.opacity = 0.92;
-    } else if (this.ricochetTimer > 0) {
-      this.baseMat.emissive.set('#8ff527');
-      this.baseMat.emissiveIntensity = 2.4;
-      haloMat.color.set('#a8ff45');
-      haloMat.opacity = 0.72;
-      this.trailMat.color.set('#96f538');
-      this.trailMat.opacity = 0.8;
-    } else if (this.auroraCurveTimer > 0) {
-      this.baseMat.emissive.set('#40f2b8');
-      this.baseMat.emissiveIntensity = 2.4;
-      haloMat.color.set('#58ffd2');
-      haloMat.opacity = 0.75;
-      this.trailMat.color.set('#46f2b5');
+      this.baseMat.emissiveIntensity = 3.6;
+      haloMat.color.set('#ffca4a');
+      haloMat.opacity = 0.92;
+      this.glowHalo.scale.setScalar(1.35 * pulse);
+      this.magicCore.visible = true;
+      coreMat.color.set('#ff9933');
+      coreMat.opacity = 0.52;
+      this.magicCore.scale.setScalar(1.25 * pulse);
+      this.trailMat.color.set('#ffaa38');
       this.trailMat.opacity = 0.85;
+      ribbonWidth = 0.34;
     } else if (this.crackerBlast) {
       this.baseMat.emissive.set('#ff4558');
-      this.baseMat.emissiveIntensity = 2.6;
+      this.baseMat.emissiveIntensity = 3.2;
       haloMat.color.set('#ff7d47');
-      haloMat.opacity = 0.8;
+      haloMat.opacity = 0.88;
+      this.glowHalo.scale.setScalar(1.28 * pulse);
+      this.magicCore.visible = true;
+      coreMat.color.set('#ff5247');
+      coreMat.opacity = 0.48;
+      this.magicCore.scale.setScalar(1.15 * pulse);
       this.trailMat.color.set('#ff6b4a');
-      this.trailMat.opacity = 0.85;
+      this.trailMat.opacity = 0.84;
+      ribbonWidth = 0.28;
+    } else if (this.ricochetTimer > 0) {
+      this.baseMat.emissive.set('#8ff527');
+      this.baseMat.emissiveIntensity = 2.8;
+      haloMat.color.set('#a8ff45');
+      haloMat.opacity = 0.82;
+      this.glowHalo.scale.setScalar(1.22 * pulse);
+      this.magicCore.visible = true;
+      coreMat.color.set('#96ff33');
+      coreMat.opacity = 0.42;
+      this.magicCore.scale.setScalar(1.1 * pulse);
+      this.trailMat.color.set('#96f538');
+      this.trailMat.opacity = 0.78;
+      ribbonWidth = 0.24;
+    } else if (this.auroraCurveTimer > 0) {
+      this.baseMat.emissive.set('#40f2b8');
+      this.baseMat.emissiveIntensity = 2.8;
+      haloMat.color.set('#7cffd8');
+      haloMat.opacity = 0.84;
+      this.glowHalo.scale.setScalar(1.24 * pulse);
+      this.magicCore.visible = true;
+      coreMat.color.set('#8878ff');
+      coreMat.opacity = 0.45;
+      this.magicCore.scale.setScalar(1.12 * pulse);
+      this.trailMat.color.set('#52ffd2');
+      this.trailMat.opacity = 0.82;
+      ribbonWidth = 0.26;
     } else {
       this.baseMat.emissive.set('#000000');
       this.baseMat.emissiveIntensity = 0;
       haloMat.color.set('#ffffff');
       haloMat.opacity = this.owner ? 0.14 : 0.34;
+      this.glowHalo.scale.setScalar(1.0);
+      this.magicCore.visible = false;
       this.trailMat.color.set('#8cd8ff');
-      this.trailMat.opacity = !this.owner && speed > 11 ? Math.min(0.65, (speed - 10) / 16) : 0;
+      this.trailMat.opacity = !this.owner && speed > 10 ? Math.min(0.58, (speed - 9.5) / 16) : 0;
+      ribbonWidth = 0.14;
+    }
+
+    this.trailMesh.visible = this.trailMat.opacity > 0.02;
+    if (this.trailMesh.visible) {
+      this.rebuildRibbon(ribbonWidth);
     }
   }
 
   private syncMeshes(): void {
     this.mesh.position.copy(this.pos);
+    this.magicCore.position.copy(this.pos);
     this.glowHalo.position.set(this.pos.x, RINK_DIMENSIONS.iceY + 0.012, this.pos.z);
     const heightAboveIce = Math.max(0, this.pos.y - RINK_DIMENSIONS.iceY);
     const shadowScale = Math.max(0.45, 1 - heightAboveIce * 0.28);

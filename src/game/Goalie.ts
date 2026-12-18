@@ -5,6 +5,142 @@ import { buildCharacterRig, type ArticulatedRig } from '../visuals/CharacterBuil
 import { getGoalLineX, type StickObstacle } from './Physics';
 import type { Puck } from './Puck';
 
+function buildFrostCreaseWall(): THREE.Group {
+  const g = new THREE.Group();
+  const crystalMat = new THREE.MeshPhysicalMaterial({
+    color: '#a8f4ff',
+    emissive: '#42d4ff',
+    emissiveIntensity: 0.95,
+    roughness: 0.1,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.82,
+    flatShading: true,
+  });
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: '#e0fbff',
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+  });
+
+  // Base glowing ice barrier slab
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.72, 2.02), crystalMat);
+  slab.position.y = 0.36;
+  g.add(slab);
+
+  // Jagged crystalline spires erupting along the wall
+  const spireSpecs: [number, number, number, number][] = [
+    [-0.82, 0.72, 0.19, -0.14],
+    [-0.42, 0.94, 0.22, -0.06],
+    [0, 1.06, 0.25, 0],
+    [0.42, 0.94, 0.22, 0.06],
+    [0.82, 0.72, 0.19, 0.14],
+  ];
+  for (const [z, h, r, tilt] of spireSpecs) {
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(r, h, 5), crystalMat);
+    spire.position.set(0, h * 0.5, z);
+    spire.rotation.x = tilt;
+    g.add(spire);
+  }
+
+  // Glowing frost floor rune strip
+  const baseGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 2.35), innerMat);
+  baseGlow.rotation.x = -Math.PI / 2;
+  baseGlow.position.y = 0.02;
+  g.add(baseGlow);
+
+  return g;
+}
+
+function buildWrappedGiftWall(): THREE.Group {
+  const g = new THREE.Group();
+  const ribbonMat = new THREE.MeshStandardMaterial({
+    color: '#ffe066',
+    emissive: '#ffba28',
+    emissiveIntensity: 0.75,
+    roughness: 0.3,
+    metalness: 0.4,
+  });
+
+  const makeGift = (w: number, h: number, d: number, color: string, y: number, z: number, rotY: number) => {
+    const sub = new THREE.Group();
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d),
+      new THREE.MeshStandardMaterial({ color, roughness: 0.48 })
+    );
+    const r1 = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, h + 0.04, 0.12), ribbonMat);
+    const r2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, h + 0.04, d + 0.04), ribbonMat);
+    const r3 = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.12, d + 0.04), ribbonMat);
+    // 3D festive bow loops on top
+    for (const s of [-1, 1]) {
+      const loop = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.032, 6, 12), ribbonMat);
+      loop.position.set(0, h * 0.5 + 0.07, s * 0.09);
+      loop.rotation.y = Math.PI / 2;
+      loop.rotation.x = s * 0.35;
+      sub.add(loop);
+    }
+    sub.add(box, r1, r2, r3);
+    sub.position.set(0, y, z);
+    sub.rotation.y = rotY;
+    return sub;
+  };
+
+  g.add(
+    makeGift(0.58, 0.74, 0.82, '#d62034', 0.37, -0.48, 0.08),
+    makeGift(0.58, 0.7, 0.82, '#1c7c40', 0.35, 0.48, -0.07),
+    makeGift(0.48, 0.48, 0.56, '#2668c4', 0.94, 0.02, 0.14)
+  );
+  return g;
+}
+
+function buildAuroraMirrorClone(): THREE.Group {
+  const g = new THREE.Group();
+  const holoMat = new THREE.MeshBasicMaterial({
+    color: '#46f5c4',
+    transparent: true,
+    opacity: 0.56,
+    depthWrite: false,
+  });
+  const brightMat = new THREE.MeshBasicMaterial({
+    color: '#9effee',
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+  });
+
+  // Goalie silhouette: wide pads, armored torso, helmet, glove, blocker & holographic stick
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.62, 0.38), holoMat);
+  torso.position.y = 1.02;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), brightMat);
+  head.position.y = 1.54;
+  g.add(torso, head);
+
+  for (const sz of [-0.2, 0.2]) {
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.68, 0.22), holoMat);
+    pad.position.set(0.06, 0.36, sz);
+    g.add(pad);
+  }
+
+  const glove = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), brightMat);
+  glove.position.set(0.16, 1.05, -0.44);
+  const blocker = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.32, 0.24), brightMat);
+  blocker.position.set(0.18, 0.95, 0.42);
+  const stick = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.15, 0.12), brightMat);
+  stick.position.set(0.28, 0.55, 0.42);
+  stick.rotation.z = -0.25;
+  g.add(glove, blocker, stick);
+
+  const ringGeo = new THREE.RingGeometry(0.52, 0.74, 24);
+  ringGeo.rotateX(-Math.PI / 2);
+  const baseRing = new THREE.Mesh(ringGeo, brightMat);
+  baseRing.position.y = 0.03;
+  baseRing.name = 'mirror_ring';
+  g.add(baseRing);
+
+  return g;
+}
+
 export class Goalie {
   public readonly id: string;
   public readonly side: 'home' | 'away';
@@ -18,14 +154,16 @@ export class Goalie {
 
   public skillCooldown = 0;
   public skillActiveTimer = 0;
+  private skillMaxDuration = 2.6;
   public saveRecoveryTimer = 0;
   public butterflyTimer = 0;
   public stunTimer = 0;
   private shotPassThroughTimer = 0;
 
-  // Goalie skill visual meshes (ice barrier, aurora mirror clone, stacked gift wall)
+  // Goalie skill visual meshes (crystalline ice barrier, aurora holo-goalie, stacked gift wall)
   private readonly barrierMesh: THREE.Group;
-  private readonly mirrorCloneMesh: THREE.Mesh;
+  private readonly mirrorCloneGroup: THREE.Group;
+  private readonly stunStars: THREE.Group;
 
   constructor(side: 'home' | 'away', team: TeamSpec, spec: CharacterSpec) {
     this.id = `${side}_${spec.id}`;
@@ -37,54 +175,28 @@ export class Goalie {
     this.group.add(this.rig.root);
 
     // Barrier prop (used by Frost Crease Wall & Wrapped Gift Wall)
-    this.barrierMesh = new THREE.Group();
-    if (spec.skill.id === 'wrapped_gift_wall') {
-      const boxA = new THREE.Mesh(
-        new THREE.BoxGeometry(0.55, 0.72, 0.78),
-        new THREE.MeshStandardMaterial({ color: '#d42235', roughness: 0.55 })
-      );
-      boxA.position.set(0, 0.36, -0.44);
-      const boxB = new THREE.Mesh(
-        new THREE.BoxGeometry(0.55, 0.68, 0.78),
-        new THREE.MeshStandardMaterial({ color: '#1d7a42', roughness: 0.55 })
-      );
-      boxB.position.set(0, 0.34, 0.44);
-      const ribbon = new THREE.Mesh(
-        new THREE.BoxGeometry(0.6, 0.12, 1.7),
-        new THREE.MeshStandardMaterial({ color: '#ffd452', emissive: '#ffae24', emissiveIntensity: 0.5 })
-      );
-      ribbon.position.set(0, 0.42, 0);
-      this.barrierMesh.add(boxA, boxB, ribbon);
-    } else {
-      const iceWall = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, 0.74, 1.95),
-        new THREE.MeshPhysicalMaterial({
-          color: '#9eeeff',
-          emissive: '#4cd2ff',
-          emissiveIntensity: 0.65,
-          roughness: 0.12,
-          transparent: true,
-          opacity: 0.75,
-        })
-      );
-      iceWall.position.y = 0.37;
-      this.barrierMesh.add(iceWall);
-    }
+    this.barrierMesh =
+      spec.skill.id === 'wrapped_gift_wall' ? buildWrappedGiftWall() : buildFrostCreaseWall();
     this.barrierMesh.visible = false;
     this.group.add(this.barrierMesh);
 
-    // Aurora mirror ghost silhouette for Sámi goalie
-    this.mirrorCloneMesh = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.36, 0.9, 6, 10),
-      new THREE.MeshBasicMaterial({
-        color: '#46f2b5',
-        transparent: true,
-        opacity: 0.52,
-        depthWrite: false,
-      })
-    );
-    this.mirrorCloneMesh.visible = false;
-    this.group.add(this.mirrorCloneMesh);
+    // Aurora mirror holographic goalie clone for Sámi goalie
+    this.mirrorCloneGroup = buildAuroraMirrorClone();
+    this.mirrorCloneGroup.visible = false;
+    this.group.add(this.mirrorCloneGroup);
+
+    // Orbiting daze stars when stunned by Cracker Slap-Boom
+    this.stunStars = new THREE.Group();
+    const starGeo = new THREE.OctahedronGeometry(0.11, 0);
+    const starMat = new THREE.MeshBasicMaterial({ color: '#ffe45c' });
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const st = new THREE.Mesh(starGeo, starMat);
+      st.position.set(Math.cos(a) * 0.45, 0, Math.sin(a) * 0.45);
+      this.stunStars.add(st);
+    }
+    this.stunStars.visible = false;
+    this.group.add(this.stunStars);
 
     this.resetToCrease();
   }
@@ -107,14 +219,16 @@ export class Goalie {
     this.stunTimer = 0;
     this.skillActiveTimer = 0;
     this.barrierMesh.visible = false;
-    this.mirrorCloneMesh.visible = false;
+    this.mirrorCloneGroup.visible = false;
+    this.stunStars.visible = false;
     this.syncRig();
   }
 
   public activateSkill(): boolean {
     if (this.skillCooldown > 0 || this.stunTimer > 0) return false;
-    this.skillCooldown = Math.max(16, this.spec.skill.cooldownSec + 6);
-    this.skillActiveTimer = Math.min(2.6, this.spec.skill.durationSec);
+    this.skillCooldown = Math.max(15, this.spec.skill.cooldownSec + 5);
+    this.skillMaxDuration = Math.min(3.2, this.spec.skill.durationSec);
+    this.skillActiveTimer = this.skillMaxDuration;
     return true;
   }
 
@@ -125,9 +239,11 @@ export class Goalie {
     difficulty: 'rookie' | 'pro' | 'legend' = 'pro',
     puckPrevFramePos?: THREE.Vector3,
     stickObstacles?: readonly StickObstacle[]
-  ): { saved: boolean; belchTriggered: boolean } {
+  ): { saved: boolean; belchTriggered: boolean; skillTriggered: boolean; crackerHit: boolean } {
     let saved = false;
     let belchTriggered = false;
+    let skillTriggered = false;
+    let crackerHit = false;
 
     if (this.skillCooldown > 0) this.skillCooldown = Math.max(0, this.skillCooldown - delta);
     if (this.skillActiveTimer > 0) this.skillActiveTimer = Math.max(0, this.skillActiveTimer - delta);
@@ -146,19 +262,20 @@ export class Goalie {
     const dzToPuck = trackZ;
     const distToPuck = Math.hypot(dxToPuck, dzToPuck);
 
-    // Occasional signature goalie skill on big incoming shots
+    // Signature goalie skill on big incoming shots
     const incomingSpeed = puck.vel.x * -fwd;
-    const skillChance = difficulty === 'legend' ? 0.55 : difficulty === 'pro' ? 0.36 : 0.18;
+    const skillChance = difficulty === 'legend' ? 0.62 : difficulty === 'pro' ? 0.44 : 0.24;
     if (
       !puck.owner &&
-      incomingSpeed > 14.0 &&
-      distToPuck < 13 &&
-      distToPuck > 2.5 &&
+      incomingSpeed > 13.0 &&
+      distToPuck < 14.5 &&
+      distToPuck > 2.2 &&
       this.skillCooldown <= 0 &&
       this.stunTimer <= 0 &&
       Math.random() < skillChance * delta * 8
     ) {
       if (this.activateSkill()) {
+        skillTriggered = true;
         if (this.spec.skill.id === 'tundra_belch') {
           belchTriggered = true;
         }
@@ -184,26 +301,36 @@ export class Goalie {
       this.yaw = Math.atan2(trackX - this.pos.x, trackZ - this.pos.z);
     }
 
-    // Visuals for active goalie skills
+    // Visuals for active goalie skills (with spring pop-up & shimmer!)
     const barrierActive =
       this.skillActiveTimer > 0 &&
       (this.spec.skill.id === 'frost_crease_barrier' || this.spec.skill.id === 'wrapped_gift_wall');
     this.barrierMesh.visible = barrierActive;
     if (barrierActive) {
+      const age = this.skillMaxDuration - this.skillActiveTimer;
+      const popIn = Math.min(1, age / 0.22);
+      const fadeOut = Math.min(1, this.skillActiveTimer / 0.35);
+      const scaleY = Math.sin(popIn * Math.PI * 0.5) * fadeOut;
       this.barrierMesh.position.set(netX + fwd * 1.55, RINK_DIMENSIONS.iceY, 0);
+      this.barrierMesh.scale.set(1, Math.max(0.05, scaleY), 1);
     }
 
     const mirrorActive = this.skillActiveTimer > 0 && this.spec.skill.id === 'aurora_mirror';
-    this.mirrorCloneMesh.visible = mirrorActive;
+    this.mirrorCloneGroup.visible = mirrorActive;
     if (mirrorActive) {
-      this.mirrorCloneMesh.position.set(this.pos.x, RINK_DIMENSIONS.iceY + 0.85, -this.pos.z * 0.9);
+      const shimmer = 1 + Math.sin(performance.now() * 0.016) * 0.06;
+      this.mirrorCloneGroup.position.set(this.pos.x, RINK_DIMENSIONS.iceY, -this.pos.z * 0.92);
+      this.mirrorCloneGroup.rotation.y = fwd > 0 ? 0 : Math.PI;
+      this.mirrorCloneGroup.scale.set(shimmer, 1.02, shimmer);
+      const mRing = this.mirrorCloneGroup.getObjectByName('mirror_ring');
+      if (mRing) mRing.rotation.z += delta * 5.0;
     }
 
-    // Active Tundra Belch blows puck away briefly
-    if (this.spec.skill.id === 'tundra_belch' && this.skillActiveTimer > 0.8 && distToPuck < 6.5 && !puck.owner) {
-      puck.vel.x = fwd * 18;
-      puck.vel.z += (Math.random() - 0.5) * 5;
-      puck.vel.y = 2.4;
+    // Active Tundra Belch blows puck away vigorously
+    if (this.spec.skill.id === 'tundra_belch' && this.skillActiveTimer > 0.45 && distToPuck < 7.2 && !puck.owner) {
+      puck.vel.x = fwd * 20;
+      puck.vel.z += (Math.random() - 0.5) * 6;
+      puck.vel.y = 2.6;
     }
 
     // Check SWEPT puck trajectory against goalie core body + outstretched glove/pad dive reach!
@@ -213,37 +340,31 @@ export class Goalie {
       const bx = puck.pos.x;
       const bz = puck.pos.z;
 
-      // Evaluate goalie save RIGHT as the shot reaches/crosses the goalie's crease X-plane!
-      // (Prevents rolling the outer dive zone 1.2m early on a shot headed straight at the goalie's chest!)
       const gxPlane = this.pos.x;
       const crossedGoalieX =
         fwd < 0
-          ? ax <= gxPlane + 0.35 && bx >= gxPlane - 0.35 // Away goalie at +24.6, shot moving +X
-          : ax >= gxPlane - 0.35 && bx <= gxPlane + 0.35; // Home goalie at -24.6, shot moving -X
+          ? ax <= gxPlane + 0.35 && bx >= gxPlane - 0.35
+          : ax >= gxPlane - 0.35 && bx <= gxPlane + 0.35;
       const puckHeadingIn = (bx - ax) * fwd < -0.005 || puck.vel.x * fwd < -0.5;
 
       if (puckHeadingIn && crossedGoalieX && puck.pos.y < RINK_DIMENSIONS.iceY + 1.24) {
-        // Interpolate exact lateral Z where the shot crosses the goalie's X plane
         const dxSeg = bx - ax;
         const tX = Math.abs(dxSeg) > 1e-5 ? THREE.MathUtils.clamp((gxPlane - ax) / dxSeg, 0, 1) : 1;
         const crossZ = THREE.MathUtils.lerp(az, bz, tX);
         const lateralDist = Math.abs(crossZ - this.pos.z);
 
-        // Two realistic goalie coverage zones (measured strictly laterally at the crease plane!):
-        // 1) Core pads/body (0.52m): blocks ~90% of straight-on shots
-        // 2) Outstretched glove / blocker / split-pad dive (up to 1.15m): flashes leather on corner shots!
         const coreRadius = 0.52 + Math.max(0, this.spec.widthScale - 0.9) * 0.16;
         const diveReach = (1.12 + this.spec.stats.speed * 0.025) * (puck.cometTimer > 0 ? 0.8 : 1.0);
 
         const mirrorHit =
-          mirrorActive && Math.abs(crossZ - this.mirrorCloneMesh.position.z) < 0.62;
+          mirrorActive && Math.abs(crossZ - this.mirrorCloneGroup.position.z) < 0.65;
 
         const barrierX = netX + fwd * 1.55;
         const crossedBarrier =
           barrierActive &&
           ((ax - barrierX) * (bx - barrierX) <= 0 || Math.abs(bx - barrierX) < 0.38) &&
-          Math.abs(crossZ) < 0.98 &&
-          puck.pos.y < RINK_DIMENSIONS.iceY + 0.78;
+          Math.abs(crossZ) < 1.02 &&
+          puck.pos.y < RINK_DIMENSIONS.iceY + 0.9;
 
         if (lateralDist < diveReach || mirrorHit || crossedBarrier) {
           const shotSpeed = Math.hypot(puck.vel.x, puck.vel.z);
@@ -256,11 +377,6 @@ export class Goalie {
           const speedFactor = THREE.MathUtils.clamp((shotSpeed - 18) / 15, 0, 1);
           const diffAdjust = difficulty === 'rookie' ? 0.12 : difficulty === 'pro' ? 0.0 : -0.1;
 
-          // Authentic hockey save rates:
-          // - Core chest shot: ~88-92% saved
-          // - Corner wrist shot: ~68-76% saved (goalie dives & flashes glove!)
-          // - Top-corner full slap shot: ~48-55% saved / ~45-52% goal!
-          // - Santa Comet Puck / Cracker Slap / One-Timer: ~65-75% goal!
           let beatChance: number;
           if (crossedBarrier) {
             beatChance = 0.05;
@@ -296,14 +412,12 @@ export class Goalie {
             this.butterflyTimer = 0.56;
             this.saveRecoveryTimer = 0.42;
 
-            // Visually lunge goalie laterally toward the saved puck!
             this.pos.z = THREE.MathUtils.clamp(
               THREE.MathUtils.lerp(this.pos.z, crossZ, 0.65),
               -0.82,
               0.82
             );
 
-            // Rebound/clear cleanly out to the side corner away from the net
             const sideClear = crossZ >= 0 ? 1 : -1;
             puck.vel.x = fwd * (8.5 + Math.random() * 4.5);
             puck.vel.z = sideClear * (5.2 + Math.random() * 4.8);
@@ -314,11 +428,11 @@ export class Goalie {
             puck.auroraCurveSide = null;
 
             if (puck.crackerBlast) {
-              this.stunTimer = 1.35;
+              this.stunTimer = 1.65;
               puck.crackerBlast = false;
+              crackerHit = true;
             }
           } else {
-            // Shot BEAT the goalie! Lock out further rolls for this shot so it sails cleanly into the net.
             this.shotPassThroughTimer = 0.45;
             this.butterflyTimer = 0.6;
           }
@@ -326,19 +440,21 @@ export class Goalie {
       }
     }
 
-    // Sync world transform BEFORE stick collision solver so goalie stick stays strictly outside posts & players!
     this.syncRig();
     this.animate(delta, stickObstacles);
-    return { saved, belchTriggered };
+    return { saved, belchTriggered, skillTriggered, crackerHit };
   }
 
   private animate(delta: number, stickObstacles?: readonly StickObstacle[]): void {
     const r = this.rig;
     const auraMat = r.auraMesh.material as THREE.MeshBasicMaterial;
-    auraMat.opacity = this.skillActiveTimer > 0 ? 0.65 : 0;
-    if (this.skillActiveTimer > 0) r.auraMesh.rotation.z += delta * 3.0;
+    auraMat.opacity = this.skillActiveTimer > 0 ? 0.72 : 0;
+    if (this.skillActiveTimer > 0) r.auraMesh.rotation.z += delta * 3.8;
 
+    this.stunStars.visible = this.stunTimer > 0;
     if (this.stunTimer > 0) {
+      this.stunStars.position.set(this.pos.x, RINK_DIMENSIONS.iceY + 2.08 * this.spec.heightScale, this.pos.z);
+      this.stunStars.rotation.y += delta * 6.5;
       r.setAnimState('stun');
       r.updateAnimation(delta, false, null, stickObstacles, this.id);
       return;

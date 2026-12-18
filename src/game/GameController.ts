@@ -115,9 +115,8 @@ export class GameController {
   private lastScoreboardSec = -1;
   private aiCoachThinkTimer = 4;
 
-  // Frost trail timer for Freja Snowrunner
-  private frostTrailAccum = 0;
   private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpVec2 = new THREE.Vector3();
   private readonly stickObstacles: StickObstacle[] = [];
 
   constructor(
@@ -747,7 +746,7 @@ export class GameController {
         roleSpeedScale *= 0.96;
       }
 
-      const { hardBrake, hitBoardHard } = s.update(
+      const { hardBrake, hitBoardHard, slipSpun } = s.update(
         delta,
         moveX,
         moveZ,
@@ -762,17 +761,65 @@ export class GameController {
         this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.08, s.pos.z, '#e8f6ff', 3, 2.8);
         if (s.id === ctrl.id) this.sound.playIceScrape();
       }
+      if (slipSpun) {
+        this.sound.playIceScrape();
+        this.hazards.spawnRingBurst(s.pos.x, s.pos.z, '#b8f5ff', 1.9, 0.35);
+        this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.25, s.pos.z, '#c4ff52', 8, 4.4);
+      }
       if (hitBoardHard) {
-        this.sound.playBoardHit(0.75);
-        this.cameraRig.addShake(0.22);
+        if (s.isBoulderRolling) {
+          this.sound.playQuakeBoom();
+          this.cameraRig.addShake(0.4);
+          this.hazards.spawnRingBurst(s.pos.x, s.pos.z, '#9cf52c', 3.6, 0.45);
+          this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.7, s.pos.z, '#d4f6ff', 12, 6.2);
+        } else {
+          this.sound.playBoardHit(0.75);
+          this.cameraRig.addShake(0.22);
+        }
       }
 
-      // Freja Snowrunner drops slick frost ribbon trail while Frost-Trail Surge is active!
+      // Per-skater Frost-Trail Surge overlapping crystalline ice ribbon!
       if (s.skillActiveTimer > 0 && s.spec.skill.id === 'frost_trail_surge') {
-        this.frostTrailAccum += delta;
-        if (this.frostTrailAccum > 0.32) {
-          this.frostTrailAccum = 0;
-          this.hazards.spawnIcePatch('frost_ribbon', s.side, s.pos.x, s.pos.z, 1.35, 3.2);
+        s.frostTrailAccum += delta;
+        if (s.frostTrailAccum > 0.2) {
+          s.frostTrailAccum = 0;
+          this.hazards.spawnIcePatch('frost_ribbon', s.side, s.pos.x, s.pos.z, 1.45, 3.6);
+          this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.2, s.pos.z, '#9cf2ff', 3, 2.8);
+        }
+      }
+
+      // Continuous flashy trail particles during active movement skills & ice spin-outs
+      s.vfxTrailAccum += delta;
+      if (s.vfxTrailAccum > 0.075) {
+        if (s.skillActiveTimer > 0 && s.spec.skill.id === 'sleigh_bell_warp') {
+          s.vfxTrailAccum = 0;
+          this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.5, s.pos.z, '#ffe46e', 3, 3.2, 4.5);
+          if (Math.random() < 0.28) {
+            this.hazards.spawnAfterimage(s.pos.x, s.pos.z, s.yaw, '#ffe375');
+          }
+        } else if (s.isStagRushing) {
+          s.vfxTrailAccum = 0;
+          this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.22, s.pos.z, '#64ffd6', 3, 3.6, 5.5);
+        } else if (s.isBoulderRolling) {
+          s.vfxTrailAccum = 0;
+          this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.28, s.pos.z, '#b8f0ff', 4, 4.2, 7.0);
+        } else if (s.isRibbonSpinActive) {
+          s.vfxTrailAccum = 0;
+          this.hazards.spawnSparks(
+            s.pos.x,
+            RINK_DIMENSIONS.iceY + 0.75,
+            s.pos.z,
+            Math.random() < 0.5 ? '#ff4264' : '#ffe066',
+            3,
+            3.8,
+            4.0
+          );
+        } else if (s.owlLeapTimer > 0) {
+          s.vfxTrailAccum = 0;
+          this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.9, s.pos.z, '#b488ff', 3, 3.0, 2.5);
+        } else if (s.slipSpinTimer > 0) {
+          s.vfxTrailAccum = 0;
+          this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.12, s.pos.z, '#d8f6ff', 2, 2.8, 6.5);
         }
       }
     }
@@ -791,12 +838,41 @@ export class GameController {
     const puckSlush = this.hazards.getPuckSlushDrag(this.puck.pos.x, this.puck.pos.z);
     const { bounce, goal } = this.puck.update(delta, homeAura.windForceX * 0.45, 0, puckSlush);
 
+    // Enchanted puck live flight sparkles (Comet, Cracker, Ricochet Muck, Aurora Curve)
+    if (!this.puck.owner) {
+      if (this.puck.cometTimer > 0 && Math.random() < 0.72) {
+        this.hazards.spawnSparks(this.puck.pos.x, this.puck.pos.y + 0.08, this.puck.pos.z, '#ffaa38', 2, 3.5, 4.5);
+      } else if (this.puck.crackerBlast && Math.random() < 0.65) {
+        this.hazards.spawnSparks(this.puck.pos.x, this.puck.pos.y + 0.08, this.puck.pos.z, '#ff5c42', 2, 3.8, 5.0);
+      } else if (this.puck.ricochetTimer > 0 && Math.random() < 0.45) {
+        this.hazards.spawnSparks(this.puck.pos.x, this.puck.pos.y + 0.08, this.puck.pos.z, '#a6ff38', 2, 2.8, 5.5);
+      } else if (this.puck.auroraCurveTimer > 0 && Math.random() < 0.55) {
+        this.hazards.spawnSparks(this.puck.pos.x, this.puck.pos.y + 0.08, this.puck.pos.z, '#64ffd6', 2, 2.6, 3.0);
+      }
+    }
+
     if (bounce.hitPost) {
       this.sound.playPostPing();
-      this.hazards.spawnSparks(this.puck.pos.x, this.puck.pos.y, this.puck.pos.z, '#ffd975', 10, 5);
+      this.hazards.spawnSparks(this.puck.pos.x, this.puck.pos.y, this.puck.pos.z, '#ffd975', 12, 5.8);
+      this.hazards.spawnRingBurst(this.puck.pos.x, this.puck.pos.z, '#ffd975', 2.4, 0.38);
       this.crowd.boostExcitement(0.55);
     } else if (bounce.hitBoard && bounce.impactSpeed > 6) {
       this.sound.playBoardHit(Math.min(1, bounce.impactSpeed / 20));
+    }
+
+    if (bounce.hitBoard || bounce.hitPost) {
+      if (this.puck.ricochetTimer > 0 && bounce.impactSpeed > 4.5) {
+        this.sound.playSlimeSplat();
+        this.hazards.spawnRingBurst(this.puck.pos.x, this.puck.pos.z, '#a6ff38', 2.6, 0.36);
+        this.hazards.spawnSparks(this.puck.pos.x, this.puck.pos.y + 0.12, this.puck.pos.z, '#b8ff42', 10, 5.5);
+        this.cameraRig.addShake(0.14);
+      }
+      if (this.puck.crackerBlast && bounce.impactSpeed > 10) {
+        this.puck.crackerBlast = false;
+        this.sound.playFireworkPop();
+        this.hazards.spawnFireworkBurst(this.puck.pos.x, this.puck.pos.y + 0.35, this.puck.pos.z, '#ff5247');
+        this.cameraRig.addShake(0.35);
+      }
     }
 
     // 6. Update Both Goalies BEFORE goal trigger — if a goalie saves the swept shot, cancel goal.scored!
@@ -811,12 +887,56 @@ export class GameController {
         this.sound.playBoardHit(0.55);
         this.crowd.boostExcitement(0.65);
         this.coachManager.addMeter(goalie.side, 8);
-        this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.6, goalie.pos.z, '#8ce8ff', 8, 4.5);
+        this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.6, goalie.pos.z, '#8ce8ff', 10, 5.2);
+      }
+      if (gOut.crackerHit) {
+        this.sound.playFireworkPop();
+        this.hazards.spawnFireworkBurst(goalie.pos.x, RINK_DIMENSIONS.iceY + 1.0, goalie.pos.z, '#ff5247');
+        this.cameraRig.addShake(0.42);
+        this.showBanner('CRACKER BOOM!', `${goalie.spec.name} blasted & stunned in the crease!`, '#ff7d38', 1.6);
+      }
+      if (gOut.skillTriggered) {
+        const gSkill = goalie.spec.skill;
+        if (gSkill.id === 'frost_crease_barrier') {
+          this.sound.playBlinkShimmer();
+          this.hazards.spawnRingBurst(goalie.pos.x + goalie.forwardDirX * 1.1, 0, '#88e3ff', 3.8, 0.55, 2);
+          this.hazards.spawnSparks(goalie.pos.x + goalie.forwardDirX * 1.1, RINK_DIMENSIONS.iceY + 0.7, 0, '#ccf8ff', 14, 5.5);
+        } else if (gSkill.id === 'wrapped_gift_wall') {
+          this.sound.playJingleChime();
+          this.hazards.spawnRingBurst(goalie.pos.x + goalie.forwardDirX * 1.1, 0, '#ff4d5e', 3.6, 0.5, 2);
+          this.hazards.spawnSparks(goalie.pos.x + goalie.forwardDirX * 1.1, RINK_DIMENSIONS.iceY + 0.8, 0, '#ffe066', 14, 5.8);
+        } else if (gSkill.id === 'aurora_mirror') {
+          this.sound.playBlinkShimmer();
+          this.hazards.spawnEnergyPillar(goalie.pos.x, -goalie.pos.z * 0.92, '#45f5c0', 0.75, 4.5, 0.6);
+          this.hazards.spawnRingBurst(goalie.pos.x, -goalie.pos.z * 0.92, '#45f5c0', 3.4, 0.5, 2);
+        }
       }
       if (gOut.belchTriggered) {
-        this.sound.playSkillCast(180);
-        this.hazards.spawnRingBurst(goalie.pos.x, goalie.pos.z, '#94f530', 6.5, 0.7);
-        this.showBanner('TUNDRA BELCH!', `${goalie.spec.name} blasts the crease clear!`, '#a4ff3d', 1.6);
+        this.sound.playBelch();
+        const belchYaw = goalie.forwardDirX > 0 ? Math.PI / 2 : -Math.PI / 2;
+        this.hazards.spawnDirectionalCone(goalie.pos.x, goalie.pos.z, belchYaw, '#94f530', 6.8, 3.8, 0.78);
+        this.hazards.spawnRingBurst(goalie.pos.x, goalie.pos.z, '#94f530', 6.5, 0.7, 2);
+        this.hazards.spawnSteamCloud(goalie.pos.x + goalie.forwardDirX * 2.2, goalie.pos.z, 2.2, 7, '#a8ff47');
+        this.cameraRig.addShake(0.32);
+
+        // Blow nearby enemy attackers out of the crease too!
+        const enemies = goalie.side === 'home' ? this.awaySkaters : this.homeSkaters;
+        for (const opp of enemies) {
+          if (opp.inPenaltyBox) continue;
+          const dx = opp.pos.x - goalie.pos.x;
+          const dz = opp.pos.z - goalie.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 6.8 && dx * goalie.forwardDirX > -0.5) {
+            const nx = d > 0.01 ? dx / d : goalie.forwardDirX;
+            const nz = d > 0.01 ? dz / d : 0;
+            if (opp.applyKnockdown(nx * 10.5, nz * 8.5, 1.15)) {
+              if (this.puck.owner?.id === opp.id) {
+                this.puck.releaseWithImpulse(goalie.forwardDirX * 14, 2.4, (Math.random() - 0.5) * 5, goalie.side, goalie.id, 0.3);
+              }
+            }
+          }
+        }
+        this.showBanner('TUNDRA BELCH!', `${goalie.spec.name} blasts pucks & attackers clear!`, '#a4ff3d', 1.6);
       }
     }
 
@@ -867,6 +987,14 @@ export class GameController {
           this.sound.playBodyCheck();
           this.cameraRig.addShake(0.3);
         }
+      },
+      {
+        windForceX: homeAura.windForceX,
+        auroraActive: this.coachManager.isAuroraSurgeActive(),
+        drumbeatSide: this.coachManager.getActiveDrumbeatSide(),
+        refCharmActive: this.referee.charmTimer > 0,
+        refX: this.referee.pos.x,
+        refZ: this.referee.pos.z,
       }
     );
 
@@ -969,25 +1097,33 @@ export class GameController {
       speed *= 1.38;
       this.puck.crackerBlast = true;
       skater.crackerShotReady = false;
-      this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.6, skater.pos.z, '#ff6438', 18, 7.5);
-      this.cameraRig.addShake(0.38);
+      this.sound.playFireworkPop();
+      this.hazards.spawnFireworkBurst(skater.pos.x, RINK_DIMENSIONS.iceY + 0.65, skater.pos.z, '#ff6438');
+      this.cameraRig.addShake(0.4);
     }
     if (skater.ricochetShotReady) {
-      this.puck.ricochetTimer = 4.2;
+      this.puck.ricochetTimer = 4.6;
       skater.ricochetShotReady = false;
-      this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.5, skater.pos.z, '#a6ff38', 14, 6);
+      this.sound.playSlimeSplat();
+      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#a6ff38', 3.4, 0.45, 2);
+      this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.5, skater.pos.z, '#a6ff38', 16, 6.5);
     }
     if (skater.owlSwoopReady || aura.auroraCurveActive) {
       this.puck.auroraCurveSide = skater.side;
-      this.puck.auroraCurveTimer = 2.6;
+      this.puck.auroraCurveTimer = 2.8;
       if (skater.owlSwoopReady) {
-        speed *= 1.24;
-        liftY = 3.2;
+        speed *= 1.26;
+        liftY = 3.1;
         skater.owlSwoopReady = false;
+        this.sound.playBlinkShimmer();
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#a882ff', 3.8, 0.48, 2);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.9, skater.pos.z, '#b894ff', 16, 6.2);
       }
     }
     if (this.puck.cometTimer > 0) {
       speed *= 1.35;
+      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffaa38', 3.6, 0.45);
+      this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.5, skater.pos.z, '#ffba42', 14, 7.2);
     }
 
     skater.yaw = Math.atan2(dirX, dirZ);
@@ -1131,157 +1267,313 @@ export class GameController {
     const fx = Math.sin(skater.yaw);
     const fz = Math.cos(skater.yaw);
 
-    this.sound.playSkillCast(skater.team.factionType === 'troll' ? 240 : skater.team.factionType === 'elf' ? 760 : 500);
-    this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, sk.color, 4.5, 0.55);
+    this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, sk.color, 4.8, 0.58, 2);
     this.coachManager.addMeter(skater.side, 5);
 
     switch (sk.id) {
       // --- NORDIC HUMANS ---
       case 'sauna_loyly_burst':
-        this.hazards.meltEnemyPatches(skater.side, skater.pos.x, skater.pos.z, 6.5);
+        this.sound.playSteamBurst();
+        this.hazards.meltEnemyPatches(skater.side, skater.pos.x, skater.pos.z, 7.2);
+        this.hazards.spawnSteamCloud(skater.pos.x, skater.pos.z, 3.2, 12, '#fff0db');
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffae52', 6.4, 0.68, 3);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.9, skater.pos.z, '#ffcf8f', 22, 7.2);
+        this.cameraRig.addShake(0.28);
         for (const opp of opps) {
+          if (opp.inPenaltyBox) continue;
           const dx = opp.pos.x - skater.pos.x;
           const dz = opp.pos.z - skater.pos.z;
           const d = Math.hypot(dx, dz);
-          if (d < 4.8 && d > 0.01) {
-            opp.applyKnockdown((dx / d) * 10, (dz / d) * 10, 1.1);
+          if (d < 5.2 && d > 0.01) {
+            if (opp.applyKnockdown((dx / d) * 10.5, (dz / d) * 10.5, 1.15)) {
+              // Dislodge puck cleanly whenever an opponent is blasted off their skates!
+              if (this.puck.owner?.id === opp.id) {
+                this.puck.releaseWithImpulse((dx / d) * 8.0, 2.0, (dz / d) * 8.0, skater.side, skater.id, 0.3);
+              }
+            }
           }
         }
-        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.9, skater.pos.z, '#ffcf8f', 16, 6);
         break;
 
       case 'valkyrie_shock_check':
+        this.sound.playSkillCast(440);
         skater.shockCheckReady = true;
-        skater.startCheckLunge();
+        skater.shockCheckTimer = sk.durationSec;
+        skater.checkCooldown = 0;
+        skater.startCheckLunge(true);
+        this.hazards.spawnDirectionalCone(skater.pos.x, skater.pos.z, skater.yaw, '#7cc8ff', 5.4, 2.8, 0.56);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.8, skater.pos.z, '#b8f2ff', 16, 6.4);
+        // Immediate frost shockwave stagger in front cone!
+        for (const opp of opps) {
+          if (opp.inPenaltyBox || opp.knockdownTimer > 0) continue;
+          const dx = opp.pos.x - skater.pos.x;
+          const dz = opp.pos.z - skater.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 4.4 && d > 0.01) {
+            const dot = (dx * fx + dz * fz) / d;
+            if (dot > 0.45) {
+              opp.slowDebuffTimer = Math.max(opp.slowDebuffTimer, 1.8);
+              opp.vel.x += (dx / d) * 5.2;
+              opp.vel.z += (dz / d) * 5.2;
+            }
+          }
+        }
         break;
 
       case 'birch_split_fake': {
-        const ang = skater.yaw + 0.45;
-        this.hazards.spawnDecoyPuck(skater.pos.x, skater.pos.z, Math.sin(ang) * 18, Math.cos(ang) * 18);
+        this.sound.playBlinkShimmer();
+        const attackDir = skater.side === 'home' ? 1 : -1;
+        const enemyNetX = attackDir * getGoalLineX();
+        // Aim decoy toward the opposite corner of the net from Mikko so it genuinely pulls the goalie out of position!
+        const decoyTargetZ = skater.pos.z >= 0 ? -4.2 : 4.2;
+        let dx = enemyNetX - skater.pos.x;
+        let dz = decoyTargetZ - skater.pos.z;
+        const len = Math.hypot(dx, dz) || 1;
+        dx /= len;
+        dz /= len;
+        this.hazards.spawnDecoyPuck(skater.pos.x, skater.pos.z, dx * 20, dz * 20);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.35, skater.pos.z, '#d8f1ff', 16, 5.8);
         break;
       }
 
       case 'sisu_rally':
+        this.sound.playHornBlast();
+        this.hazards.spawnEnergyPillar(skater.pos.x, skater.pos.z, '#ffd166', 1.15, 6.5, 0.78);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffd166', 9.5, 0.72, 3);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 1.0, skater.pos.z, '#ffe48a', 20, 6.8);
         for (const m of mates) {
-          if (Math.hypot(m.pos.x - skater.pos.x, m.pos.z - skater.pos.z) < 11) {
+          if (m.inPenaltyBox) continue;
+          if (Math.hypot(m.pos.x - skater.pos.x, m.pos.z - skater.pos.z) < 12.5) {
             m.stamina = 1.0;
-            m.speedBuffTimer = Math.max(m.speedBuffTimer, 4.8);
-            m.unTrippableTimer = Math.max(m.unTrippableTimer, 5.0);
+            m.slowDebuffTimer = 0; // True Finnish Sisu shakes off slows!
+            m.speedBuffTimer = Math.max(m.speedBuffTimer, 5.0);
+            m.unTrippableTimer = Math.max(m.unTrippableTimer, 5.2);
+            if (m.id !== skater.id) {
+              this.hazards.spawnTether(skater.pos, m.pos, '#ffd466', 0.55, 0.065, false);
+              this.hazards.spawnRingBurst(m.pos.x, m.pos.z, '#ffd466', 2.8, 0.45);
+            }
           }
         }
         break;
 
       case 'frost_trail_surge':
+        this.sound.playIceScrape();
+        this.sound.playSkillCast(640);
         skater.speedBuffTimer = Math.max(skater.speedBuffTimer, 2.8);
-        this.hazards.spawnIcePatch('frost_ribbon', skater.side, skater.pos.x, skater.pos.z, 1.4, 3.5);
+        skater.frostTrailAccum = 0;
+        skater.vel.x += fx * 4.2;
+        skater.vel.z += fz * 4.2;
+        this.hazards.spawnIcePatch('frost_ribbon', skater.side, skater.pos.x, skater.pos.z, 1.5, 3.8);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.4, skater.pos.z, '#7ceeff', 18, 6.4);
         break;
 
       // --- SÁMI NATIVES ---
       case 'lasso_puck_snatch': {
+        this.sound.playLassoWhip();
         const dPuck = Math.hypot(this.puck.pos.x - skater.pos.x, this.puck.pos.z - skater.pos.z);
-        if (dPuck < 6.2) {
-          this.hazards.spawnTether(skater.pos, this.puck.pos, '#f2bd3d', 0.36);
+        if (dPuck < 7.6 && this.puck.owner?.id !== skater.id) {
+          this.hazards.spawnTether(skater.pos, this.puck.pos, '#f2bd3d', 0.46, 0.08, true);
+          this.hazards.spawnRingBurst(this.puck.pos.x, this.puck.pos.z, '#f2bd3d', 2.8, 0.4);
+          this.hazards.spawnSparks(this.puck.pos.x, RINK_DIMENSIONS.iceY + 0.35, this.puck.pos.z, '#ffe478', 16, 6.2);
+          if (this.puck.owner) {
+            const victim = opps.find((o) => o.id === this.puck.owner?.id);
+            if (victim) victim.slowDebuffTimer = Math.max(victim.slowDebuffTimer, 1.2);
+          }
           this.puck.owner = skater;
           this.puck.lastTouchSide = skater.side;
-          this.puck.pickupCooldown = 0.25;
+          this.puck.passTargetId = null;
+          this.puck.passTimer = 0;
+          this.puck.pickupCooldown = 0.28;
+        } else {
+          // Visual forward whip attempt + 55% cooldown refund if puck was out of range!
+          this.tmpVec2.set(skater.pos.x + fx * 5.2, RINK_DIMENSIONS.iceY + 0.1, skater.pos.z + fz * 5.2);
+          this.hazards.spawnTether(skater.pos, this.tmpVec2, '#f2bd3d', 0.3, 0.06, true);
+          skater.skillCooldown = sk.cooldownSec * 0.45;
         }
         break;
       }
 
       case 'stag_rush':
-        skater.knockdownImmuneTimer = Math.max(skater.knockdownImmuneTimer, 2.3);
-        skater.vel.x += fx * 6.4;
-        skater.vel.z += fz * 6.4;
+        this.sound.playHornBlast();
+        skater.knockdownImmuneTimer = Math.max(skater.knockdownImmuneTimer, 2.4);
+        skater.unTrippableTimer = Math.max(skater.unTrippableTimer, 2.4);
+        skater.vel.x = fx * 9.8;
+        skater.vel.z = fz * 9.8;
+        this.hazards.spawnEnergyPillar(skater.pos.x, skater.pos.z, '#6bf7ce', 0.95, 5.2, 0.55);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.65, skater.pos.z, '#64ffd6', 20, 7.0);
         break;
 
       case 'harmonic_pulse':
+        this.sound.playJingleChime();
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#52e8ff', 7.4, 0.72, 3);
+        this.hazards.spawnEnergyPillar(skater.pos.x, skater.pos.z, '#46f2b5', 1.1, 4.8, 0.65);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.85, skater.pos.z, '#6efce0', 22, 6.4, 3.0);
         for (const opp of opps) {
-          if (Math.hypot(opp.pos.x - skater.pos.x, opp.pos.z - skater.pos.z) < 6.5) {
-            opp.slowDebuffTimer = Math.max(opp.slowDebuffTimer, 3.4);
+          if (opp.inPenaltyBox) continue;
+          if (Math.hypot(opp.pos.x - skater.pos.x, opp.pos.z - skater.pos.z) < 7.0) {
+            opp.slowDebuffTimer = Math.max(opp.slowDebuffTimer, 3.6);
+            // Genuinely disrupt enemy poke-checks & sweeps!
+            opp.pokeTimer = 0;
+            opp.sweepTripTimer = 0;
+            opp.pokeCooldown = Math.max(opp.pokeCooldown, 2.5);
+            this.hazards.spawnRingBurst(opp.pos.x, opp.pos.z, '#52e8ff', 2.2, 0.42);
           }
         }
         break;
 
       case 'aurora_blink_deke': {
+        this.sound.playBlinkShimmer();
         const startPos = skater.pos.clone();
-        skater.pos.x = THREE.MathUtils.clamp(skater.pos.x + fx * 3.2, -28.5, 28.5);
-        skater.pos.z = THREE.MathUtils.clamp(skater.pos.z + fz * 3.2, -12.8, 12.8);
-        this.hazards.spawnTether(startPos, skater.pos, '#46f2b5', 0.42);
-        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.7, skater.pos.z, '#52ffd0', 14, 5.5);
+        const carryingPuck = this.puck.owner?.id === skater.id;
+
+        // Ice-safe stepped blink: respects rounded rink corners AND never clips inside/through goal cages!
+        const steps = 8;
+        const stepDist = 3.8 / steps;
+        this.tmpVec2.set(0, 0, 0);
+        for (let i = 0; i < steps; i++) {
+          skater.pos.x += fx * stepDist;
+          skater.pos.z += fz * stepDist;
+          resolveRinkBounds(skater.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius, 0, false);
+          resolveSkaterGoalCageCollision(skater.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius);
+        }
+        skater.knockdownImmuneTimer = Math.max(skater.knockdownImmuneTimer, 0.5);
+        skater.unTrippableTimer = Math.max(skater.unTrippableTimer, 0.5);
+        skater.vel.x = fx * Math.max(Math.hypot(skater.vel.x, skater.vel.z), skater.maxSpeed * 1.15);
+        skater.vel.z = fz * Math.max(Math.hypot(skater.vel.x, skater.vel.z), skater.maxSpeed * 1.15);
+        skater.syncTransform();
+
+        // Keep carried puck cleanly synced to Jovnna's blade after phase-blink!
+        if (carryingPuck) {
+          skater.getBladeWorldPosition(this.puck.pos);
+          this.puck.prevPos.copy(this.puck.pos);
+        }
+
+        this.hazards.spawnAfterimage(startPos.x, startPos.z, skater.yaw, '#46f2b5');
+        this.hazards.spawnTether(startPos, skater.pos, '#46f2b5', 0.48, 0.11, false);
+        this.hazards.spawnEnergyPillar(skater.pos.x, skater.pos.z, '#46f2b5', 0.85, 5.4, 0.52);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#7cffd8', 3.8, 0.48, 2);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.8, skater.pos.z, '#52ffd0', 20, 6.8);
         break;
       }
 
       case 'owl_swoop_onetimer':
+        this.sound.playBlinkShimmer();
         skater.owlSwoopReady = true;
-        skater.vel.x += fx * 4.4;
-        skater.vel.z += fz * 4.4;
+        skater.owlLeapTimer = 0.72; // Graceful aerial glide right over ice puddles!
+        skater.vel.x = fx * Math.max(skater.maxSpeed * 1.25, Math.hypot(skater.vel.x, skater.vel.z) + 3.2);
+        skater.vel.z = fz * Math.max(skater.maxSpeed * 1.25, Math.hypot(skater.vel.x, skater.vel.z) + 3.2);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#9b7dff', 4.2, 0.52, 2);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.9, skater.pos.z, '#b894ff', 18, 6.2, 3.0);
         break;
 
       // --- SANTA'S JOULUTONTUT ---
       case 'molasses_glaze':
-        this.hazards.spawnIcePatch('molasses', skater.side, skater.pos.x - fx * 1.1, skater.pos.z - fz * 1.1, 3.6, 7.0);
+        this.sound.playSlimeSplat();
+        this.hazards.spawnIcePatch('molasses', skater.side, skater.pos.x - fx * 1.1, skater.pos.z - fz * 1.1, 3.8, 7.5);
+        this.hazards.spawnSparks(skater.pos.x - fx * 1.1, RINK_DIMENSIONS.iceY + 0.25, skater.pos.z - fz * 1.1, '#d98434', 16, 5.2);
         break;
 
       case 'jingle_bell_ring':
+        this.sound.playJingleChime();
+        this.hazards.spawnJingleBells(skater.pos.x, skater.pos.z, 6);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffd857', 6.2, 0.65, 3);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 1.0, skater.pos.z, '#ffe878', 22, 6.8);
         for (const opp of opps) {
-          if (Math.hypot(opp.pos.x - skater.pos.x, opp.pos.z - skater.pos.z) < 5.0) {
-            opp.stunTimer = Math.max(opp.stunTimer, 1.35);
+          if (opp.inPenaltyBox) continue;
+          if (Math.hypot(opp.pos.x - skater.pos.x, opp.pos.z - skater.pos.z) < 5.4) {
+            opp.stunTimer = Math.max(opp.stunTimer, 1.45);
+            this.hazards.spawnRingBurst(opp.pos.x, opp.pos.z, '#ffe464', 2.2, 0.42);
             if (this.puck.owner?.id === opp.id) {
-              this.puck.releaseWithImpulse((Math.random() - 0.5) * 5, 1.5, (Math.random() - 0.5) * 5, opp.side, opp.id, 0.35);
+              this.puck.releaseWithImpulse((Math.random() - 0.5) * 6, 1.8, (Math.random() - 0.5) * 6, opp.side, opp.id, 0.35);
             }
           }
         }
         break;
 
       case 'ribbon_spin_storm':
+        this.sound.playJingleChime();
         skater.knockdownImmuneTimer = Math.max(skater.knockdownImmuneTimer, 2.0);
         skater.unTrippableTimer = Math.max(skater.unTrippableTimer, 2.0);
+        skater.trickCooldown = 0;
         skater.startTrick('spin');
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ff4d72', 4.6, 0.55, 2);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.85, skater.pos.z, '#ffe066', 18, 6.4);
         break;
 
       case 'sleigh_bell_warp':
+        this.sound.playJingleChime();
         skater.speedBuffTimer = Math.max(skater.speedBuffTimer, 3.5);
         skater.stamina = 1.0;
+        this.hazards.spawnEnergyPillar(skater.pos.x, skater.pos.z, '#ffe375', 0.9, 5.5, 0.58);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.8, skater.pos.z, '#ffe878', 22, 7.2);
         break;
 
       case 'christmas_cracker_slap':
+        this.sound.playFireworkPop();
         skater.crackerShotReady = true;
+        this.hazards.spawnFireworkBurst(skater.pos.x, RINK_DIMENSIONS.iceY + 0.85, skater.pos.z, '#ff7d38');
         break;
 
       // --- TROLLS / SNOTGURGLES ---
-      case 'mucus_splat':
-        this.hazards.spawnIcePatch('mucus', skater.side, skater.pos.x + fx * 2.2, skater.pos.z + fz * 2.2, 2.8, 7.5);
+      case 'mucus_splat': {
+        this.sound.playSlimeSplat();
+        const tx = skater.pos.x + fx * 2.4;
+        const tz = skater.pos.z + fz * 2.4;
+        this.tmpVec2.set(tx, RINK_DIMENSIONS.iceY + 0.1, tz);
+        this.hazards.spawnTether(skater.pos, this.tmpVec2, '#9cf52c', 0.34, 0.085, true);
+        this.hazards.spawnIcePatch('mucus', skater.side, tx, tz, 3.0, 7.5);
+        this.hazards.spawnSparks(tx, RINK_DIMENSIONS.iceY + 0.25, tz, '#b8ff42', 16, 5.6);
         break;
+      }
 
       case 'avalanche_slam':
-        skater.knockdownImmuneTimer = Math.max(skater.knockdownImmuneTimer, 2.1);
-        skater.checkLungeTimer = 1.8;
-        skater.vel.x = fx * 9.0;
-        skater.vel.z = fz * 9.0;
+        this.sound.playQuakeBoom();
+        skater.knockdownImmuneTimer = Math.max(skater.knockdownImmuneTimer, 2.2);
+        skater.unTrippableTimer = Math.max(skater.unTrippableTimer, 2.2);
+        skater.checkLungeTimer = 2.0;
+        skater.vel.x = fx * 10.4;
+        skater.vel.z = fz * 10.4;
+        this.cameraRig.addShake(0.28);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#8ed438', 5.2, 0.58, 2);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.7, skater.pos.z, '#c8f4ff', 20, 6.8);
         break;
 
       case 'stink_cloud_shroud':
-        this.hazards.spawnIcePatch('stink_cloud', skater.side, skater.pos.x, skater.pos.z, 4.4, 5.5);
-        this.referee.blindedTimer = Math.max(this.referee.blindedTimer, 2.2);
+        this.sound.playBelch();
+        this.hazards.spawnIcePatch('stink_cloud', skater.side, skater.pos.x, skater.pos.z, 4.6, 6.0);
+        this.hazards.spawnSteamCloud(skater.pos.x, skater.pos.z, 3.0, 10, '#8fe82c');
+        this.referee.blindedTimer = Math.max(this.referee.blindedTimer, 3.0);
         break;
 
       case 'slime_lash_steal': {
+        this.sound.playSlimeSplat();
         const dPuck = Math.hypot(this.puck.pos.x - skater.pos.x, this.puck.pos.z - skater.pos.z);
-        if (dPuck < 5.6) {
-          this.hazards.spawnTether(skater.pos, this.puck.pos, '#a6ff38', 0.36);
+        if (dPuck < 7.0 && this.puck.owner?.id !== skater.id) {
+          this.hazards.spawnTether(skater.pos, this.puck.pos, '#a6ff38', 0.46, 0.095, true);
+          this.hazards.spawnRingBurst(this.puck.pos.x, this.puck.pos.z, '#a6ff38', 2.8, 0.42);
+          this.hazards.spawnSparks(this.puck.pos.x, RINK_DIMENSIONS.iceY + 0.35, this.puck.pos.z, '#b8ff42', 16, 6.2);
           if (this.puck.owner) {
             const victim = opps.find((o) => o.id === this.puck.owner?.id);
-            if (victim) victim.slowDebuffTimer = Math.max(victim.slowDebuffTimer, 2.5);
+            if (victim) victim.slowDebuffTimer = Math.max(victim.slowDebuffTimer, 2.8);
           }
           this.puck.owner = skater;
           this.puck.lastTouchSide = skater.side;
-          this.puck.pickupCooldown = 0.25;
+          this.puck.passTargetId = null;
+          this.puck.passTimer = 0;
+          this.puck.pickupCooldown = 0.28;
+        } else {
+          this.tmpVec2.set(skater.pos.x + fx * 4.8, RINK_DIMENSIONS.iceY + 0.1, skater.pos.z + fz * 4.8);
+          this.hazards.spawnTether(skater.pos, this.tmpVec2, '#a6ff38', 0.3, 0.075, true);
+          skater.skillCooldown = sk.cooldownSec * 0.45;
         }
         break;
       }
 
       case 'ricochet_boulder_slap':
+        this.sound.playSlimeSplat();
         skater.ricochetShotReady = true;
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#b8ff47', 4.4, 0.52, 2);
+        this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.7, skater.pos.z, '#b8ff47', 18, 6.5);
         break;
     }
 
@@ -1297,9 +1589,13 @@ export class GameController {
     const team = side === 'home' ? this.homeTeam : this.awayTeam;
     const mates = side === 'home' ? this.homeSkaters : this.awaySkaters;
     const opps = side === 'home' ? this.awaySkaters : this.homeSkaters;
+    const coachX = side === 'home' ? -8.8 : 8.8;
+    const coachZ = -(RINK_DIMENSIONS.width / 2) + 0.6;
 
     this.sound.playCoachSpell();
-    this.crowd.boostExcitement(0.82, tier === 3);
+    this.crowd.boostExcitement(0.86, tier === 3);
+    this.hazards.spawnEnergyPillar(coachX, coachZ, spell.color, 1.2, 8.0, 0.9);
+    this.hazards.spawnRingBurst(coachX, coachZ, spell.color, 10.0, 0.75, 2);
     this.showBanner(
       `${team.coach.name.toUpperCase()}: ${spell.name.toUpperCase()}!`,
       spell.shortDesc,
@@ -1309,72 +1605,102 @@ export class GameController {
 
     switch (spell.id) {
       case 'sauna_steam_aura':
+        this.sound.playSteamBurst();
         this.hazards.meltEnemyPatches(side, 0, 0, 40);
+        this.hazards.spawnSteamCloud(0, 0, 14.0, 18, '#fff0d8');
         for (const m of mates) {
           m.stamina = 1.0;
+          m.slowDebuffTimer = 0;
           m.speedBuffTimer = Math.max(m.speedBuffTimer, 8.0);
+          this.hazards.spawnRingBurst(m.pos.x, m.pos.z, '#ffae52', 3.4, 0.55);
         }
         break;
 
       case 'arctic_tailwind':
-        // Handled dynamically via CoachManager windForceX & snowBoostAmount
+        this.sound.playSteamBurst();
+        this.hazards.spawnRingBurst(0, 0, '#7cd8ff', 14.0, 0.8, 2);
         break;
 
       case 'horn_of_pohjola':
+        this.sound.playHornBlast();
         this.hazards.meltEnemyPatches(side, 0, 0, 40);
-        this.cameraRig.addShake(0.45);
+        this.cameraRig.addShake(0.52);
+        this.hazards.spawnRingBurst(coachX, coachZ, '#ffd466', 22.0, 0.95, 3);
         for (const m of mates) {
           m.stamina = 1.0;
+          m.slowDebuffTimer = 0;
           m.knockdownImmuneTimer = Math.max(m.knockdownImmuneTimer, 10.0);
+          this.hazards.spawnEnergyPillar(m.pos.x, m.pos.z, '#ffd466', 0.85, 5.2, 0.75);
         }
         break;
 
       case 'drumbeat_cadence':
+        this.sound.playJingleChime();
+        for (const m of mates) {
+          this.hazards.spawnRingBurst(m.pos.x, m.pos.z, '#f2bd3d', 3.5, 0.55, 2);
+        }
+        break;
+
       case 'aurora_borealis_surge':
-        // Handled via CoachManager team aura & auroraBoostAmount
+        this.sound.playBlinkShimmer();
+        this.hazards.spawnRingBurst(0, 0, '#46f2b5', 16.0, 0.9, 3);
+        this.hazards.spawnSparks(0, 3.2, 0, '#7efce0', 26, 9.0, 2.5);
         break;
 
       case 'spectral_reindeer_stampede':
+        this.sound.playHornBlast();
         this.hazards.spawnReindeerStampede(side);
-        this.cameraRig.addShake(0.35);
+        this.cameraRig.addShake(0.42);
         break;
 
       case 'nice_list_charm':
+        this.sound.playJingleChime();
         this.referee.charmBySanta(side, 10.0);
+        this.hazards.spawnRingBurst(this.referee.pos.x, this.referee.pos.z, '#ffe078', 4.5, 0.65, 2);
+        this.hazards.spawnSparks(this.referee.pos.x, RINK_DIMENSIONS.iceY + 1.5, this.referee.pos.z, '#ffe878', 18, 5.5);
         break;
 
       case 'gift_drop_barrage':
+        this.sound.playJingleChime();
         this.hazards.spawnGiftBarrage(side);
         break;
 
       case 'hyper_sleigh_flyby':
+        this.sound.playJingleChime();
         this.hazards.spawnSleighFlyby(side);
         this.puck.cometTimer = 9.5;
+        this.hazards.spawnFireworkBurst(this.puck.pos.x, RINK_DIMENSIONS.iceY + 0.5, this.puck.pos.z, '#ffba42');
         break;
 
       case 'stinky_fish_distraction': {
+        this.sound.playSlimeSplat();
         const fx = (Math.random() - 0.5) * 10;
         const fz = (Math.random() - 0.5) * 8;
-        this.hazards.spawnStinkyFish(fx, fz, 8.0);
+        this.hazards.spawnStinkyFish(fx, fz, 8.0, side);
         this.referee.distractWithFish(fx, fz, 8.0);
         break;
       }
 
       case 'snot_slush_mire': {
+        this.sound.playSlimeSplat();
         const enemyZoneX = side === 'home' ? 16.5 : -16.5;
         this.hazards.spawnIcePatch('snot_slush', side, enemyZoneX, -3.5, 6.2, 8.5);
         this.hazards.spawnIcePatch('snot_slush', side, enemyZoneX, 3.5, 6.2, 8.5);
+        this.hazards.spawnRingBurst(enemyZoneX, 0, '#7be820', 9.5, 0.68, 2);
+        this.hazards.spawnSparks(enemyZoneX, RINK_DIMENSIONS.iceY + 0.4, 0, '#a8ff3d', 24, 7.5);
         break;
       }
 
       case 'troll_stomp_quake':
-        this.cameraRig.addShake(1.0);
-        this.sound.playBodyCheck();
+        this.cameraRig.addShake(1.1);
+        this.sound.playQuakeBoom();
+        this.hazards.spawnQuakeEffects(0, 0);
         for (const opp of opps) {
           if (!opp.inPenaltyBox) {
-            opp.applyTrip(1.65);
+            opp.applyTrip(1.7);
+            this.hazards.spawnRingBurst(opp.pos.x, opp.pos.z, '#c4ff4d', 3.0, 0.45);
             if (this.puck.owner?.id === opp.id) {
-              this.puck.releaseWithImpulse((Math.random() - 0.5) * 7, 3.0, (Math.random() - 0.5) * 7, opp.side, opp.id, 0.35);
+              this.puck.releaseWithImpulse((Math.random() - 0.5) * 8, 3.2, (Math.random() - 0.5) * 8, opp.side, opp.id, 0.35);
             }
           }
         }
@@ -1407,6 +1733,13 @@ export class GameController {
           b.pos.x += nx * overlap * 0.5;
           b.pos.z += nz * overlap * 0.5;
 
+          // Keep separated skaters strictly inside rounded rink boards & outside goal cages!
+          this.tmpVec2.set(0, 0, 0);
+          resolveRinkBounds(a.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius, 0, false);
+          resolveSkaterGoalCageCollision(a.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius);
+          resolveRinkBounds(b.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius, 0, false);
+          resolveSkaterGoalCageCollision(b.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius);
+
           if (a.side !== b.side) {
             this.evaluateBodyCheck(a, b, nx, nz);
             this.evaluateBodyCheck(b, a, -nx, -nz);
@@ -1423,39 +1756,66 @@ export class GameController {
   }
 
   private evaluateBodyCheck(attacker: Skater, victim: Skater, nx: number, nz: number): void {
-    const isChecking =
-      attacker.checkLungeTimer > 0 ||
-      (attacker.skillActiveTimer > 0 &&
-        (attacker.spec.skill.id === 'stag_rush' || attacker.spec.skill.id === 'avalanche_slam'));
+    const isStag = attacker.isStagRushing;
+    const isBoulder = attacker.isBoulderRolling;
+    const isChecking = attacker.checkLungeTimer > 0 || isStag || isBoulder;
     if (!isChecking || victim.knockdownTimer > 0) return;
 
-    const atkPower = (attacker.spec.stats.checking * 0.8 + Math.hypot(attacker.vel.x, attacker.vel.z) * 0.55) * attacker.weight;
-    const defResist = victim.spec.stats.balance * 0.72 * victim.weight;
-    const shockBonus = attacker.shockCheckReady ? 1.55 : 1.0;
+    // Ribbon Spin-Storm deflects incoming body checks with festive sparkles!
+    if (victim.isRibbonSpinActive) {
+      attacker.vel.x = -nx * 6.5;
+      attacker.vel.z = -nz * 6.5;
+      attacker.checkLungeTimer = 0;
+      this.sound.playJingleChime();
+      this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#ff6b8b', 3.0, 0.36);
+      this.hazards.spawnSparks(victim.pos.x, RINK_DIMENSIONS.iceY + 0.85, victim.pos.z, '#ffe066', 12, 5.8);
+      return;
+    }
 
-    if (atkPower * shockBonus > defResist * 1.12) {
-      const knocked = victim.applyKnockdown(nx * 8.2 * shockBonus, nz * 8.2 * shockBonus, 1.05);
+    const atkPower =
+      (attacker.spec.stats.checking * 0.8 + Math.hypot(attacker.vel.x, attacker.vel.z) * 0.55) * attacker.weight;
+    const defResist = victim.spec.stats.balance * 0.72 * victim.weight;
+    const skillMult = attacker.shockCheckReady ? 1.65 : isBoulder ? 1.7 : isStag ? 1.48 : 1.0;
+
+    if (atkPower * skillMult > defResist * 1.12) {
+      const knockSpeed = 8.4 * skillMult;
+      const knocked = victim.applyKnockdown(nx * knockSpeed, nz * knockSpeed, isBoulder ? 1.35 : 1.1);
       if (knocked) {
         // Brief anti-stunlock protection so you never get chain-checked right after getting up
-        victim.knockdownImmuneTimer = Math.max(victim.knockdownImmuneTimer, 2.6);
+        victim.knockdownImmuneTimer = Math.max(victim.knockdownImmuneTimer, 2.5);
         this.sound.playBodyCheck();
-        this.cameraRig.addShake(0.28);
+        this.cameraRig.addShake(attacker.shockCheckReady || isBoulder ? 0.42 : 0.28);
         this.crowd.boostExcitement(0.68);
         this.coachManager.addMeter(attacker.side, 6);
-        this.hazards.spawnSparks(victim.pos.x, RINK_DIMENSIONS.iceY + 0.8, victim.pos.z, '#e8f4ff', 10, 5);
+        this.hazards.spawnSparks(victim.pos.x, RINK_DIMENSIONS.iceY + 0.8, victim.pos.z, '#e8f4ff', 14, 5.8);
 
         if (attacker.shockCheckReady) {
           attacker.shockCheckReady = false;
-          this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#7cc8ff', 4.6, 0.5);
+          attacker.shockCheckTimer = 0;
+          this.sound.playQuakeBoom();
+          this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#7cc8ff', 5.8, 0.58, 3);
+          this.hazards.spawnEnergyPillar(victim.pos.x, victim.pos.z, '#7cc8ff', 0.9, 4.8, 0.55);
+          this.hazards.spawnSparks(victim.pos.x, RINK_DIMENSIONS.iceY + 0.9, victim.pos.z, '#b8f2ff', 20, 7.2);
+        } else if (isBoulder) {
+          this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#9cf52c', 4.6, 0.48, 2);
+        } else if (isStag) {
+          this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#6bf7ce', 4.4, 0.46, 2);
         }
 
         if (this.puck.owner?.id === victim.id) {
-          this.puck.releaseWithImpulse(nx * 6.5 + (Math.random() - 0.5) * 4, 1.6, nz * 6.5 + (Math.random() - 0.5) * 4, victim.side, victim.id, 0.35);
+          this.puck.releaseWithImpulse(
+            nx * 6.8 + (Math.random() - 0.5) * 4,
+            1.7,
+            nz * 6.8 + (Math.random() - 0.5) * 4,
+            victim.side,
+            victim.id,
+            0.35
+          );
         }
 
         // Check for BOARDING penalty if smashed violently right against the boards!
         const nearBoards = Math.abs(victim.pos.x) > 27.5 || Math.abs(victim.pos.z) > 12.2;
-        if (nearBoards && atkPower * shockBonus > defResist * 1.4) {
+        if (nearBoards && atkPower * skillMult > defResist * 1.4) {
           const inStink = this.hazards.isPointInStinkCloud(victim.pos.x, victim.pos.z);
           const foul = this.referee.evaluateFoul(
             attacker.side,
@@ -1473,7 +1833,10 @@ export class GameController {
           }
         }
       }
-      attacker.checkLungeTimer = 0;
+      // Boulder roll & Stag Rush keep bowling through multiple enemies instead of stopping after the first hit!
+      if (!isBoulder && !isStag) {
+        attacker.checkLungeTimer = 0;
+      }
     }
   }
 
@@ -1488,6 +1851,14 @@ export class GameController {
     const dz = target.pos.z - poker.pos.z;
     const dot = (dx * fx + dz * fz) / Math.max(dist, 0.01);
     if (dot < 0.32) return;
+
+    // Ribbon Spin-Storm shields the puck from poke checks & sweep trips!
+    if (target.isRibbonSpinActive && dist < 2.05) {
+      this.hazards.spawnSparks(target.pos.x, RINK_DIMENSIONS.iceY + 0.7, target.pos.z, '#ff6b8b', 8, 4.8);
+      poker.pokeTimer = 0;
+      poker.sweepTripTimer = 0;
+      return;
+    }
 
     // Clean poke-check steals or knocks puck loose
     if (this.puck.owner?.id === target.id && dist < 1.95 && target.trickType !== 'airflip') {
@@ -1757,7 +2128,8 @@ export class GameController {
     this.cameraRig.addShake(0.55);
     this.coachManager.addMeter(scoringSide, 22);
     this.coachManager.addMeter(scoringSide === 'home' ? 'away' : 'home', 14);
-    this.hazards.spawnSparks(this.puck.pos.x, RINK_DIMENSIONS.iceY + 0.9, this.puck.pos.z, scoringTeam.accentColor, 28, 8.5);
+    this.hazards.spawnFireworkBurst(this.puck.pos.x, RINK_DIMENSIONS.iceY + 1.0, this.puck.pos.z, scoringTeam.accentColor);
+    this.hazards.spawnEnergyPillar(this.puck.pos.x, this.puck.pos.z, scoringTeam.accentColor, 1.35, 7.5, 0.95);
 
     this.setPhase('goal');
     this.phaseTimer = MATCH_CONFIG.goalCelebrationSec;

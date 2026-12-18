@@ -15,6 +15,273 @@ export interface IceModifierSample {
   windZ: number;
 }
 
+interface SkaterVfxPack {
+  boulderShell: THREE.Group | null;
+  ribbonStorm: THREE.Group | null;
+  stagAntlers: THREE.Group | null;
+  owlWings: THREE.Group | null;
+  valkyrieShield: THREE.Group | null;
+  warpRing: THREE.Group | null;
+  sisuCrown: THREE.Mesh;
+  stunStars: THREE.Group;
+  chargedOrb: THREE.Mesh;
+}
+
+const sharedVfxGeo = {
+  boulder: new THREE.DodecahedronGeometry(0.92, 1),
+  mossChunk: new THREE.DodecahedronGeometry(0.24, 0),
+  ribbonTorus: new THREE.TorusGeometry(0.95, 0.085, 8, 28),
+  ribbonTorusInner: new THREE.TorusGeometry(0.72, 0.06, 8, 24),
+  antlerCone: new THREE.ConeGeometry(0.07, 0.65, 6),
+  wingFeather: new THREE.BoxGeometry(0.72, 0.08, 0.28),
+  shieldArc: new THREE.CylinderGeometry(0.88, 0.88, 1.15, 16, 1, true, -Math.PI * 0.36, Math.PI * 0.72),
+  starOcta: new THREE.OctahedronGeometry(0.11, 0),
+  crownTorus: new THREE.TorusGeometry(0.36, 0.045, 6, 18),
+  chargedOrb: new THREE.SphereGeometry(0.2, 10, 8),
+};
+
+function createSkaterVfxPack(spec: CharacterSpec): SkaterVfxPack {
+  const skillId = spec.skill.id;
+
+  let boulderShell: THREE.Group | null = null;
+  if (skillId === 'avalanche_slam') {
+    boulderShell = new THREE.Group();
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: '#5a6e42',
+      emissive: '#385c18',
+      emissiveIntensity: 0.55,
+      roughness: 0.85,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.86,
+    });
+    const core = new THREE.Mesh(sharedVfxGeo.boulder, rockMat);
+    boulderShell.add(core);
+    const mossMat = new THREE.MeshStandardMaterial({
+      color: '#9cf52c',
+      emissive: '#7ae81a',
+      emissiveIntensity: 1.25,
+      roughness: 0.45,
+      flatShading: true,
+    });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const chunk = new THREE.Mesh(sharedVfxGeo.mossChunk, mossMat);
+      chunk.position.set(Math.cos(a) * 0.76, Math.sin(a * 2) * 0.38, Math.sin(a) * 0.76);
+      chunk.rotation.set(a, a * 0.7, 0);
+      boulderShell.add(chunk);
+    }
+    boulderShell.position.y = 0.82;
+    boulderShell.visible = false;
+  }
+
+  let ribbonStorm: THREE.Group | null = null;
+  if (skillId === 'ribbon_spin_storm') {
+    ribbonStorm = new THREE.Group();
+    const redMat = new THREE.MeshBasicMaterial({
+      color: '#ff385c',
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const goldMat = new THREE.MeshBasicMaterial({
+      color: '#ffe066',
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const r1 = new THREE.Mesh(sharedVfxGeo.ribbonTorus, redMat);
+    r1.rotation.x = Math.PI / 2 + 0.34;
+    r1.position.y = 0.75;
+    const r2 = new THREE.Mesh(sharedVfxGeo.ribbonTorus, goldMat);
+    r2.rotation.x = Math.PI / 2 - 0.34;
+    r2.position.y = 1.05;
+    const r3 = new THREE.Mesh(sharedVfxGeo.ribbonTorusInner, redMat);
+    r3.rotation.x = Math.PI / 2 + 0.18;
+    r3.position.y = 0.42;
+    ribbonStorm.add(r1, r2, r3);
+    ribbonStorm.visible = false;
+  }
+
+  let stagAntlers: THREE.Group | null = null;
+  if (skillId === 'stag_rush') {
+    stagAntlers = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#64ffd6',
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    for (const sx of [-1, 1]) {
+      const main = new THREE.Mesh(sharedVfxGeo.antlerCone, mat);
+      main.position.set(sx * 0.42, 1.95, 0.22);
+      main.rotation.z = sx * -0.52;
+      main.rotation.x = 0.32;
+      const tineA = new THREE.Mesh(sharedVfxGeo.antlerCone, mat);
+      tineA.scale.set(0.65, 0.58, 0.65);
+      tineA.position.set(sx * 0.62, 2.15, 0.42);
+      tineA.rotation.z = sx * -0.22;
+      tineA.rotation.x = 0.65;
+      const tineB = new THREE.Mesh(sharedVfxGeo.antlerCone, mat);
+      tineB.scale.set(0.55, 0.48, 0.55);
+      tineB.position.set(sx * 0.56, 2.24, 0.08);
+      tineB.rotation.z = sx * -0.78;
+      stagAntlers.add(main, tineA, tineB);
+    }
+    // Forward spectral prow chevron
+    const prow = new THREE.Mesh(sharedVfxGeo.shieldArc, new THREE.MeshBasicMaterial({
+      color: '#46f2b5',
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }));
+    prow.scale.set(0.85, 0.72, 0.85);
+    prow.position.set(0, 0.85, 0.18);
+    stagAntlers.add(prow);
+    stagAntlers.visible = false;
+  }
+
+  let owlWings: THREE.Group | null = null;
+  if (skillId === 'owl_swoop_onetimer') {
+    owlWings = new THREE.Group();
+    const wingMat = new THREE.MeshBasicMaterial({
+      color: '#b088ff',
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    });
+    const tipMat = new THREE.MeshBasicMaterial({
+      color: '#6efce0',
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    for (const sx of [-1, 1]) {
+      const wingPivot = new THREE.Group();
+      wingPivot.name = sx < 0 ? 'wing_l' : 'wing_r';
+      wingPivot.position.set(sx * 0.22, 1.15, -0.18);
+      for (let f = 0; f < 3; f++) {
+        const feather = new THREE.Mesh(sharedVfxGeo.wingFeather, f === 2 ? tipMat : wingMat);
+        feather.scale.set(1.0 + f * 0.28, 1, 0.9 - f * 0.14);
+        feather.position.set(sx * (0.42 + f * 0.24), 0.12 - f * 0.14, -f * 0.08);
+        feather.rotation.z = sx * (0.28 - f * 0.18);
+        feather.rotation.y = sx * -0.25;
+        wingPivot.add(feather);
+      }
+      owlWings.add(wingPivot);
+    }
+    owlWings.visible = false;
+  }
+
+  let valkyrieShield: THREE.Group | null = null;
+  if (skillId === 'valkyrie_shock_check') {
+    valkyrieShield = new THREE.Group();
+    const shieldMat = new THREE.MeshBasicMaterial({
+      color: '#7ce4ff',
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const arc = new THREE.Mesh(sharedVfxGeo.shieldArc, shieldMat);
+    arc.position.set(0, 0.88, 0.16);
+    const rim = new THREE.Mesh(
+      sharedVfxGeo.ribbonTorus,
+      new THREE.MeshBasicMaterial({
+        color: '#ccf5ff',
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      })
+    );
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.92;
+    rim.scale.setScalar(0.95);
+    valkyrieShield.add(arc, rim);
+    valkyrieShield.visible = false;
+  }
+
+  let warpRing: THREE.Group | null = null;
+  if (skillId === 'sleigh_bell_warp' || skillId === 'frost_trail_surge') {
+    warpRing = new THREE.Group();
+    const isFrost = skillId === 'frost_trail_surge';
+    const col = isFrost ? '#6ce5ff' : '#ffe470';
+    const starMat = new THREE.MeshBasicMaterial({ color: col });
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const star = new THREE.Mesh(sharedVfxGeo.starOcta, starMat);
+      star.position.set(Math.cos(a) * 0.82, 0.45 + (i % 2) * 0.45, Math.sin(a) * 0.82);
+      warpRing.add(star);
+    }
+    const band = new THREE.Mesh(
+      sharedVfxGeo.ribbonTorusInner,
+      new THREE.MeshBasicMaterial({
+        color: col,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      })
+    );
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 0.25;
+    warpRing.add(band);
+    warpRing.visible = false;
+  }
+
+  // Golden Sisu / Unstoppable Halo above head
+  const sisuCrown = new THREE.Mesh(
+    sharedVfxGeo.crownTorus,
+    new THREE.MeshBasicMaterial({
+      color: '#ffd65c',
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    })
+  );
+  sisuCrown.rotation.x = Math.PI / 2;
+  sisuCrown.position.y = 2.08 * spec.heightScale;
+  sisuCrown.visible = false;
+
+  // Orbiting daze stars when stunned (Jingle-Bell Shock, etc.)
+  const stunStars = new THREE.Group();
+  const stunMat = new THREE.MeshBasicMaterial({ color: '#ffe866' });
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const st = new THREE.Mesh(sharedVfxGeo.starOcta, stunMat);
+    st.position.set(Math.cos(a) * 0.44, 0, Math.sin(a) * 0.44);
+    stunStars.add(st);
+  }
+  stunStars.position.y = 2.02 * spec.heightScale;
+  stunStars.visible = false;
+
+  // Supercharged blade energy orb (for Cracker Slap, Ricochet Muck, Owl-Swoop)
+  const chargedOrb = new THREE.Mesh(
+    sharedVfxGeo.chargedOrb,
+    new THREE.MeshBasicMaterial({
+      color: spec.skill.color,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    })
+  );
+  chargedOrb.visible = false;
+
+  return {
+    boulderShell,
+    ribbonStorm,
+    stagAntlers,
+    owlWings,
+    valkyrieShield,
+    warpRing,
+    sisuCrown,
+    stunStars,
+    chargedOrb,
+  };
+}
+
 export class Skater implements PuckOwnerRef {
   public readonly id: string;
   public readonly side: 'home' | 'away';
@@ -42,6 +309,17 @@ export class Skater implements PuckOwnerRef {
   public windupCharge = 0; // 0..1 slap-shot visual wind-up
   public shotFollowThrough = 0;
 
+  // Ice slip-out & special skill movement timers
+  public slipSpinTimer = 0;
+  public slipSpinImmunity = 0;
+  private slipSpinDir = 1;
+  public owlLeapTimer = 0;
+  public shockCheckTimer = 0;
+  public frostTrailAccum = 0;
+  public vfxTrailAccum = 0;
+  private boulderRollAngle = 0;
+  private ribbonSpinAngle = 0;
+
   // Tricks
   public trickType: TrickType = 'none';
   public trickTimer = 0;
@@ -60,6 +338,9 @@ export class Skater implements PuckOwnerRef {
   public inPenaltyBox = false;
   public penaltyTimer = 0;
 
+  // Per-skater 3D skill & status visual attachments
+  private readonly vfx: SkaterVfxPack;
+
   // Animation accumulators & pass stick-reach state
   private celebrateTimer = 0;
   public reachTarget: THREE.Vector3 | null = null;
@@ -75,6 +356,15 @@ export class Skater implements PuckOwnerRef {
     this.rig = buildCharacterRig(team, spec);
     this.group = this.rig.root;
     this.group.position.copy(this.pos);
+
+    this.vfx = createSkaterVfxPack(spec);
+    if (this.vfx.boulderShell) this.group.add(this.vfx.boulderShell);
+    if (this.vfx.ribbonStorm) this.group.add(this.vfx.ribbonStorm);
+    if (this.vfx.stagAntlers) this.group.add(this.vfx.stagAntlers);
+    if (this.vfx.owlWings) this.group.add(this.vfx.owlWings);
+    if (this.vfx.valkyrieShield) this.group.add(this.vfx.valkyrieShield);
+    if (this.vfx.warpRing) this.group.add(this.vfx.warpRing);
+    this.group.add(this.vfx.sisuCrown, this.vfx.stunStars, this.vfx.chargedOrb);
   }
 
   public get maxSpeed(): number {
@@ -94,6 +384,18 @@ export class Skater implements PuckOwnerRef {
     return !this.inPenaltyBox && this.knockdownTimer <= 0 && this.stunTimer <= 0;
   }
 
+  public get isRibbonSpinActive(): boolean {
+    return this.skillActiveTimer > 0 && this.spec.skill.id === 'ribbon_spin_storm';
+  }
+
+  public get isBoulderRolling(): boolean {
+    return this.skillActiveTimer > 0 && this.spec.skill.id === 'avalanche_slam';
+  }
+
+  public get isStagRushing(): boolean {
+    return this.skillActiveTimer > 0 && this.spec.skill.id === 'stag_rush';
+  }
+
   public resetAt(x: number, z: number, facingYaw: number): void {
     this.pos.set(x, RINK_DIMENSIONS.iceY, z);
     this.vel.set(0, 0, 0);
@@ -105,9 +407,18 @@ export class Skater implements PuckOwnerRef {
     this.sweepTripTimer = 0;
     this.trickTimer = 0;
     this.trickType = 'none';
+    this.slipSpinTimer = 0;
+    this.slipSpinImmunity = 0;
+    this.owlLeapTimer = 0;
+    this.shockCheckTimer = 0;
+    this.shockCheckReady = false;
+    this.boulderRollAngle = 0;
+    this.ribbonSpinAngle = 0;
     this.windupCharge = 0;
     this.shotFollowThrough = 0;
     this.celebrateTimer = 0;
+    this.rig.modelRoot.rotation.x = 0;
+    this.rig.modelRoot.position.y = 0;
     this.syncTransform();
   }
 
@@ -118,7 +429,6 @@ export class Skater implements PuckOwnerRef {
   public triggerPassCatch(puckWorldPos: THREE.Vector3): void {
     this.savedReachPoint.copy(puckWorldPos);
     this.reachCatchHoldTimer = 0.22;
-    // Smoothly turn slightly toward the caught puck
     const dx = puckWorldPos.x - this.pos.x;
     const dz = puckWorldPos.z - this.pos.z;
     if (Math.hypot(dx, dz) > 0.2) {
@@ -148,17 +458,17 @@ export class Skater implements PuckOwnerRef {
     return true;
   }
 
-  public startCheckLunge(): boolean {
-    if (!this.canAct || this.checkCooldown > 0) return false;
-    this.checkLungeTimer = 0.26;
-    this.checkCooldown = 1.05;
+  public startCheckLunge(forceShock = false): boolean {
+    if (!this.canAct || (!forceShock && this.checkCooldown > 0)) return false;
+    const powered = forceShock || this.shockCheckReady;
+    this.checkLungeTimer = powered ? 0.38 : 0.26;
+    this.checkCooldown = powered ? 0.85 : 1.05;
     const fx = Math.sin(this.yaw);
     const fz = Math.cos(this.yaw);
-    const lungeBoost = this.shockCheckReady ? 3.9 : 2.7;
+    const lungeBoost = powered ? 4.8 : 2.7;
     this.vel.x += fx * lungeBoost;
     this.vel.z += fz * lungeBoost;
-    // Cap lunge speed so defenders can never rocket across the ice faster than sprint!
-    const cap = this.maxSpeed * (this.shockCheckReady ? 1.38 : 1.22);
+    const cap = this.maxSpeed * (powered ? 1.46 : 1.22);
     const cur = Math.hypot(this.vel.x, this.vel.z);
     if (cur > cap && cur > 0.01) {
       this.vel.x = (this.vel.x / cur) * cap;
@@ -187,6 +497,8 @@ export class Skater implements PuckOwnerRef {
     this.windupCharge = 0;
     this.trickTimer = 0;
     this.trickType = 'none';
+    this.slipSpinTimer = 0;
+    this.owlLeapTimer = 0;
     return true;
   }
 
@@ -196,6 +508,8 @@ export class Skater implements PuckOwnerRef {
     this.vel.multiplyScalar(0.75);
     this.windupCharge = 0;
     this.trickTimer = 0;
+    this.slipSpinTimer = 0;
+    this.owlLeapTimer = 0;
     return true;
   }
 
@@ -205,6 +519,19 @@ export class Skater implements PuckOwnerRef {
     let sideOffset = this.rig.bladeTipLocal.x;
     let fwdOffset = this.rig.bladeTipLocal.z + 0.08;
     let liftY = 0.025;
+
+    // Continuous protective orbiting puck shield during Ribbon Spin-Storm!
+    if (this.isRibbonSpinActive) {
+      const spinAngle = this.yaw + this.ribbonSpinAngle;
+      out.set(
+        this.pos.x + Math.sin(spinAngle) * 0.78,
+        RINK_DIMENSIONS.iceY + 0.04,
+        this.pos.z + Math.cos(spinAngle) * 0.78
+      );
+      this.tmpVec.set(0, 0, 0);
+      resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
+      return out;
+    }
 
     if (this.trickTimer > 0) {
       if (this.trickType === 'toedrag_left') {
@@ -223,6 +550,8 @@ export class Skater implements PuckOwnerRef {
           RINK_DIMENSIONS.iceY + 0.03,
           this.pos.z + Math.cos(spinAngle) * 0.72
         );
+        this.tmpVec.set(0, 0, 0);
+        resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
         return out;
       }
     }
@@ -248,9 +577,10 @@ export class Skater implements PuckOwnerRef {
     surface: IceModifierSample,
     teamSpeedBonus = 1.0,
     stickObstacles?: readonly StickObstacle[]
-  ): { hardBrake: boolean; hitBoardHard: boolean } {
+  ): { hardBrake: boolean; hitBoardHard: boolean; slipSpun: boolean } {
     let hardBrake = false;
     let hitBoardHard = false;
+    let slipSpun = false;
 
     // Tick timers
     if (this.skillCooldown > 0) this.skillCooldown = Math.max(0, this.skillCooldown - delta);
@@ -270,6 +600,14 @@ export class Skater implements PuckOwnerRef {
     if (this.slowDebuffTimer > 0) this.slowDebuffTimer = Math.max(0, this.slowDebuffTimer - delta);
     if (this.celebrateTimer > 0) this.celebrateTimer = Math.max(0, this.celebrateTimer - delta);
     if (this.reachCatchHoldTimer > 0) this.reachCatchHoldTimer = Math.max(0, this.reachCatchHoldTimer - delta);
+    if (this.slipSpinTimer > 0) this.slipSpinTimer = Math.max(0, this.slipSpinTimer - delta);
+    if (this.slipSpinImmunity > 0) this.slipSpinImmunity = Math.max(0, this.slipSpinImmunity - delta);
+    if (this.owlLeapTimer > 0) this.owlLeapTimer = Math.max(0, this.owlLeapTimer - delta);
+
+    if (this.shockCheckTimer > 0) {
+      this.shockCheckTimer = Math.max(0, this.shockCheckTimer - delta);
+      if (this.shockCheckTimer <= 0) this.shockCheckReady = false;
+    }
 
     if (this.trickTimer > 0) {
       this.trickTimer = Math.max(0, this.trickTimer - delta);
@@ -280,72 +618,140 @@ export class Skater implements PuckOwnerRef {
       this.penaltyTimer = Math.max(0, this.penaltyTimer - delta);
       this.syncTransform();
       this.animateRig(delta, 0, false);
-      return { hardBrake: false, hitBoardHard: false };
+      return { hardBrake: false, hitBoardHard: false, slipSpun: false };
     }
 
-    // Mucus splat spin-out
-    if (surface.slipSpin && this.canAct && this.unTrippableTimer <= 0 && this.team.factionType !== 'troll') {
-      this.yaw += delta * 14;
-      this.slowDebuffTimer = Math.max(this.slowDebuffTimer, 0.55);
+    const isAirborneOwl = this.owlLeapTimer > 0;
+    const isSleighWarp = this.skillActiveTimer > 0 && this.spec.skill.id === 'sleigh_bell_warp';
+    const isFrostSurge = this.skillActiveTimer > 0 && this.spec.skill.id === 'frost_trail_surge';
+    const isStagRush = this.isStagRushing;
+    const isBoulderRoll = this.isBoulderRolling;
+    const isRibbonSpin = this.isRibbonSpinActive;
+
+    // Trigger genuine ice spin-out when hitting Mucus Splat or Frost-Trail Ribbon (respecting airborne owl & immunity!)
+    // Note: sampleIceSurface already excludes trolls from mucus/snot_slush, so frost_ribbon works on ALL foes including trolls!
+    if (
+      surface.slipSpin &&
+      this.canAct &&
+      !isAirborneOwl &&
+      this.unTrippableTimer <= 0 &&
+      this.knockdownImmuneTimer <= 0 &&
+      this.slipSpinImmunity <= 0
+    ) {
+      this.slipSpinTimer = 0.65;
+      this.slipSpinImmunity = 1.65;
+      this.slipSpinDir = Math.random() < 0.5 ? 1 : -1;
+      this.slowDebuffTimer = Math.max(this.slowDebuffTimer, 0.85);
+      slipSpun = true;
     }
 
-    // Skating acceleration & ice carving
+    if (this.slipSpinTimer > 0) {
+      this.yaw += delta * 15.0 * this.slipSpinDir;
+    }
+    if (isRibbonSpin) {
+      this.ribbonSpinAngle += delta * 13.5;
+    }
+
+    // Stamina management (Sleigh-Bell Warp keeps stamina topped up!)
     const inputMag = Math.hypot(moveX, moveZ);
-    const isSprinting = sprint && this.stamina > 0.08 && inputMag > 0.25 && this.canAct;
-    if (isSprinting) {
+    const isSprinting = (sprint || isSleighWarp || isFrostSurge) && this.stamina > 0.08 && inputMag > 0.25 && this.canAct;
+    if (isSleighWarp) {
+      this.stamina = 1.0;
+    } else if (isSprinting && !isFrostSurge) {
       this.stamina = Math.max(0, this.stamina - delta * 0.34);
     } else {
       this.stamina = Math.min(1, this.stamina + delta * 0.22);
     }
 
-    const activeWarp =
-      this.skillActiveTimer > 0 &&
-      (this.spec.skill.id === 'sleigh_bell_warp' ||
-        this.spec.skill.id === 'frost_trail_surge' ||
-        this.spec.skill.id === 'stag_rush' ||
-        this.spec.skill.id === 'avalanche_slam');
+    const activeWarp = isSleighWarp || isFrostSurge || isStagRush || isBoulderRoll;
+    // Airborne owl swoop glides cleanly over ground puddles/slush!
+    const effSurfaceSpeed = isAirborneOwl ? Math.max(1.0, surface.speedMult) : surface.speedMult;
+    const effSurfaceGrip = isAirborneOwl ? 1.0 : surface.gripMult;
 
     let topSpeed =
       this.maxSpeed *
       teamSpeedBonus *
-      surface.speedMult *
+      effSurfaceSpeed *
       (isSprinting ? 1.24 : 1.0) *
       (this.speedBuffTimer > 0 ? 1.22 : 1.0) *
-      (activeWarp ? 1.35 : 1.0) *
-      (this.slowDebuffTimer > 0 ? 0.62 : 1.0) *
+      (activeWarp ? 1.32 : 1.0) *
+      (isRibbonSpin ? 1.15 : 1.0) *
+      (isAirborneOwl ? 1.28 : 1.0) *
+      (this.slowDebuffTimer > 0 && !isAirborneOwl ? 0.64 : 1.0) *
       (hasPuck ? 0.94 : 1.0) *
       (this.windupCharge > 0.05 ? 0.68 : 1.0);
 
-    if (this.canAct && inputMag > 0.08) {
-      const targetVx = (moveX / Math.max(inputMag, 1)) * topSpeed;
-      const targetVz = (moveZ / Math.max(inputMag, 1)) * topSpeed;
+    // Special ice movement modes!
+    if (isBoulderRoll && this.canAct) {
+      // Heavy rolling moss boulder: maintains strong forward bowling momentum on ice with wide carving steers!
+      if (inputMag > 0.15) {
+        const desiredYaw = Math.atan2(moveX, moveZ);
+        let diff = desiredYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.yaw += diff * Math.min(1, delta * 3.8);
+      }
+      const rollSpeed = Math.max(topSpeed, 10.4);
+      const fx = Math.sin(this.yaw);
+      const fz = Math.cos(this.yaw);
+      const steer = Math.min(1, delta * 5.2);
+      this.vel.x = THREE.MathUtils.lerp(this.vel.x, fx * rollSpeed, steer);
+      this.vel.z = THREE.MathUtils.lerp(this.vel.z, fz * rollSpeed, steer);
+    } else if (isStagRush && this.canAct) {
+      // Spectral Stag Rush: powerful forward charge with agile antler-carving turns!
+      if (inputMag > 0.15) {
+        const desiredYaw = Math.atan2(moveX, moveZ);
+        let diff = desiredYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.yaw += diff * Math.min(1, delta * 8.5);
+      }
+      const chargeSpeed = Math.max(topSpeed, 9.6);
+      const fx = Math.sin(this.yaw);
+      const fz = Math.cos(this.yaw);
+      const steer = Math.min(1, delta * 7.2);
+      this.vel.x = THREE.MathUtils.lerp(this.vel.x, fx * chargeSpeed, steer);
+      this.vel.z = THREE.MathUtils.lerp(this.vel.z, fz * chargeSpeed, steer);
+    } else if (this.canAct && inputMag > 0.08) {
+      const dirX = moveX / Math.max(inputMag, 1);
+      const dirZ = moveZ / Math.max(inputMag, 1);
+      const targetVx = dirX * topSpeed;
+      const targetVz = dirZ * topSpeed;
 
       // Detect hard hockey-stop braking (input opposes velocity)
       const curSpeed = Math.hypot(this.vel.x, this.vel.z);
-      if (curSpeed > 5.5) {
+      if (curSpeed > 5.5 && !isAirborneOwl) {
         const dot = (this.vel.x * moveX + this.vel.z * moveZ) / (curSpeed * inputMag);
         if (dot < -0.55) {
           hardBrake = true;
         }
       }
 
-      const grip =
-        this.skillActiveTimer > 0 && this.spec.skill.id === 'sleigh_bell_warp'
-          ? 2.2
-          : surface.gripMult;
-      const steerFactor = Math.min(1, delta * (this.accelRate / topSpeed) * 1.45 * grip);
-      this.vel.x += (targetVx - this.vel.x) * steerFactor;
-      this.vel.z += (targetVz - this.vel.z) * steerFactor;
+      if (isSleighWarp && this.slipSpinTimer <= 0) {
+        // True razor-sharp zero-drift turns on ice: cancel lateral drift immediately and snap speed along heading!
+        const nextSpeed = THREE.MathUtils.lerp(curSpeed, topSpeed, Math.min(1, delta * 14));
+        this.vel.x = dirX * nextSpeed;
+        this.vel.z = dirZ * nextSpeed;
+      } else {
+        const grip = this.slipSpinTimer > 0 ? 0.2 : effSurfaceGrip;
+        const steerFactor = Math.min(1, delta * (this.accelRate / Math.max(topSpeed, 1)) * 1.45 * grip);
+        this.vel.x += (targetVx - this.vel.x) * steerFactor;
+        this.vel.z += (targetVz - this.vel.z) * steerFactor;
+      }
 
-      // Smoothly turn facing toward movement input
-      const desiredYaw = Math.atan2(moveX, moveZ);
-      let diff = desiredYaw - this.yaw;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      this.yaw += diff * Math.min(1, delta * 13.5);
+      // Only turn facing toward movement input when NOT spinning out uncontrollably on ice!
+      if (this.slipSpinTimer <= 0) {
+        const desiredYaw = Math.atan2(moveX, moveZ);
+        let diff = desiredYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const turnRate = isSleighWarp ? 26.0 : 13.5;
+        this.yaw += diff * Math.min(1, delta * turnRate);
+      }
     } else {
-      // Natural ice glide damping
-      const glideDamp = Math.exp(-(this.knockdownTimer > 0 ? 2.4 : 1.85) * delta);
+      // Natural ice glide damping (airborne owl glides smoothly with low drag)
+      const dampRate = this.knockdownTimer > 0 ? 2.4 : isAirborneOwl ? 0.7 : 1.85;
+      const glideDamp = Math.exp(-dampRate * delta);
       this.vel.x *= glideDamp;
       this.vel.z *= glideDamp;
     }
@@ -361,9 +767,16 @@ export class Skater implements PuckOwnerRef {
     this.pos.y = RINK_DIMENSIONS.iceY;
 
     // Collide with rounded rink boards & solid goal cages
-    const bRes = resolveRinkBounds(this.pos, this.vel, MATCH_CONFIG.skaterRadius, 0.32, false);
-    if (bRes.hitBoard && bRes.impactSpeed > 7.5) {
-      hitBoardHard = true;
+    const boardRestitution = isBoulderRoll ? 0.82 : 0.32;
+    const bRes = resolveRinkBounds(this.pos, this.vel, MATCH_CONFIG.skaterRadius, boardRestitution, false);
+    if (bRes.hitBoard) {
+      if (isBoulderRoll && Math.hypot(this.vel.x, this.vel.z) > 1.5) {
+        // Rolling boulder cleanly ricochets off the boards along its new velocity!
+        this.yaw = Math.atan2(this.vel.x, this.vel.z);
+        hitBoardHard = true;
+      } else if (bRes.impactSpeed > 7.5) {
+        hitBoardHard = true;
+      }
     }
     resolveSkaterGoalCageCollision(this.pos, this.vel, MATCH_CONFIG.skaterRadius);
 
@@ -371,7 +784,7 @@ export class Skater implements PuckOwnerRef {
     // Sync world transform BEFORE stick collision solver so root.matrixWorld reflects this frame's exact pos/yaw!
     this.syncTransform();
     this.animateRig(delta, speed, hasPuck, stickObstacles);
-    return { hardBrake, hitBoardHard };
+    return { hardBrake, hitBoardHard, slipSpun };
   }
 
   private animateRig(
@@ -381,31 +794,142 @@ export class Skater implements PuckOwnerRef {
     stickObstacles?: readonly StickObstacle[]
   ): void {
     const r = this.rig;
+    const now = performance.now() * 0.001;
 
-    // Aura ring feedback when skill/buff active
+    // Aura ring feedback when skill/buff/debuff active
     const auraMat = r.auraMesh.material as THREE.MeshBasicMaterial;
-    if (this.skillActiveTimer > 0 || this.speedBuffTimer > 0 || this.knockdownImmuneTimer > 0) {
-      auraMat.opacity = 0.55 + Math.sin(performance.now() * 0.012) * 0.2;
-      r.auraMesh.rotation.z += delta * 2.8;
+    if (this.skillActiveTimer > 0 || this.speedBuffTimer > 0 || this.knockdownImmuneTimer > 0 || this.shockCheckReady) {
+      auraMat.color.set(this.knockdownImmuneTimer > 0 && this.skillActiveTimer <= 0 ? '#ffd452' : this.spec.skill.color);
+      auraMat.opacity = 0.62 + Math.sin(now * 12) * 0.22;
+      r.auraMesh.scale.setScalar(this.spec.widthScale * (1.22 + Math.sin(now * 9) * 0.1));
+      r.auraMesh.rotation.z += delta * 4.2;
     } else if (this.slowDebuffTimer > 0) {
       auraMat.color.set('#8af52a');
-      auraMat.opacity = 0.42;
+      auraMat.opacity = 0.48;
+      r.auraMesh.scale.setScalar(this.spec.widthScale * 1.15);
+      r.auraMesh.rotation.z -= delta * 2.2;
     } else {
       auraMat.color.set(this.spec.skill.color);
       auraMat.opacity = 0;
     }
 
-    // Avalanche boulder roll visual spin for Troll RD
-    if (this.skillActiveTimer > 0 && this.spec.skill.id === 'avalanche_slam') {
-      r.modelRoot.rotation.x += delta * 14;
-      r.modelRoot.position.y = 0.55;
-      r.setAnimState('spin', 1.4);
+    // Update per-skater 3D skill & status overlays
+    const vfx = this.vfx;
+    if (vfx.boulderShell) {
+      const rolling = this.isBoulderRolling;
+      vfx.boulderShell.visible = rolling;
+      if (rolling) {
+        vfx.boulderShell.rotation.x += delta * 15;
+        vfx.boulderShell.rotation.z = Math.sin(now * 16) * 0.12;
+      }
+    }
+    if (vfx.ribbonStorm) {
+      const spinning = this.isRibbonSpinActive;
+      vfx.ribbonStorm.visible = spinning;
+      if (spinning) {
+        vfx.ribbonStorm.rotation.y += delta * 14;
+        vfx.ribbonStorm.children[0].rotation.z += delta * 6;
+        vfx.ribbonStorm.children[1].rotation.z -= delta * 7.5;
+      }
+    }
+    if (vfx.stagAntlers) {
+      const rushing = this.isStagRushing;
+      vfx.stagAntlers.visible = rushing;
+      if (rushing) {
+        vfx.stagAntlers.scale.setScalar(1.0 + Math.sin(now * 18) * 0.06);
+      }
+    }
+    if (vfx.owlWings) {
+      const showWings = this.owlLeapTimer > 0 || this.owlSwoopReady;
+      vfx.owlWings.visible = showWings;
+      if (showWings) {
+        const flap = Math.sin(now * (this.owlLeapTimer > 0 ? 22 : 9)) * 0.35;
+        const wl = vfx.owlWings.children[0];
+        const wr = vfx.owlWings.children[1];
+        if (wl) wl.rotation.y = -0.15 + flap;
+        if (wr) wr.rotation.y = 0.15 - flap;
+      }
+    }
+    if (vfx.valkyrieShield) {
+      vfx.valkyrieShield.visible = this.shockCheckReady;
+      if (this.shockCheckReady) {
+        vfx.valkyrieShield.scale.setScalar(1 + Math.sin(now * 14) * 0.05);
+      }
+    }
+    if (vfx.warpRing) {
+      const showWarp =
+        this.skillActiveTimer > 0 &&
+        (this.spec.skill.id === 'sleigh_bell_warp' || this.spec.skill.id === 'frost_trail_surge');
+      vfx.warpRing.visible = showWarp;
+      if (showWarp) {
+        vfx.warpRing.rotation.y += delta * 10;
+      }
+    }
+
+    // Sisu golden halo crown (visible on Sisu Rally or Horn of Pohjola)
+    const showCrown =
+      (this.unTrippableTimer > 0 || this.knockdownImmuneTimer > 0) &&
+      !this.isBoulderRolling &&
+      !this.isRibbonSpinActive &&
+      !this.isStagRushing;
+    vfx.sisuCrown.visible = showCrown;
+    if (showCrown) {
+      vfx.sisuCrown.position.y = 2.08 * this.spec.heightScale + Math.sin(now * 7) * 0.06;
+      vfx.sisuCrown.rotation.z = now * 3.5;
+    }
+
+    // Orbiting daze stars when stunned
+    vfx.stunStars.visible = this.stunTimer > 0;
+    if (this.stunTimer > 0) {
+      vfx.stunStars.rotation.y += delta * 6.5;
+    }
+
+    // Pulsing charged shot orb near stick blade when a shot-skill is primed
+    const shotPrimed = this.crackerShotReady || this.ricochetShotReady || this.owlSwoopReady;
+    vfx.chargedOrb.visible = shotPrimed;
+    if (shotPrimed) {
+      const orbMat = vfx.chargedOrb.material as THREE.MeshBasicMaterial;
+      orbMat.color.set(
+        this.crackerShotReady ? '#ff6a38' : this.ricochetShotReady ? '#a6ff38' : '#a882ff'
+      );
+      const pulse = 0.85 + Math.sin(now * 18) * 0.28;
+      vfx.chargedOrb.scale.setScalar(pulse);
+      vfx.chargedOrb.position.set(
+        this.rig.bladeTipLocal.x,
+        0.22 + Math.sin(now * 12) * 0.06,
+        this.rig.bladeTipLocal.z
+      );
+    }
+
+    // Avalanche boulder roll visual spin for Troll RD (properly wrapped mod 2π!)
+    if (this.isBoulderRolling) {
+      this.boulderRollAngle = (this.boulderRollAngle + delta * 15) % (Math.PI * 2);
+      r.modelRoot.rotation.x = this.boulderRollAngle;
+      r.modelRoot.position.y = 0.58;
+      r.setAnimState('spin', 1.5);
       r.updateAnimation(delta, false, null, stickObstacles, this.id, hasPuck);
       return;
     }
 
-    r.modelRoot.rotation.x = THREE.MathUtils.lerp(r.modelRoot.rotation.x, 0, delta * 14);
-    r.modelRoot.position.y = THREE.MathUtils.lerp(r.modelRoot.position.y, 0, delta * 14);
+    // Shortest-path smooth upright recovery after boulder roll
+    if (Math.abs(this.boulderRollAngle) > 0.001) {
+      let wrapped = this.boulderRollAngle % (Math.PI * 2);
+      if (wrapped > Math.PI) wrapped -= Math.PI * 2;
+      this.boulderRollAngle = THREE.MathUtils.lerp(wrapped, 0, Math.min(1, delta * 16));
+      if (Math.abs(this.boulderRollAngle) < 0.01) this.boulderRollAngle = 0;
+      r.modelRoot.rotation.x = this.boulderRollAngle;
+    } else {
+      r.modelRoot.rotation.x = 0;
+    }
+
+    // Owl-Swoop graceful airborne leap arc vs grounded skating
+    if (this.owlLeapTimer > 0) {
+      const t = 1 - this.owlLeapTimer / 0.72;
+      const leapH = Math.sin(THREE.MathUtils.clamp(t, 0, 1) * Math.PI) * 0.88;
+      r.modelRoot.position.y = leapH;
+    } else {
+      r.modelRoot.position.y = THREE.MathUtils.lerp(r.modelRoot.position.y, 0, Math.min(1, delta * 14));
+    }
 
     // Choose authentic KayKit skeletal animation state!
     let anim: RigAnimState = 'idle';
@@ -424,11 +948,13 @@ export class Skater implements PuckOwnerRef {
     } else if (this.stunTimer > 0) {
       anim = 'stun';
       alignStickToIce = false;
-    } else if (
-      this.trickType === 'spin' ||
-      (this.skillActiveTimer > 0 && this.spec.skill.id === 'ribbon_spin_storm')
-    ) {
+    } else if (this.trickType === 'spin' || this.isRibbonSpinActive || this.slipSpinTimer > 0) {
       anim = 'spin';
+      speedScale = this.isRibbonSpinActive ? 1.45 : 1.15;
+      alignStickToIce = false;
+    } else if (this.owlLeapTimer > 0) {
+      anim = 'sprint';
+      speedScale = 0.75;
       alignStickToIce = false;
     } else if (this.trickType === 'toedrag_left') {
       anim = 'dodge_left';
@@ -448,7 +974,7 @@ export class Skater implements PuckOwnerRef {
     } else if (this.pokeTimer > 0) {
       anim = 'poke';
       alignStickToIce = false;
-    } else if (this.checkLungeTimer > 0) {
+    } else if (this.checkLungeTimer > 0 || this.isStagRushing) {
       anim = 'check';
       alignStickToIce = false;
     } else if (speed > this.maxSpeed * 0.92) {
@@ -472,7 +998,7 @@ export class Skater implements PuckOwnerRef {
     r.updateAnimation(delta, alignStickToIce, activeReach, stickObstacles, this.id, hasPuck);
   }
 
-  private syncTransform(): void {
+  public syncTransform(): void {
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
     this.tmpVec.set(0, 0, 0);
