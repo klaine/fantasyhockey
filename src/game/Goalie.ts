@@ -503,6 +503,7 @@ export class Goalie {
     const r = this.rig;
     const auraMat = r.auraMesh.material as THREE.MeshBasicMaterial;
     auraMat.opacity = this.skillActiveTimer > 0 ? 0.72 : 0;
+    r.auraMesh.visible = auraMat.opacity > 0.005;
     if (this.skillActiveTimer > 0) r.auraMesh.rotation.z += delta * 3.8;
 
     this.stunStars.visible = this.stunTimer > 0;

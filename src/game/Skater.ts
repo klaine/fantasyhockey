@@ -868,6 +868,7 @@ export class Skater implements PuckOwnerRef {
       auraMat.color.set(this.spec.skill.color);
       auraMat.opacity = 0;
     }
+    r.auraMesh.visible = auraMat.opacity > 0.005;
 
     // Update per-skater 3D skill & status overlays
     const vfx = this.vfx;

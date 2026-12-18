@@ -223,10 +223,12 @@ export class CoachManager {
       if (casting) {
         actor.rig.setAnimState('coach_cast');
         auraMat.opacity = 0.72;
+        actor.rig.auraMesh.visible = true;
         if (animDelta > 0) actor.rig.auraMesh.rotation.z += animDelta * 3.5;
       } else {
         actor.rig.setAnimState('coach_idle');
         auraMat.opacity = 0;
+        actor.rig.auraMesh.visible = false;
       }
       actor.rig.updateAnimation(animDelta, false);
     }
@@ -245,6 +247,7 @@ export class CoachManager {
       const casting = actor.castAnimTimer > 0;
       actor.rig.setAnimState(casting ? 'coach_cast' : 'coach_idle');
       auraMat.opacity = casting ? 0.72 : 0;
+      actor.rig.auraMesh.visible = casting;
       actor.rig.updateAnimation(0, false);
     }
   }

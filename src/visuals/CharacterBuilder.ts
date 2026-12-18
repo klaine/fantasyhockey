@@ -104,6 +104,8 @@ const sharedGeo = {
   })(),
   badgeFront: new THREE.PlaneGeometry(0.42, 0.42),
   badgeBack: new THREE.PlaneGeometry(0.46, 0.46),
+  skull: new THREE.SphereGeometry(0.39, 18, 14),
+  starTip: new THREE.OctahedronGeometry(0.16, 0),
 };
 
 const materialCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -114,9 +116,10 @@ function makeMat(
   roughness = 0.72,
   metalness = 0.08,
   emissive?: string,
-  emissiveIntensity = 0
+  emissiveIntensity = 0,
+  doubleSide = false
 ): THREE.MeshStandardMaterial {
-  const key = `${color}|${roughness}|${metalness}|${emissive ?? ''}|${emissiveIntensity}`;
+  const key = `${color}|${roughness}|${metalness}|${emissive ?? ''}|${emissiveIntensity}|${doubleSide ? '2' : '1'}`;
   const cached = materialCache.get(key);
   if (cached) return cached;
   const mat = new THREE.MeshStandardMaterial({
@@ -125,6 +128,7 @@ function makeMat(
     metalness,
     emissive: emissive ? new THREE.Color(emissive) : new THREE.Color('#000000'),
     emissiveIntensity,
+    side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
   });
   materialCache.set(key, mat);
   return mat;
@@ -264,18 +268,21 @@ const samiLegWrapGeo = new THREE.CylinderGeometry(0.152, 0.144, 0.11, 12, 1, tru
  * Attaches traditional decorative Sámi gákti embroidery, shoulder yokes, hammered-silver risku brooch,
  * studded boagán waist sash with hanging tassels, flared woven tunic hem, embroidered cuffs & vuoddagat leg wraps!
  */
+let cachedSamiBandMat: THREE.MeshStandardMaterial | null = null;
 function attachSamiGaktiDecorations(
   bones: Map<string, THREE.Object3D>,
   isGoalie: boolean,
   isCoach = false
 ): void {
-  const bandTex = getSamiGaktiBandTexture();
-  const wovenBandMat = new THREE.MeshStandardMaterial({
-    map: bandTex,
-    roughness: 0.62,
-    metalness: 0.08,
-    side: THREE.DoubleSide,
-  });
+  if (!cachedSamiBandMat) {
+    cachedSamiBandMat = new THREE.MeshStandardMaterial({
+      map: getSamiGaktiBandTexture(),
+      roughness: 0.62,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    });
+  }
+  const wovenBandMat = cachedSamiBandMat;
   const crimsonMat = makeMat('#d42235', 0.64);
   const goldMat = makeMat('#f7c942', 0.34, 0.48);
   const silverMat = makeMat('#e9f2fc', 0.2, 0.9);
@@ -493,7 +500,17 @@ function createCandyStripeTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-const candyStripeTex = createCandyStripeTexture();
+let cachedCandyStripeMat: THREE.MeshStandardMaterial | null = null;
+function getCandyStripeMat(): THREE.MeshStandardMaterial {
+  if (!cachedCandyStripeMat) {
+    cachedCandyStripeMat = new THREE.MeshStandardMaterial({
+      map: createCandyStripeTexture(),
+      roughness: 0.78,
+      side: THREE.DoubleSide,
+    });
+  }
+  return cachedCandyStripeMat;
+}
 
 /**
  * Builds an authentic Finnish tonttuhattu with optional color/stripe/jester/star variants!
@@ -504,13 +521,8 @@ function buildTonttuHattu(
   const hat = new THREE.Group();
   const redFeltMat =
     variant === 'striped'
-      ? new THREE.MeshStandardMaterial({
-          map: candyStripeTex,
-          roughness: 0.78,
-          side: THREE.DoubleSide,
-        })
-      : makeMat('#d61e2e', 0.78, 0.02);
-  redFeltMat.side = THREE.DoubleSide;
+      ? getCandyStripeMat()
+      : makeMat('#d61e2e', 0.78, 0.02, undefined, 0, true);
 
   const cuffMat =
     variant === 'green_trim'
@@ -544,7 +556,7 @@ function buildTonttuHattu(
 
   if (variant === 'star_tip') {
     const star = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.16, 0),
+      sharedGeo.starTip,
       makeMat('#ffe578', 0.2, 0.5, '#ffca38', 1.4)
     );
     star.position.set(0.17, 1.46, -0.55);
@@ -1802,9 +1814,7 @@ function createRigController(
         );
       }
 
-      handRightBone.getWorldPosition(tmpHandWorld);
-      handRightBone.getWorldScale(tmpHandScale);
-      handRightBone.getWorldQuaternion(tmpHandQuat);
+      handRightBone.matrixWorld.decompose(tmpHandWorld, tmpHandQuat, tmpHandScale);
       root.getWorldQuaternion(tmpRootQuat);
       const boneScale = (tmpHandScale.x + tmpHandScale.y + tmpHandScale.z) / 3;
       const worldStickLen = STICK_LOCAL_LEN * Math.max(0.25, boneScale);
@@ -2203,7 +2213,7 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     neck.scale.set(0.28, 0.24, 0.28);
     neck.position.set(0, 0.08, 0);
 
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.39, 18, 14), skinMat);
+    const skull = new THREE.Mesh(sharedGeo.skull, skinMat);
     skull.scale.set(isTroll ? 1.08 : 1.0, isTroll ? 0.96 : 0.98, 0.96);
     skull.position.set(0, 0.36, 0);
     headBone.add(neck, skull);
@@ -2305,6 +2315,7 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     })
   );
   auraMesh.position.y = 0.02;
+  auraMesh.visible = false;
   auraMesh.scale.setScalar(char.widthScale * 1.15);
   root.add(auraMesh);
 
@@ -2616,6 +2627,7 @@ export function buildCoachRig(coach: CoachSpec, team: TeamSpec): ArticulatedRig 
     new THREE.MeshBasicMaterial({ color: team.accentColor, transparent: true, opacity: 0, depthWrite: false })
   );
   auraMesh.position.y = 0.02;
+  auraMesh.visible = false;
   root.add(auraMesh);
 
   return createRigController(

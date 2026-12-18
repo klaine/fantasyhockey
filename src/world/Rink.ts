@@ -619,11 +619,8 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
 
   const bulbCount = 176;
   const bulbGeo = new THREE.SphereGeometry(0.048, 6, 6);
-  const bulbMat = new THREE.MeshStandardMaterial({
-    color: '#fff4cf',
-    emissive: '#ffb84d',
-    emissiveIntensity: 3.0,
-    roughness: 0.2,
+  const bulbMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#ffcf78').multiplyScalar(2.3),
   });
   const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, bulbCount);
   const dummy = new THREE.Object3D();
@@ -699,13 +696,21 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     const glassMesh = new THREE.Mesh(glassGeo, glassMat);
     group.add(glassMesh);
 
+    const stanchionMatrices: THREE.Matrix4[] = [];
+    const sDummy = new THREE.Object3D();
     for (let i = 0; i < endPts.length; i += 3) {
       const pt = endPts[i];
-      const post = new THREE.Mesh(stanchionGeo, stanchionMat);
-      post.position.set(pt.x, boardHeight + 0.06 + glassHeight / 2, pt.y);
-      post.lookAt(cornerCenterX, post.position.y, 0);
-      group.add(post);
+      sDummy.position.set(pt.x, boardHeight + 0.06 + glassHeight / 2, pt.y);
+      sDummy.lookAt(cornerCenterX, sDummy.position.y, 0);
+      sDummy.updateMatrix();
+      stanchionMatrices.push(sDummy.matrix.clone());
     }
+    const stanchionInst = new THREE.InstancedMesh(stanchionGeo, stanchionMat, stanchionMatrices.length);
+    for (let i = 0; i < stanchionMatrices.length; i++) {
+      stanchionInst.setMatrixAt(i, stanchionMatrices[i]);
+    }
+    stanchionInst.instanceMatrix.needsUpdate = true;
+    group.add(stanchionInst);
   };
 
   buildEndGlass(1);

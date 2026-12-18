@@ -74,7 +74,7 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
 
   // 1. Main Lapland snow terrain mesh (460m x 460m, crisp vertex detail)
   const size = 460;
-  const segments = 190;
+  const segments = 128;
   const terrainGeo = new THREE.PlaneGeometry(size, size, segments, segments);
   terrainGeo.rotateX(-Math.PI / 2);
 

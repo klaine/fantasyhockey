@@ -27,12 +27,13 @@ export async function bootstrapDesktop(): Promise<void> {
     throw new Error('Missing #scene-canvas element');
   }
 
-  // Preload CC0 KayKit rigged GLB character models during the Korvatunturi loading screen
-  await ModelLibrary.loadAll();
+  // Kick off GLB downloads immediately while building procedural 2D canvas textures in parallel
+  const modelsPromise = ModelLibrary.loadAll();
+  const assets = new AssetFactory();
+  await modelsPromise;
 
   const engine = new Engine(canvas);
   const cameraRig = new CameraRig(engine.camera, canvas);
-  const assets = new AssetFactory();
 
   // Assemble the Lapland Fantasy Village world
   const sky = createSkySystem();

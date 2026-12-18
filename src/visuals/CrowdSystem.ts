@@ -343,8 +343,6 @@ export class CrowdSystem {
       this.dummy.updateMatrix();
 
       this.bodyInst.setMatrixAt(i, this.dummy.matrix);
-      this.headInst.setMatrixAt(i, this.dummy.matrix);
-      this.hatInst.setMatrixAt(i, this.dummy.matrix);
 
       // Smoothly interpolate arm cheer elevation (no sudden snapping threshold!)
       const sinY = Math.sin(s.facingYaw);
@@ -376,9 +374,10 @@ export class CrowdSystem {
       this.armRInst.setMatrixAt(i, this.dummy.matrix);
     }
 
+    // Share bodyInst transform buffer directly with headInst & hatInst (3× less upload!)
+    this.headInst.instanceMatrix = this.bodyInst.instanceMatrix;
+    this.hatInst.instanceMatrix = this.bodyInst.instanceMatrix;
     this.bodyInst.instanceMatrix.needsUpdate = true;
-    this.headInst.instanceMatrix.needsUpdate = true;
-    this.hatInst.instanceMatrix.needsUpdate = true;
     this.armLInst.instanceMatrix.needsUpdate = true;
     this.armRInst.instanceMatrix.needsUpdate = true;
   }
