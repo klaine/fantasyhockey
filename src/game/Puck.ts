@@ -242,18 +242,25 @@ export class Puck {
         1 - Math.exp(-delta * 32)
       );
 
-      // Soft leash: allow brief natural catch-in from pickup, then keep puck believably near the blade pocket
+      // Smooth exponential leash: allow brief natural catch-in from pickup, then keep puck believably near the blade pocket
       const dxB = this.pos.x - this.tmpBlade.x;
       const dzB = this.pos.z - this.tmpBlade.z;
       const dB = Math.hypot(dxB, dzB);
-      if (dB > 0.28 && dB < 1.35) {
-        const pull = Math.min(1, delta * 18);
-        const clampedD = THREE.MathUtils.lerp(dB, 0.16, pull);
+      if (dB > 0.28) {
+        const pull = 1 - Math.exp(-delta * (dB < 1.35 ? 18 : 10));
+        const targetD = dB < 1.35 ? 0.16 : 0.45;
+        const clampedD = THREE.MathUtils.lerp(dB, targetD, pull);
         this.pos.x = this.tmpBlade.x + (dxB / dB) * clampedD;
         this.pos.z = this.tmpBlade.z + (dzB / dB) * clampedD;
       }
 
       this.vel.subVectors(this.pos, this.prevPos).divideScalar(Math.max(delta, 0.001));
+      const carriedSpeed = Math.hypot(this.vel.x, this.vel.z);
+      if (carriedSpeed > 22) {
+        const s = 22 / carriedSpeed;
+        this.vel.x *= s;
+        this.vel.z *= s;
+      }
       this.lastTouchSide = this.owner.side;
       const carryGoal = checkCarriedPuckGoal(this.prevPos, this.pos);
       if (carryGoal.scored) {
@@ -274,12 +281,13 @@ export class Puck {
     this.vel.x += windX * delta;
     this.vel.z += windZ * delta;
 
-    // Aurora curving shot homing toward opponent net corners
+    // Aurora curving shot homing toward opponent net corners (only while in front of the goal line!)
     if (this.auroraCurveTimer > 0 && this.auroraCurveSide) {
       const targetNetX = this.auroraCurveSide === 'home' ? 26.0 : -26.0;
       const toNetX = targetNetX - this.pos.x;
+      const inFrontOfGoal = this.auroraCurveSide === 'home' ? this.pos.x < 25.8 : this.pos.x > -25.8;
       const movingToward = Math.sign(this.vel.x) === Math.sign(toNetX);
-      if (movingToward && Math.abs(toNetX) < 26) {
+      if (inFrontOfGoal && movingToward && Math.abs(toNetX) < 26) {
         const targetZ = this.pos.z >= 0 ? 0.62 : -0.62;
         const steerZ = THREE.MathUtils.clamp(targetZ - this.pos.z, -1, 1);
         this.vel.z += steerZ * 20.0 * delta;
@@ -302,10 +310,21 @@ export class Puck {
       this.vel.z *= s;
     }
 
-    // Substep fast shots so puck never tunnels through goal posts or line
-    const substeps = hSpeed > 18 ? 3 : 1;
+    // Dynamic substepping so fast shots (even 44 m/s comet shots) never tunnel through 0.185m goal posts
+    const frameStartX = this.pos.x;
+    const frameStartY = this.pos.y;
+    const frameStartZ = this.pos.z;
+    const substeps = Math.max(1, Math.min(8, Math.ceil((hSpeed * delta) / 0.12)));
     const subDt = delta / substeps;
-    let combinedBounce = emptyBounce;
+    const combinedBounce: RinkBounceResult = {
+      hitBoard: false,
+      hitGlass: false,
+      hitPost: false,
+      hitNet: false,
+      impactSpeed: 0,
+      normalX: 0,
+      normalZ: 0,
+    };
     let combinedGoal = emptyGoal;
 
     const extraBounce = this.ricochetTimer > 0 ? 0.25 : 0;
@@ -335,7 +354,13 @@ export class Puck {
         combinedGoal = gRes.goal;
       }
       if (gRes.bounce.hitPost || gRes.bounce.hitNet) {
-        combinedBounce = gRes.bounce;
+        combinedBounce.hitPost = combinedBounce.hitPost || gRes.bounce.hitPost;
+        combinedBounce.hitNet = combinedBounce.hitNet || gRes.bounce.hitNet;
+        if (gRes.bounce.impactSpeed >= combinedBounce.impactSpeed) {
+          combinedBounce.impactSpeed = gRes.bounce.impactSpeed;
+          combinedBounce.normalX = gRes.bounce.normalX;
+          combinedBounce.normalZ = gRes.bounce.normalZ;
+        }
       }
 
       const bRes = resolveRinkBounds(
@@ -346,12 +371,25 @@ export class Puck {
         true
       );
       if (bRes.hitBoard) {
-        combinedBounce = bRes;
+        combinedBounce.hitBoard = true;
+        combinedBounce.hitGlass = combinedBounce.hitGlass || bRes.hitGlass;
+        if (bRes.impactSpeed >= combinedBounce.impactSpeed) {
+          combinedBounce.impactSpeed = bRes.impactSpeed;
+          combinedBounce.normalX = bRes.normalX;
+          combinedBounce.normalZ = bRes.normalZ;
+        }
         // Chaotic deflection if coated in Troll Ricochet Muck
         if (this.ricochetTimer > 0) {
           this.vel.z += (Math.random() - 0.5) * 4.5;
         }
       }
+    }
+
+    // Restore frame-start prevPos so post-step swept pass catches cover the full frame!
+    this.prevPos.set(frameStartX, frameStartY, frameStartZ);
+    // Subtle visual puck spin proportional to speed
+    if (hSpeed > 0.5) {
+      this.mesh.rotation.y += (hSpeed * 0.9 + 2.0) * delta;
     }
 
     this.updateTrailAndVisuals();

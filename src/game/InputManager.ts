@@ -240,8 +240,14 @@ export class InputManager {
     const gp = pads[0];
     if (gp && this.enabled) {
       const deadzone = 0.18;
-      if (Math.abs(gp.axes[0]) > deadzone) rawX = gp.axes[0];
-      if (Math.abs(gp.axes[1]) > deadzone) rawY = gp.axes[1];
+      const gx = gp.axes[0] ?? 0;
+      const gy = gp.axes[1] ?? 0;
+      const gLen = Math.hypot(gx, gy);
+      if (gLen > deadzone) {
+        const scaled = Math.min(1, (gLen - deadzone) / (1 - deadzone));
+        rawX = (gx / gLen) * scaled;
+        rawY = (gy / gLen) * scaled;
+      }
 
       gpPass = Boolean(gp.buttons[0]?.pressed);
       gpShoot = Boolean(gp.buttons[1]?.pressed || (gp.buttons[7]?.value ?? 0) > 0.45);
@@ -430,9 +436,10 @@ export class InputManager {
       passReleased = true;
       wasSaucerPass = this.passHoldTime >= MATCH_CONFIG.saucerThresholdSec;
       passCharge = computePassCharge(this.passHoldTime);
-      // On a quick pass tap (<0.28s), if release-time cursor ended up behind the press-time aim because the skater
-      // glided past their cursor, preserve the press-time forward aim!
-      if (this.passHoldTime < 0.28 && Math.hypot(this.passSnapAimX, this.passSnapAimZ) > 0.25) {
+      // Preserve press-time forward aim if the skater glided past a stationary cursor while passing/charging
+      const mouseMoved =
+        Math.hypot(this.mouseWorldX - this.passSnapMouseX, this.mouseWorldZ - this.passSnapMouseZ) > 0.75;
+      if (!mouseMoved && Math.hypot(this.passSnapAimX, this.passSnapAimZ) > 0.25) {
         const dotSnap = aimX * this.passSnapAimX + aimZ * this.passSnapAimZ;
         if (dotSnap < 0.2 || Math.hypot(aimX, aimZ) < 0.25) {
           outAimX = this.passSnapAimX;

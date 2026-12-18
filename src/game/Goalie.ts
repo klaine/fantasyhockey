@@ -282,19 +282,26 @@ export class Goalie {
       }
     }
 
-    // Track angle cleanly along the crease arc
+    // Track angle cleanly along the crease arc (hug the near post when puck goes behind the goal line!)
     if (this.stunTimer <= 0) {
-      const angle = Math.atan2(dzToPuck, Math.max(2.0, dxToPuck * fwd));
-      const clampedAngle = THREE.MathUtils.clamp(angle, -0.95, 0.95);
-      const creaseDepth = distToPuck < 11 ? 1.08 : 0.82;
-
-      const targetX = netX + fwd * (0.42 + Math.cos(clampedAngle) * creaseDepth);
-      const targetZ = THREE.MathUtils.clamp(Math.sin(clampedAngle) * 0.86, -0.78, 0.78);
+      let targetX: number;
+      let targetZ: number;
+      if (dxToPuck * fwd < -0.1) {
+        const postSign = dzToPuck >= 0 ? 1 : -1;
+        targetX = netX + fwd * 0.48;
+        targetZ = postSign * 0.78;
+      } else {
+        const angle = Math.atan2(dzToPuck, Math.max(2.0, dxToPuck * fwd));
+        const clampedAngle = THREE.MathUtils.clamp(angle, -0.95, 0.95);
+        const creaseDepth = distToPuck < 11 ? 1.08 : 0.82;
+        targetX = netX + fwd * (0.42 + Math.cos(clampedAngle) * creaseDepth);
+        targetZ = THREE.MathUtils.clamp(Math.sin(clampedAngle) * 0.86, -0.78, 0.78);
+      }
 
       const diffSpeed = difficulty === 'legend' ? 1.15 : difficulty === 'pro' ? 0.92 : 0.7;
       const moveSpeed =
-        (2.4 + this.spec.stats.speed * 0.28) * diffSpeed * (this.saveRecoveryTimer > 0 ? 0.45 : 1.0);
-      const step = Math.min(1, delta * moveSpeed * 1.25);
+        (2.4 + this.spec.stats.speed * 0.28) * diffSpeed * (this.saveRecoveryTimer > 0 ? 0.52 : 1.0);
+      const step = 1 - Math.exp(-delta * moveSpeed * 1.25);
       this.pos.x = THREE.MathUtils.lerp(this.pos.x, targetX, step);
       this.pos.z = THREE.MathUtils.lerp(this.pos.z, targetZ, step);
 
@@ -335,10 +342,12 @@ export class Goalie {
     }
 
     // Check SWEPT puck trajectory against goalie core body + outstretched glove/pad dive reach!
-    if (!puck.owner && this.stunTimer <= 0 && this.saveRecoveryTimer <= 0 && this.shotPassThroughTimer <= 0) {
+    if (!puck.owner && this.stunTimer <= 0 && this.shotPassThroughTimer <= 0) {
       const ax = puckPrevFramePos ? puckPrevFramePos.x : puck.prevPos.x;
+      const ay = puckPrevFramePos ? puckPrevFramePos.y : puck.prevPos.y;
       const az = puckPrevFramePos ? puckPrevFramePos.z : puck.prevPos.z;
       const bx = puck.pos.x;
+      const by = puck.pos.y;
       const bz = puck.pos.z;
 
       const gxPlane = this.pos.x;
@@ -348,10 +357,12 @@ export class Goalie {
           : ax >= gxPlane - 0.35 && bx <= gxPlane + 0.35;
       const puckHeadingIn = (bx - ax) * fwd < -0.005 || puck.vel.x * fwd < -0.5;
 
-      if (puckHeadingIn && crossedGoalieX && puck.pos.y < RINK_DIMENSIONS.iceY + 1.24) {
-        const dxSeg = bx - ax;
-        const tX = Math.abs(dxSeg) > 1e-5 ? THREE.MathUtils.clamp((gxPlane - ax) / dxSeg, 0, 1) : 1;
-        const crossZ = THREE.MathUtils.lerp(az, bz, tX);
+      const dxSeg = bx - ax;
+      const tX = Math.abs(dxSeg) > 1e-5 ? THREE.MathUtils.clamp((gxPlane - ax) / dxSeg, 0, 1) : 1;
+      const crossY = THREE.MathUtils.lerp(ay, by, tX);
+      const crossZ = THREE.MathUtils.lerp(az, bz, tX);
+
+      if (puckHeadingIn && crossedGoalieX && crossY < RINK_DIMENSIONS.iceY + 1.24) {
         const lateralDist = Math.abs(crossZ - this.pos.z);
 
         const coreRadius = 0.52 + Math.max(0, this.spec.widthScale - 0.9) * 0.16;
@@ -420,9 +431,10 @@ export class Goalie {
             );
 
             const sideClear = crossZ >= 0 ? 1 : -1;
-            puck.vel.x = fwd * (8.5 + Math.random() * 4.5);
-            puck.vel.z = sideClear * (5.2 + Math.random() * 4.8);
-            puck.vel.y = 1.05;
+            const reboundScale = THREE.MathUtils.clamp(shotSpeed / 22, 0.55, 1.2);
+            puck.vel.x = fwd * (6.2 + Math.random() * 3.8) * reboundScale;
+            puck.vel.z = sideClear * (4.2 + Math.random() * 4.2) * reboundScale;
+            puck.vel.y = 0.85;
             puck.pos.set(this.pos.x + fwd * 0.85, RINK_DIMENSIONS.iceY + 0.12, this.pos.z + sideClear * 0.32);
             puck.prevPos.copy(puck.pos);
             puck.lastTouchSide = this.side;

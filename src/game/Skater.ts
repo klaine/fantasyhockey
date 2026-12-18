@@ -307,6 +307,7 @@ export class Skater implements PuckOwnerRef {
   public yaw = 0; // 0 = +Z, PI/2 = +X, -PI/2 = -X
 
   public stamina = 1.0; // 0..1
+  private staminaActiveLatch = false;
   public skillCooldown = 0;
   public skillActiveTimer = 0;
 
@@ -461,11 +462,11 @@ export class Skater implements PuckOwnerRef {
     this.trickTimer = type === 'spin' ? 0.52 : 0.36;
     this.trickCooldown = 0.85 - this.spec.stats.trickiness * 0.035;
 
-    // Apply crisp lateral burst for toe-drag
+    // Apply crisp lateral burst for toe-drag (in right-handed XZ with forward (sin,cos), skater's RIGHT is (-cos, sin))
     if (type === 'toedrag_left' || type === 'toedrag_right') {
       const sideSign = type === 'toedrag_right' ? 1 : -1;
-      const rightX = Math.cos(this.yaw);
-      const rightZ = -Math.sin(this.yaw);
+      const rightX = -Math.cos(this.yaw);
+      const rightZ = Math.sin(this.yaw);
       this.vel.x += rightX * sideSign * 4.15;
       this.vel.z += rightZ * sideSign * 4.15;
     }
@@ -685,9 +686,12 @@ export class Skater implements PuckOwnerRef {
       this.ribbonSpinAngle += delta * 13.5;
     }
 
-    // Stamina management (Sleigh-Bell Warp keeps stamina topped up!)
+    // Stamina management with hysteresis so low stamina never flickers sprint on/off
     const inputMag = Math.hypot(moveX, moveZ);
-    const isSprinting = (sprint || isSleighWarp || isFrostSurge) && this.stamina > 0.08 && inputMag > 0.25 && this.canAct;
+    const wantsSprint = (sprint || isSleighWarp || isFrostSurge) && inputMag > 0.25 && this.canAct;
+    const sprintThreshold = this.staminaActiveLatch ? 0.05 : 0.2;
+    const isSprinting = wantsSprint && this.stamina > sprintThreshold;
+    this.staminaActiveLatch = isSprinting;
     if (isSleighWarp) {
       this.stamina = 1.0;
     } else if (isSprinting && !isFrostSurge) {
@@ -722,12 +726,12 @@ export class Skater implements PuckOwnerRef {
         let diff = desiredYaw - this.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.yaw += diff * Math.min(1, delta * 3.8);
+        this.yaw += diff * (1 - Math.exp(-delta * 3.8));
       }
       const rollSpeed = Math.max(topSpeed, 10.4);
       const fx = Math.sin(this.yaw);
       const fz = Math.cos(this.yaw);
-      const steer = Math.min(1, delta * 5.2);
+      const steer = 1 - Math.exp(-delta * 5.2);
       this.vel.x = THREE.MathUtils.lerp(this.vel.x, fx * rollSpeed, steer);
       this.vel.z = THREE.MathUtils.lerp(this.vel.z, fz * rollSpeed, steer);
     } else if (isStagRush && this.canAct) {
@@ -737,12 +741,12 @@ export class Skater implements PuckOwnerRef {
         let diff = desiredYaw - this.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.yaw += diff * Math.min(1, delta * 8.5);
+        this.yaw += diff * (1 - Math.exp(-delta * 8.5));
       }
       const chargeSpeed = Math.max(topSpeed, 9.6);
       const fx = Math.sin(this.yaw);
       const fz = Math.cos(this.yaw);
-      const steer = Math.min(1, delta * 7.2);
+      const steer = 1 - Math.exp(-delta * 7.2);
       this.vel.x = THREE.MathUtils.lerp(this.vel.x, fx * chargeSpeed, steer);
       this.vel.z = THREE.MathUtils.lerp(this.vel.z, fz * chargeSpeed, steer);
     } else if (this.canAct && inputMag > 0.08) {
@@ -753,21 +757,23 @@ export class Skater implements PuckOwnerRef {
 
       // Detect hard hockey-stop braking (input opposes velocity)
       const curSpeed = Math.hypot(this.vel.x, this.vel.z);
-      if (curSpeed > 5.5 && !isAirborneOwl) {
+      if (curSpeed > 3.2 && !isAirborneOwl) {
         const dot = (this.vel.x * moveX + this.vel.z * moveZ) / (curSpeed * inputMag);
-        if (dot < -0.55) {
+        if (dot < -0.5) {
           hardBrake = true;
         }
       }
 
       if (isSleighWarp && this.slipSpinTimer <= 0) {
         // True razor-sharp zero-drift turns on ice: cancel lateral drift immediately and snap speed along heading!
-        const nextSpeed = THREE.MathUtils.lerp(curSpeed, topSpeed, Math.min(1, delta * 14));
+        const nextSpeed = THREE.MathUtils.lerp(curSpeed, topSpeed, 1 - Math.exp(-delta * 14));
         this.vel.x = dirX * nextSpeed;
         this.vel.z = dirZ * nextSpeed;
       } else {
         const grip = this.slipSpinTimer > 0 ? 0.2 : effSurfaceGrip;
-        const steerFactor = Math.min(1, delta * (this.accelRate / Math.max(topSpeed, 1)) * 1.45 * grip);
+        const brakeBoost = hardBrake ? 1.48 : 1.0;
+        const rate = (this.accelRate / Math.max(topSpeed, 1)) * 1.45 * grip * brakeBoost;
+        const steerFactor = 1 - Math.exp(-delta * rate);
         this.vel.x += (targetVx - this.vel.x) * steerFactor;
         this.vel.z += (targetVz - this.vel.z) * steerFactor;
       }
@@ -778,8 +784,9 @@ export class Skater implements PuckOwnerRef {
         let diff = desiredYaw - this.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        const turnRate = isSleighWarp ? 26.0 : 13.5;
-        this.yaw += diff * Math.min(1, delta * turnRate);
+        const speedNorm = Math.min(1, curSpeed / 10.5);
+        const turnRate = isSleighWarp ? 26.0 : THREE.MathUtils.lerp(15.5, 11.2, speedNorm);
+        this.yaw += diff * (1 - Math.exp(-delta * turnRate));
       }
     } else {
       // Natural ice glide damping (airborne owl glides smoothly with low drag)
@@ -1036,14 +1043,16 @@ export class Skater implements PuckOwnerRef {
     r.setAnimState(anim, speedScale);
     let trickReach: THREE.Vector3 | null = null;
     if (hasPuck && this.trickTimer > 0 && (this.trickType === 'toedrag_left' || this.trickType === 'toedrag_right')) {
-      // Sweep the 3D stick blade laterally across the ice during toe-drag dekes so puck & blade move together!
-      const sideDrag = this.trickType === 'toedrag_left' ? 0.68 : -0.68;
+      // Sweep the 3D stick blade laterally in the SAME direction as the toe-drag dash!
+      const sideDrag = this.trickType === 'toedrag_right' ? 0.68 : -0.68;
       const sinY = Math.sin(this.yaw);
       const cosY = Math.cos(this.yaw);
+      const rightX = -cosY;
+      const rightZ = sinY;
       this.tmpTrickReach.set(
-        this.pos.x + sinY * 1.1 + cosY * sideDrag,
+        this.pos.x + sinY * 1.1 + rightX * sideDrag,
         RINK_DIMENSIONS.iceY + 0.05,
-        this.pos.z + cosY * 1.1 - sinY * sideDrag
+        this.pos.z + cosY * 1.1 + rightZ * sideDrag
       );
       trickReach = this.tmpTrickReach;
     }
@@ -1065,7 +1074,6 @@ export class Skater implements PuckOwnerRef {
   public syncTransform(): void {
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
-    this.tmpVec.set(0, 0, 0);
   }
 
   public getReplayVfxState(): { vfxFlags: number; auraColor: string; orbColor: string } {

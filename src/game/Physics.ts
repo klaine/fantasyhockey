@@ -159,8 +159,11 @@ export function resolveSkaterGoalCageCollision(
           vel.z -= 1.25 * vn * nz;
         }
       } else {
-        // Inside AABB fallback: push out toward center ice
+        // Inside AABB fallback: push out toward center ice & damp inward velocity
         pos.x = sign < 0 ? maxX + radius : minX - radius;
+        if ((sign < 0 && vel.x < 0) || (sign > 0 && vel.x > 0)) {
+          vel.x = -vel.x * 0.25;
+        }
       }
     }
   }
@@ -317,7 +320,7 @@ export function resolvePuckGoalInteraction(
         const cameFromTop = prevPos.y >= ICE_Y + GOAL_H;
         if (cameFromBehind) {
           pos.x = sign < 0 ? backX - radius : backX + radius;
-          vel.x = -vel.x * 0.28;
+          vel.x = sign * Math.abs(vel.x) * 0.28;
           bounce.hitNet = true;
         } else if (cameFromTop) {
           pos.y = ICE_Y + GOAL_H + radius;
@@ -341,8 +344,14 @@ export function checkCarriedPuckGoal(prevPos: THREE.Vector3, pos: THREE.Vector3)
   for (const sign of [-1, 1] as const) {
     const gx = sign * GOAL_X;
     const crossed = sign < 0 ? prevPos.x >= gx && pos.x < gx : prevPos.x <= gx && pos.x > gx;
-    if (crossed && Math.abs(pos.z) < GOAL_HALF_W - 0.04 && pos.y < ICE_Y + GOAL_H) {
-      return { scored: true, netSide: sign < 0 ? 'west' : 'east' };
+    if (crossed) {
+      const dx = pos.x - prevPos.x;
+      const t = Math.abs(dx) > 1e-5 ? THREE.MathUtils.clamp((gx - prevPos.x) / dx, 0, 1) : 1;
+      const crossZ = THREE.MathUtils.lerp(prevPos.z, pos.z, t);
+      const crossY = THREE.MathUtils.lerp(prevPos.y, pos.y, t);
+      if (Math.abs(crossZ) < GOAL_HALF_W - 0.04 && crossY < ICE_Y + GOAL_H) {
+        return { scored: true, netSide: sign < 0 ? 'west' : 'east' };
+      }
     }
   }
   return { scored: false, netSide: null };

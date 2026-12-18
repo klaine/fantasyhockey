@@ -1489,10 +1489,12 @@ export class GameController {
         if (frame.usingMouseAim) ctrl.yaw = Math.atan2(frame.aimX, frame.aimZ);
         ctrl.startPoke(false);
       }
-      // One-timer queue if a pass is flying toward controlled skater!
+      // One-timer queue if a pass is flying toward controlled skater (must be reachable height!)
       if (frame.shootReleased && this.puck.passTargetId === ctrl.id) {
         const dist = Math.hypot(this.puck.pos.x - ctrl.pos.x, this.puck.pos.z - ctrl.pos.z);
-        if (dist < 2.4) {
+        if (dist < 2.25 && this.puck.pos.y < RINK_DIMENSIONS.iceY + 0.78) {
+          this.puck.passTargetId = null;
+          this.puck.passTimer = 0;
           this.fireShot(
             ctrl,
             frame.aimX,
@@ -1727,8 +1729,8 @@ export class GameController {
     // Pick trick flavor from input relative to facing direction
     const fwdX = Math.sin(skater.yaw);
     const fwdZ = Math.cos(skater.yaw);
-    const rightX = fwdZ;
-    const rightZ = -fwdX;
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
     const latDot = moveX * rightX + moveZ * rightZ;
     const fwdDot = moveX * fwdX + moveZ * fwdZ;
 
@@ -2383,17 +2385,19 @@ export class GameController {
             b.pos.x += nx * pushB;
             b.pos.z += nz * pushB;
 
-            // Cancel inward relative velocity with crisp solid shoulder-bump restitution
-            const rvx = b.vel.x - a.vel.x;
-            const rvz = b.vel.z - a.vel.z;
-            const vn = rvx * nx + rvz * nz;
-            if (vn < 0) {
-              const restitution = 0.22;
-              const jImpulse = (-(1 + restitution) * vn) / invMassSum;
-              a.vel.x -= nx * jImpulse * invMassA;
-              a.vel.z -= nz * jImpulse * invMassA;
-              b.vel.x += nx * jImpulse * invMassB;
-              b.vel.z += nz * jImpulse * invMassB;
+            // Cancel inward relative velocity with crisp solid shoulder-bump restitution (first pass only to avoid pileup jitter)
+            if (iter === 0) {
+              const rvx = b.vel.x - a.vel.x;
+              const rvz = b.vel.z - a.vel.z;
+              const vn = rvx * nx + rvz * nz;
+              if (vn < 0) {
+                const restitution = 0.22;
+                const jImpulse = (-(1 + restitution) * vn) / invMassSum;
+                a.vel.x -= nx * jImpulse * invMassA;
+                a.vel.z -= nz * jImpulse * invMassA;
+                b.vel.x += nx * jImpulse * invMassB;
+                b.vel.z += nz * jImpulse * invMassB;
+              }
             }
 
             // Keep separated skaters strictly inside rounded rink boards & outside goal cages
@@ -2476,8 +2480,17 @@ export class GameController {
           );
         }
 
-        // Check for BOARDING penalty if smashed violently right against the boards!
-        const nearBoards = Math.abs(victim.pos.x) > 27.5 || Math.abs(victim.pos.z) > 12.2;
+        // Check for BOARDING penalty if smashed violently right against the rounded rink boards (corners included!)
+        const halfL = RINK_DIMENSIONS.length * 0.5;
+        const halfW = RINK_DIMENSIONS.width * 0.5;
+        const cr = RINK_DIMENSIONS.cornerRadius;
+        const inCornerX = Math.max(0, Math.abs(victim.pos.x) - (halfL - cr));
+        const inCornerZ = Math.max(0, Math.abs(victim.pos.z) - (halfW - cr));
+        const distToCornerBoard = inCornerX > 0 && inCornerZ > 0 ? cr - Math.hypot(inCornerX, inCornerZ) : Infinity;
+        const nearBoards =
+          Math.abs(victim.pos.x) > halfL - 2.5 ||
+          Math.abs(victim.pos.z) > halfW - 1.8 ||
+          distToCornerBoard < 1.8;
         if (nearBoards && atkPower * skillMult > defResist * 1.4) {
           const inStink = this.hazards.isPointInStinkCloud(victim.pos.x, victim.pos.z);
           const foul = this.referee.evaluateFoul(
@@ -2574,16 +2587,16 @@ export class GameController {
     if (this.puck.passTargetId && this.puck.passTimer > 0 && pSpeed > 2.5) {
       const receiver = allSkaters.find((s) => s.id === this.puck.passTargetId);
       if (receiver && receiver.canAct) {
-        const dx = receiver.pos.x - this.puck.pos.x;
-        const dz = receiver.pos.z - this.puck.pos.z;
+        // Home gently toward the receiver's short-horizon lead point so led passes stay ahead of fast skaters!
+        const dx = receiver.pos.x + receiver.vel.x * 0.12 - this.puck.pos.x;
+        const dz = receiver.pos.z + receiver.vel.z * 0.12 - this.puck.pos.z;
         const dist = Math.hypot(dx, dz);
         if (dist > 0.35 && dist < 14) {
           const desiredVx = (dx / dist) * pSpeed;
           const desiredVz = (dz / dist) * pSpeed;
-          // Gently bend pass toward receiver if receiver shifted slightly mid-flight
           const dot = (this.puck.vel.x * dx + this.puck.vel.z * dz) / (pSpeed * dist);
           if (dot > 0.25) {
-            const steer = Math.min(1, delta * (dist < 4.5 ? 5.2 : 2.6));
+            const steer = 1 - Math.exp(-delta * (dist < 4.5 ? 5.2 : 2.6));
             this.puck.vel.x = THREE.MathUtils.lerp(this.puck.vel.x, desiredVx, steer);
             this.puck.vel.z = THREE.MathUtils.lerp(this.puck.vel.z, desiredVz, steer);
           }
@@ -2688,6 +2701,19 @@ export class GameController {
       // During the brief release grace window, ONLY the intended pass receiver can catch the puck
       // so trailing teammates or nearby bodies never snatch a forward pass backward on frame 0!
       if (this.puck.passGraceTimer > 0 && !isPassTarget) continue;
+
+      // Let high saucer passes clear non-target defenders' sticks near the apex!
+      if (!isPassTarget && this.puck.passTimer > 0 && this.puck.pos.y > RINK_DIMENSIONS.iceY + 0.42) continue;
+
+      // Only boost/allow intended pass catch when puck is actually heading toward the receiver (avoid board-rebound vacuum)
+      if (isPassTarget && pSpeed > 4.0) {
+        const toRx = s.pos.x - this.puck.pos.x;
+        const toRz = s.pos.z - this.puck.pos.z;
+        const distR = Math.hypot(toRx, toRz);
+        if (distR > 1.35 && (toRx * this.puck.vel.x + toRz * this.puck.vel.z) / (distR * pSpeed) < -0.15) {
+          continue;
+        }
+      }
 
       // Never let a trailing teammate behind a moving forward pass vacuum the puck backward!
       if (isFriendlyPass && !isPassTarget && pSpeed > 3.5) {
