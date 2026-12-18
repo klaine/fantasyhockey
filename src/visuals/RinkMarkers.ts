@@ -4,6 +4,7 @@ import { RINK_DIMENSIONS } from '../config/settings';
 export class RinkMarkers {
   public readonly group: THREE.Group;
 
+  private readonly theme: 'home' | 'away';
   private readonly activeRing: THREE.Mesh;
   private readonly activeArrow: THREE.Mesh;
   private readonly passTargetRing: THREE.Mesh;
@@ -16,9 +17,11 @@ export class RinkMarkers {
   private readonly aimLine: THREE.Line;
   private readonly aimLinePos: Float32Array;
 
-  constructor() {
+  constructor(theme: 'home' | 'away' = 'home') {
+    this.theme = theme;
     this.group = new THREE.Group();
     const y = RINK_DIMENSIONS.iceY + 0.022;
+    const isAway = theme === 'away';
 
     // 1. Controlled player outer ice ring
     const ringGeo = new THREE.RingGeometry(0.64, 0.82, 28);
@@ -26,7 +29,7 @@ export class RinkMarkers {
     this.activeRing = new THREE.Mesh(
       ringGeo,
       new THREE.MeshBasicMaterial({
-        color: '#ffd166',
+        color: isAway ? '#ff6b9d' : '#ffd166',
         transparent: true,
         opacity: 0.9,
         depthWrite: false,
@@ -45,7 +48,7 @@ export class RinkMarkers {
     this.activeArrow = new THREE.Mesh(
       arrowGeo,
       new THREE.MeshBasicMaterial({
-        color: '#ffe48f',
+        color: isAway ? '#ff8fb8' : '#ffe48f',
         transparent: true,
         opacity: 0.92,
         depthWrite: false,
@@ -60,7 +63,7 @@ export class RinkMarkers {
     this.passTargetRing = new THREE.Mesh(
       passGeo,
       new THREE.MeshBasicMaterial({
-        color: '#5cf2c8',
+        color: isAway ? '#ff85c0' : '#5cf2c8',
         transparent: true,
         opacity: 0.75,
         depthWrite: false,
@@ -86,7 +89,7 @@ export class RinkMarkers {
     this.aimChevron = new THREE.Mesh(
       chevGeo,
       new THREE.MeshBasicMaterial({
-        color: '#ffdf75',
+        color: isAway ? '#ff6ea1' : '#ffdf75',
       })
     );
     this.aimChevron.position.y = 2.45;
@@ -179,7 +182,13 @@ export class RinkMarkers {
     this.activeRing.position.z = playerZ;
     this.activeRing.scale.setScalar(pulse);
     (this.activeRing.material as THREE.MeshBasicMaterial).color.set(
-      hasPuck ? '#ffd45e' : '#6be5ff'
+      this.theme === 'away'
+        ? hasPuck
+          ? '#ff9248'
+          : '#ff5e9d'
+        : hasPuck
+          ? '#ffd45e'
+          : '#6be5ff'
     );
 
     const sinY = Math.sin(facingYaw);

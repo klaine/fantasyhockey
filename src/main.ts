@@ -1,168 +1,17 @@
 import './style.css';
-import * as THREE from 'three';
-import { Engine } from './core/Engine';
-import { CameraRig } from './core/CameraRig';
-import { AssetFactory } from './core/AssetFactory';
-import { ModelLibrary } from './core/ModelLibrary';
-import { createSkySystem } from './shaders/skyShader';
-import { createAuroraSystem } from './shaders/auroraShader';
-import { createLightingSystem } from './world/Lighting';
-import { createTerrain } from './world/Terrain';
-import { createHockeyRink } from './world/Rink';
-import { createVillage } from './world/Village';
-import { createChristmasTree } from './world/ChristmasTree';
-import { createDecorations } from './world/Decorations';
-import { createForest } from './world/Forest';
-import { createParticleSystems } from './world/Particles';
-import { CrowdSystem } from './visuals/CrowdSystem';
-import { GameController } from './game/GameController';
-import { Overlay } from './ui/Overlay';
-import { MatchHUD } from './ui/MatchHUD';
-import type { QualityLevel } from './config/settings';
+import { getControllerRoomFromLocation } from './controller/protocol';
 
 async function bootstrap(): Promise<void> {
-  const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement | null;
-  if (!canvas) {
-    throw new Error('Missing #scene-canvas element');
+  const controllerRoom = getControllerRoomFromLocation();
+  if (controllerRoom) {
+    // Lightweight phone gamepad mode — skips Three.js & 3D model loading completely!
+    const { mountPhoneController } = await import('./controller/PhoneControllerApp');
+    mountPhoneController(controllerRoom);
+    return;
   }
 
-  // Preload CC0 KayKit rigged GLB character models during the Korvatunturi loading screen
-  await ModelLibrary.loadAll();
-
-  const engine = new Engine(canvas);
-  const cameraRig = new CameraRig(engine.camera, canvas);
-  const assets = new AssetFactory();
-
-  // Assemble the Lapland Fantasy Village world
-  const sky = createSkySystem();
-  const aurora = createAuroraSystem();
-  const lighting = createLightingSystem();
-  const terrain = createTerrain(assets);
-  const rink = createHockeyRink(assets);
-  const village = createVillage(assets);
-  const christmasTree = createChristmasTree(assets);
-  const decorations = createDecorations(assets, village.lightAnchors);
-  const forest = createForest(assets);
-  const particles = createParticleSystems(
-    assets,
-    village.chimneyTops,
-    decorations.brazierPositions,
-    village.steamSources
-  );
-
-  // Instanced cheering spectator crowd + wooden south bleachers
-  const crowd = new CrowdSystem(assets);
-
-  // Korvatunturi Clash Fantasy Hockey Game Controller
-  const game = new GameController(rink, cameraRig, crowd, canvas, engine.camera);
-
-  engine.scene.add(
-    sky.group,
-    aurora.group,
-    lighting.group,
-    terrain,
-    rink.group,
-    village.group,
-    christmasTree.group,
-    decorations.group,
-    forest.group,
-    particles.group,
-    crowd.group,
-    game.group
-  );
-
-  // Runtime atmosphere state
-  let timeOfDay = 0.92;
-  let auroraIntensity = 1.05;
-  let snowIntensity = 0.85;
-
-  const setQuality = (level: QualityLevel) => {
-    engine.setQuality(level);
-    lighting.setQuality(level);
-    particles.setQuality(level);
-    crowd.setQuality(level);
-    engine.markShadowsDirty();
-  };
-
-  const overlay = new Overlay({
-    onPresetSelect: (preset) => cameraRig.goToPreset(preset),
-    onTimeOfDayChange: (val) => {
-      timeOfDay = val;
-    },
-    onAuroraChange: (val) => {
-      auroraIntensity = val;
-    },
-    onSnowChange: (val) => {
-      snowIntensity = val;
-    },
-    onAutoOrbitToggle: (enabled) => cameraRig.setAutoOrbit(enabled),
-    onQualityChange: setQuality,
-  });
-
-  const matchHud = new MatchHUD(game);
-
-  const initialQuality = engine.getQuality();
-  setQuality(initialQuality);
-  overlay.setQualityUI(initialQuality);
-  overlay.setRendererInfo(engine.diagnostics.rendererName);
-
-  window.addEventListener('resize', () => engine.resize());
-
-  const clock = new THREE.Clock();
-  let firstFrameDone = false;
-  let frameCount = 0;
-  let fpsAccum = 0;
-  let elapsed = 0;
-
-  const animate = () => {
-    requestAnimationFrame(animate);
-    if (document.hidden) {
-      clock.getDelta();
-      return;
-    }
-
-    const rawDelta = clock.getDelta();
-    const delta = Math.min(rawDelta, 0.05);
-    elapsed += delta;
-
-    // Step fantasy hockey match, skaters, goalies, puck, referee, coaches, hazards & crowd
-    game.update(delta, elapsed);
-
-    const boostedAurora = auroraIntensity + game.coachManager.auroraBoostAmount;
-    const effectiveAurora =
-      boostedAurora *
-      THREE.MathUtils.lerp(0.14, 1.0, THREE.MathUtils.smoothstep(timeOfDay, 0.16, 0.78));
-    const effectiveSnow = snowIntensity + game.coachManager.snowBoostAmount;
-
-    cameraRig.update(delta);
-    sky.update(elapsed, effectiveAurora, timeOfDay);
-    aurora.update(elapsed, effectiveAurora);
-    lighting.update(elapsed, boostedAurora, timeOfDay, engine.scene);
-    christmasTree.update(elapsed);
-    decorations.update(elapsed);
-    forest.update(elapsed);
-    particles.update(elapsed, delta, effectiveSnow);
-
-    engine.render();
-
-    // Sync HUD snapshot
-    matchHud.sync(game.getHUDSnapshot());
-
-    frameCount++;
-    fpsAccum += rawDelta;
-    if (fpsAccum >= 0.5) {
-      overlay.setPerfStats(frameCount / fpsAccum);
-      frameCount = 0;
-      fpsAccum = 0;
-    }
-
-    if (!firstFrameDone) {
-      firstFrameDone = true;
-      requestAnimationFrame(() => overlay.hideLoading());
-    }
-  };
-
-  animate();
+  const { bootstrapDesktop } = await import('./desktopBootstrap');
+  await bootstrapDesktop();
 }
 
 void bootstrap();

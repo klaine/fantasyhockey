@@ -7,7 +7,8 @@ import type { CrowdSystem } from '../visuals/CrowdSystem';
 import { RinkMarkers } from '../visuals/RinkMarkers';
 import { LineupGallery, type LineupFocusId, type LineupPoseId } from '../visuals/LineupGallery';
 import { SoundEngine } from '../audio/SoundEngine';
-import { InputManager, type MouseControlMode } from './InputManager';
+import { InputManager, RemotePlayerInput, type MouseControlMode, type PlayerInputFrame } from './InputManager';
+import type { ControllerSide, RemoteInputState } from '../controller/protocol';
 import { Puck } from './Puck';
 import { Skater, type TrickType } from './Skater';
 import { Goalie } from './Goalie';
@@ -28,6 +29,20 @@ export interface MatchSettings {
   periodDurationSec: number;
 }
 
+export interface SkaterHUDSnapshot {
+  name: string;
+  number: number;
+  role: string;
+  archetype: string;
+  stamina: number;
+  skillName: string;
+  skillDesc: string;
+  skillCooldown: number;
+  skillMaxCooldown: number;
+  skillActive: boolean;
+  skillColor: string;
+}
+
 export interface MatchHUDSnapshot {
   phase: MatchPhase;
   homeTeam: TeamSpec;
@@ -38,19 +53,9 @@ export interface MatchHUDSnapshot {
   clockSec: number;
   homePenaltySec: number;
   awayPenaltySec: number;
-  controlledSkater: {
-    name: string;
-    number: number;
-    role: string;
-    archetype: string;
-    stamina: number;
-    skillName: string;
-    skillDesc: string;
-    skillCooldown: number;
-    skillMaxCooldown: number;
-    skillActive: boolean;
-    skillColor: string;
-  } | null;
+  controlledSkater: SkaterHUDSnapshot | null;
+  awayHumanActive: boolean;
+  awayControlledSkater: SkaterHUDSnapshot | null;
   homeCoachMeter: number;
   awayCoachMeter: number;
   bannerTitle: string;
@@ -68,12 +73,14 @@ export class GameController {
   public readonly group = new THREE.Group();
   public readonly sound = new SoundEngine();
   public readonly input: InputManager;
+  public readonly awayInput = new RemotePlayerInput();
   public readonly coachManager = new CoachManager();
   public readonly hazards = new HazardsAndVFX();
 
   private readonly puck = new Puck();
   private readonly referee = new Referee();
-  private readonly markers = new RinkMarkers();
+  private readonly markers = new RinkMarkers('home');
+  private readonly awayMarkers = new RinkMarkers('away');
   private readonly lineupGallery = new LineupGallery();
   private readonly ai = new AIController();
 
@@ -96,6 +103,7 @@ export class GameController {
   private homeGoalie!: Goalie;
   private awayGoalie!: Goalie;
   private controlledSkater!: Skater;
+  private awayControlledSkater!: Skater;
   private readonly actorsGroup = new THREE.Group();
 
   public phase: MatchPhase = 'menu';
@@ -131,6 +139,7 @@ export class GameController {
     this.crowd = crowd;
     this.input = new InputManager(canvas, camera);
 
+    this.awayMarkers.setVisible(false);
     this.group.add(
       this.actorsGroup,
       this.puck.group,
@@ -138,6 +147,7 @@ export class GameController {
       this.coachManager.group,
       this.hazards.group,
       this.markers.group,
+      this.awayMarkers.group,
       this.lineupGallery.group
     );
 
@@ -162,8 +172,10 @@ export class GameController {
     this.lineupGallery.setVisible(false);
     this.rink.setPropsVisible(false);
     this.markers.setVisible(true);
+    this.awayMarkers.setVisible(this.awayInput.isConnected());
     this.cameraRig.setMatchCameraMode('broadcast');
     this.input.enabled = true;
+    this.awayInput.enabled = true;
     this.startFaceoff(0, 0, `${this.homeTeam.shortName} vs ${this.awayTeam.shortName}`, '1ST PERIOD FACEOFF');
   }
 
@@ -172,7 +184,9 @@ export class GameController {
     this.lineupGallery.setVisible(false);
     this.setPhase('showcase');
     this.input.enabled = false;
+    this.awayInput.enabled = false;
     this.markers.setVisible(false);
+    this.awayMarkers.setVisible(false);
     this.cameraRig.goToPreset('overview');
   }
 
@@ -182,7 +196,9 @@ export class GameController {
     this.lineupGallery.setVisible(true);
     this.setPhase('lineup');
     this.input.enabled = false;
+    this.awayInput.enabled = false;
     this.markers.setVisible(false);
+    this.awayMarkers.setVisible(false);
     this.focusLineup(initialFocus);
   }
 
@@ -200,8 +216,21 @@ export class GameController {
     this.lineupGallery.setVisible(false);
     this.setPhase('menu');
     this.input.enabled = false;
+    this.awayInput.enabled = false;
     this.markers.setVisible(false);
+    this.awayMarkers.setVisible(false);
     this.cameraRig.goToPreset('overview');
+  }
+
+  public setPhoneInput(side: ControllerSide, state: RemoteInputState | null): void {
+    if (side === 'home') {
+      this.input.setRemoteInput(state);
+    } else {
+      this.awayInput.setState(state);
+      const inMatch =
+        this.phase !== 'menu' && this.phase !== 'showcase' && this.phase !== 'lineup';
+      this.awayMarkers.setVisible(inMatch && state !== null);
+    }
   }
 
   private setMatchActorsVisible(visible: boolean): void {
@@ -278,9 +307,11 @@ export class GameController {
       }
     }
 
-    // Default controlled player is Center
+    // Default controlled players are Centers
     this.controlledSkater =
       this.homeSkaters.find((s) => s.spec.role === 'C') ?? this.homeSkaters[0];
+    this.awayControlledSkater =
+      this.awaySkaters.find((s) => s.spec.role === 'C') ?? this.awaySkaters[0];
 
     this.arrangeFaceoffLineup(0, 0);
     this.puck.resetTo(0, 0);
@@ -359,10 +390,13 @@ export class GameController {
     this.puck.resetTo(dotX, dotZ, 0.85);
     this.referee.resetForFaceoff(dotX, dotZ);
     this.showBanner(title, sub, '#7ceeff', 1.6);
-    // Select home center (or first active skater if center is in Naughty Box!)
+    // Select home & away centers (or first active skater if center is in Naughty Box!)
     const activeHome = this.homeSkaters.filter((s) => !s.inPenaltyBox);
     this.controlledSkater =
       activeHome.find((s) => s.spec.role === 'C') ?? activeHome[0] ?? this.homeSkaters[0];
+    const activeAway = this.awaySkaters.filter((s) => !s.inPenaltyBox);
+    this.awayControlledSkater =
+      activeAway.find((s) => s.spec.role === 'C') ?? activeAway[0] ?? this.awaySkaters[0];
   }
 
   private arrangeFaceoffLineup(dotX: number, dotZ: number): void {
@@ -436,7 +470,10 @@ export class GameController {
       this.controlledSkater?.pos.x ?? 0,
       this.controlledSkater?.pos.z ?? 0
     );
-    if (inputFrame.pausePressed) {
+    const awayHuman = this.awayInput.isConnected();
+    const awayFrame = awayHuman ? this.awayInput.poll(delta, camMode) : null;
+
+    if (inputFrame.pausePressed || awayFrame?.pausePressed) {
       this.openMenu();
       return;
     }
@@ -464,9 +501,13 @@ export class GameController {
       if (this.phaseTimer <= 0) {
         this.sound.playWhistle();
         this.puck.resetTo(this.faceoffDot.x, this.faceoffDot.y, 0.12);
-        // Quick faceoff draw win nudge if player tapped pass/shoot right at drop!
-        if (inputFrame.shootHeld || inputFrame.passHeld) {
+        // Quick faceoff draw win nudge if Home or Away tapped pass/shoot right at drop!
+        const homeDraw = inputFrame.shootHeld || inputFrame.passHeld;
+        const awayDraw = Boolean(awayFrame && (awayFrame.shootHeld || awayFrame.passHeld));
+        if (homeDraw && !awayDraw) {
           this.puck.vel.set(-5.5, 0, (Math.random() - 0.5) * 3.0);
+        } else if (awayDraw && !homeDraw) {
+          this.puck.vel.set(5.5, 0, (Math.random() - 0.5) * 3.0);
         } else {
           this.puck.vel.set((Math.random() - 0.5) * 4.0, 0, (Math.random() - 0.5) * 3.5);
         }
@@ -555,7 +596,7 @@ export class GameController {
       }
     }
 
-    // Ensure controlled skater is never stuck in penalty box; auto-switch on possession
+    // Ensure controlled skaters are never stuck in penalty box; auto-switch on possession
     if (this.controlledSkater.inPenaltyBox) {
       const avail = this.homeSkaters.find((s) => !s.inPenaltyBox);
       if (avail) this.controlledSkater = avail;
@@ -566,23 +607,44 @@ export class GameController {
         this.controlledSkater = ownerSkater;
       }
     } else if (inputFrame.switchPlayerPressed) {
-      this.switchToNearestHomeSkater();
+      this.switchToNearestSkater('home');
     }
 
-    // Trigger Coach Spells (Player keys 1/2/3 + AI Coach brain)
+    if (awayHuman && awayFrame) {
+      if (this.awayControlledSkater.inPenaltyBox) {
+        const avail = this.awaySkaters.find((s) => !s.inPenaltyBox);
+        if (avail) this.awayControlledSkater = avail;
+      }
+      if (this.puck.owner && this.puck.owner.side === 'away') {
+        const ownerSkater = this.awaySkaters.find((s) => s.id === this.puck.owner?.id);
+        if (ownerSkater && !ownerSkater.inPenaltyBox) {
+          this.awayControlledSkater = ownerSkater;
+        }
+      } else if (awayFrame.switchPlayerPressed) {
+        this.switchToNearestSkater('away');
+      }
+    }
+
+    // Trigger Coach Spells (Home P1 + Away P2 or AI Coach brain)
     if (inputFrame.coachSpellPressed !== 0) {
       this.executeCoachSpell('home', inputFrame.coachSpellPressed);
     }
-    this.aiCoachThinkTimer -= delta;
-    if (this.aiCoachThinkTimer <= 0) {
-      this.aiCoachThinkTimer = 3.5 + Math.random() * 3.5;
-      const awayMeter = this.coachManager.getMeter('away');
-      if (awayMeter >= 100 && Math.random() < 0.7) {
-        this.executeCoachSpell('away', 3);
-      } else if (awayMeter >= 65 && Math.random() < 0.45) {
-        this.executeCoachSpell('away', 2);
-      } else if (awayMeter >= 35 && Math.random() < 0.35) {
-        this.executeCoachSpell('away', 1);
+    if (awayHuman && awayFrame) {
+      if (awayFrame.coachSpellPressed !== 0) {
+        this.executeCoachSpell('away', awayFrame.coachSpellPressed);
+      }
+    } else {
+      this.aiCoachThinkTimer -= delta;
+      if (this.aiCoachThinkTimer <= 0) {
+        this.aiCoachThinkTimer = 3.5 + Math.random() * 3.5;
+        const awayMeter = this.coachManager.getMeter('away');
+        if (awayMeter >= 100 && Math.random() < 0.7) {
+          this.executeCoachSpell('away', 3);
+        } else if (awayMeter >= 65 && Math.random() < 0.45) {
+          this.executeCoachSpell('away', 2);
+        } else if (awayMeter >= 35 && Math.random() < 0.35) {
+          this.executeCoachSpell('away', 1);
+        }
       }
     }
 
@@ -597,84 +659,20 @@ export class GameController {
       if (awayAura.knockdownImmune) s.knockdownImmuneTimer = Math.max(s.knockdownImmuneTimer, 0.25);
     }
 
-    // 1. Update Controlled Player Input
+    // 1. Update Controlled Player Inputs (P1 Home + optional P2 Away)
     const ctrl = this.controlledSkater;
     const ctrlHasPuck = this.puck.owner?.id === ctrl.id;
+    this.applyHumanSkaterActions(ctrl, inputFrame, homeAura, this.homeSkaters);
 
-    // Show slap-shot wind-up while holding shoot button with puck
-    ctrl.windupCharge = ctrlHasPuck && inputFrame.shootHeld ? inputFrame.shootCharge : 0;
-
-    if (ctrl.canAct) {
-      // Unique character skill [Q / E]
-      if (inputFrame.skillPressed) {
-        this.tryActivateSkaterSkill(ctrl);
-      }
-
-      if (ctrlHasPuck) {
-        // Shoot (Wrist vs Slap Shot!) — aims directly at mouse reticle when Mouse Aim/Steer is active!
-        if (inputFrame.shootReleased) {
-          this.fireShot(
-            ctrl,
-            inputFrame.aimX,
-            inputFrame.aimZ,
-            inputFrame.wasSlapShot,
-            inputFrame.shootCharge,
-            homeAura,
-            inputFrame.usingMouseAim ? { x: inputFrame.mouseWorldX, z: inputFrame.mouseWorldZ } : null
-          );
-        }
-        // Pass (Crisp Pass vs Saucer Pass!)
-        else if (inputFrame.passReleased) {
-          const target = this.findBestPassTarget(
-            ctrl,
-            this.homeSkaters,
-            inputFrame.aimX,
-            inputFrame.aimZ,
-            inputFrame.usingMouseAim ? { x: inputFrame.mouseWorldX, z: inputFrame.mouseWorldZ } : null
-          );
-          this.firePass(ctrl, target, inputFrame.wasSaucerPass, homeAura, inputFrame.aimX, inputFrame.aimZ);
-        }
-        // Tricks / Dekes!
-        else if (inputFrame.trickPressed) {
-          this.executePlayerTrick(ctrl, inputFrame.moveX, inputFrame.moveZ);
-        }
-      } else {
-        // Defense actions: Check / Poke / Sweep-Trip (orient toward mouse reticle if clicking!)
-        if (inputFrame.checkPressed) {
-          if (inputFrame.usingMouseAim) {
-            ctrl.yaw = Math.atan2(inputFrame.aimX, inputFrame.aimZ);
-          }
-          if (ctrl.startCheckLunge()) {
-            this.sound.playIceScrape();
-          }
-        }
-        if (inputFrame.sweepTripPressed) {
-          if (inputFrame.usingMouseAim) ctrl.yaw = Math.atan2(inputFrame.aimX, inputFrame.aimZ);
-          ctrl.startPoke(true);
-        } else if (inputFrame.pokePressed) {
-          if (inputFrame.usingMouseAim) ctrl.yaw = Math.atan2(inputFrame.aimX, inputFrame.aimZ);
-          ctrl.startPoke(false);
-        }
-        // One-timer queue if a pass is flying toward controlled skater!
-        if (inputFrame.shootReleased && this.puck.passTargetId === ctrl.id) {
-          const dist = Math.hypot(this.puck.pos.x - ctrl.pos.x, this.puck.pos.z - ctrl.pos.z);
-          if (dist < 2.4) {
-            this.fireShot(
-              ctrl,
-              inputFrame.aimX,
-              inputFrame.aimZ,
-              true,
-              0.9,
-              homeAura,
-              inputFrame.usingMouseAim ? { x: inputFrame.mouseWorldX, z: inputFrame.mouseWorldZ } : null
-            );
-            this.showBanner('ONE-TIMER BLAST!', `${ctrl.spec.name} rips it on arrival!`, '#ffd466', 1.2);
-          }
-        }
-      }
+    const awayCtrl = this.awayControlledSkater;
+    const awayCtrlHasPuck = awayHuman && this.puck.owner?.id === awayCtrl.id;
+    if (awayHuman && awayFrame) {
+      this.applyHumanSkaterActions(awayCtrl, awayFrame, awayAura, this.awaySkaters);
+    } else if (awayCtrl) {
+      awayCtrl.windupCharge = 0;
     }
 
-    // 2. Step All Skaters (Player + AI Teammates + AI Opponents)
+    // 2. Step All Skaters (Human Players + AI Teammates + AI Opponents)
     this.rebuildStickObstacles(allSkaters);
     for (const s of allSkaters) {
       const aura = s.side === 'home' ? homeAura : awayAura;
@@ -691,10 +689,14 @@ export class GameController {
       let moveZ = 0;
       let sprint = false;
 
-      if (s.id === ctrl.id) {
-        moveX = inputFrame.moveX;
-        moveZ = inputFrame.moveZ;
-        sprint = inputFrame.sprint;
+      const isHomeHuman = s.id === ctrl.id;
+      const isAwayHuman = awayHuman && awayFrame !== null && s.id === awayCtrl.id;
+      const activeHumanFrame = isHomeHuman ? inputFrame : isAwayHuman ? awayFrame : null;
+
+      if (activeHumanFrame) {
+        moveX = activeHumanFrame.moveX;
+        moveZ = activeHumanFrame.moveZ;
+        sprint = activeHumanFrame.sprint;
 
         // Gentle pass-lane reception assist: if a friendly pass is flying right toward you,
         // subtly guide into the pass lane unless you're deliberately skating away
@@ -729,11 +731,11 @@ export class GameController {
         }
       }
 
-      // Fair AI speed scaling so computer opponents never feel supernaturally faster than the player!
+      // Fair speed scaling: in 2P PvP both human players & their AI teammates get symmetric speeds!
       let roleSpeedScale = aura.speedBonus;
-      if (s.id === ctrl.id) {
+      if (isHomeHuman || isAwayHuman) {
         roleSpeedScale *= 1.06; // crisp responsive player feel
-      } else if (s.side === 'away') {
+      } else if (s.side === 'away' && !awayHuman) {
         const aiScale =
           this.settings.difficulty === 'rookie'
             ? 0.78
@@ -742,7 +744,7 @@ export class GameController {
               : 0.98;
         roleSpeedScale *= aiScale;
       } else {
-        // Teammate AI skates smoothly to keep up with your rushes
+        // Teammate AI skates smoothly to keep up with human rushes
         roleSpeedScale *= 0.96;
       }
 
@@ -759,7 +761,7 @@ export class GameController {
 
       if (hardBrake && Math.random() < 0.35) {
         this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.08, s.pos.z, '#e8f6ff', 3, 2.8);
-        if (s.id === ctrl.id) this.sound.playIceScrape();
+        if (isHomeHuman || isAwayHuman) this.sound.playIceScrape();
       }
       if (slipSpun) {
         this.sound.playIceScrape();
@@ -1021,12 +1023,117 @@ export class GameController {
       inputFrame.usingMouseAim ? { x: inputFrame.mouseWorldX, z: inputFrame.mouseWorldZ } : null
     );
 
-    // Smooth camera focus blends puck + controlled skater
-    const camX = this.puck.pos.x * 0.72 + ctrl.pos.x * 0.28;
-    const camZ = this.puck.pos.z * 0.72 + ctrl.pos.z * 0.28;
+    this.awayMarkers.setVisible(awayHuman);
+    if (awayHuman && awayFrame && awayCtrl) {
+      const awayPassTarget = awayCtrlHasPuck
+        ? this.findBestPassTarget(awayCtrl, this.awaySkaters, awayFrame.aimX, awayFrame.aimZ, null)
+        : null;
+      this.awayMarkers.update(
+        elapsed,
+        awayCtrl.pos.x,
+        awayCtrl.pos.z,
+        awayCtrl.yaw,
+        awayCtrlHasPuck,
+        awayCtrl.windupCharge,
+        awayPassTarget ? { x: awayPassTarget.pos.x, z: awayPassTarget.pos.z } : null,
+        null
+      );
+    }
+
+    // Smooth camera focus blends puck + controlled skater(s)
+    const camX =
+      awayHuman && awayCtrl
+        ? this.puck.pos.x * 0.64 + (ctrl.pos.x + awayCtrl.pos.x) * 0.18
+        : this.puck.pos.x * 0.72 + ctrl.pos.x * 0.28;
+    const camZ =
+      awayHuman && awayCtrl
+        ? this.puck.pos.z * 0.64 + (ctrl.pos.z + awayCtrl.pos.z) * 0.18
+        : this.puck.pos.z * 0.72 + ctrl.pos.z * 0.28;
     this.cameraRig.setFollowTarget(camX, 0.8, camZ);
 
     this.updateScoreboardIfNeeded();
+  }
+
+  private applyHumanSkaterActions(
+    ctrl: Skater,
+    frame: PlayerInputFrame,
+    aura: ReturnType<CoachManager['getTeamAura']>,
+    teamSkaters: Skater[]
+  ): void {
+    const ctrlHasPuck = this.puck.owner?.id === ctrl.id;
+
+    // Show slap-shot wind-up while holding shoot button with puck
+    ctrl.windupCharge = ctrlHasPuck && frame.shootHeld ? frame.shootCharge : 0;
+
+    if (!ctrl.canAct) return;
+
+    // Unique character skill [Q / E / Phone Skill]
+    if (frame.skillPressed) {
+      this.tryActivateSkaterSkill(ctrl);
+    }
+
+    if (ctrlHasPuck) {
+      // Shoot (Wrist vs Slap Shot!)
+      if (frame.shootReleased) {
+        this.fireShot(
+          ctrl,
+          frame.aimX,
+          frame.aimZ,
+          frame.wasSlapShot,
+          frame.shootCharge,
+          aura,
+          frame.usingMouseAim ? { x: frame.mouseWorldX, z: frame.mouseWorldZ } : null
+        );
+      }
+      // Pass (Crisp Pass vs Saucer Pass!)
+      else if (frame.passReleased) {
+        const target = this.findBestPassTarget(
+          ctrl,
+          teamSkaters,
+          frame.aimX,
+          frame.aimZ,
+          frame.usingMouseAim ? { x: frame.mouseWorldX, z: frame.mouseWorldZ } : null
+        );
+        this.firePass(ctrl, target, frame.wasSaucerPass, aura, frame.aimX, frame.aimZ);
+      }
+      // Tricks / Dekes!
+      else if (frame.trickPressed) {
+        this.executePlayerTrick(ctrl, frame.moveX, frame.moveZ);
+      }
+    } else {
+      // Defense actions: Check / Poke / Sweep-Trip
+      if (frame.checkPressed) {
+        if (frame.usingMouseAim) {
+          ctrl.yaw = Math.atan2(frame.aimX, frame.aimZ);
+        }
+        if (ctrl.startCheckLunge()) {
+          this.sound.playIceScrape();
+        }
+      }
+      if (frame.sweepTripPressed) {
+        if (frame.usingMouseAim) ctrl.yaw = Math.atan2(frame.aimX, frame.aimZ);
+        ctrl.startPoke(true);
+      } else if (frame.pokePressed) {
+        if (frame.usingMouseAim) ctrl.yaw = Math.atan2(frame.aimX, frame.aimZ);
+        ctrl.startPoke(false);
+      }
+      // One-timer queue if a pass is flying toward controlled skater!
+      if (frame.shootReleased && this.puck.passTargetId === ctrl.id) {
+        const dist = Math.hypot(this.puck.pos.x - ctrl.pos.x, this.puck.pos.z - ctrl.pos.z);
+        if (dist < 2.4) {
+          this.fireShot(
+            ctrl,
+            frame.aimX,
+            frame.aimZ,
+            true,
+            0.9,
+            aura,
+            frame.usingMouseAim ? { x: frame.mouseWorldX, z: frame.mouseWorldZ } : null
+          );
+          this.showBanner('ONE-TIMER BLAST!', `${ctrl.spec.name} rips it on arrival!`, '#ffd466', 1.2);
+        }
+      }
+    }
   }
 
   private fireShot(
@@ -1217,9 +1324,13 @@ export class GameController {
     this.sound.playPass();
     this.coachManager.addMeter(skater.side, 2.5);
 
-    // If Home player passed to a teammate, immediately switch control to the receiver!
-    if (skater.side === 'home' && target && !target.inPenaltyBox) {
-      this.controlledSkater = target;
+    // If a human player passed to a teammate, immediately switch control to the receiver!
+    if (target && !target.inPenaltyBox) {
+      if (skater.side === 'home') {
+        this.controlledSkater = target;
+      } else if (skater.side === 'away' && this.awayInput.isConnected()) {
+        this.awayControlledSkater = target;
+      }
     }
   }
 
@@ -1577,7 +1688,10 @@ export class GameController {
         break;
     }
 
-    if (skater.id === this.controlledSkater.id) {
+    if (
+      skater.id === this.controlledSkater.id ||
+      (this.awayInput.isConnected() && skater.id === this.awayControlledSkater?.id)
+    ) {
       this.showBanner(sk.name.toUpperCase(), sk.shortDesc, sk.color, 1.5);
     }
   }
@@ -2094,18 +2208,23 @@ export class GameController {
     return best;
   }
 
-  private switchToNearestHomeSkater(): void {
+  private switchToNearestSkater(side: 'home' | 'away'): void {
+    const pool = side === 'home' ? this.homeSkaters : this.awaySkaters;
+    const current = side === 'home' ? this.controlledSkater : this.awayControlledSkater;
     let best: Skater | null = null;
     let bestDist = 999;
-    for (const s of this.homeSkaters) {
-      if (s.inPenaltyBox || s.id === this.controlledSkater.id) continue;
+    for (const s of pool) {
+      if (s.inPenaltyBox || s.id === current?.id) continue;
       const d = Math.hypot(this.puck.pos.x - s.pos.x, this.puck.pos.z - s.pos.z);
       if (d < bestDist) {
         bestDist = d;
         best = s;
       }
     }
-    if (best) this.controlledSkater = best;
+    if (best) {
+      if (side === 'home') this.controlledSkater = best;
+      else this.awayControlledSkater = best;
+    }
   }
 
   private handleGoalScored(netSide: 'west' | 'east'): void {
@@ -2225,6 +2344,23 @@ export class GameController {
     else if (this.referee.charmedBySide) refStatusText = 'Charmed by Santa!';
     else if (this.referee.delayedPenaltySide) refStatusText = 'Delayed Penalty!';
 
+    const toSkaterSnapshot = (s: Skater | undefined): SkaterHUDSnapshot | null =>
+      s
+        ? {
+            name: s.spec.name,
+            number: s.spec.number,
+            role: s.spec.role,
+            archetype: s.spec.archetype,
+            stamina: s.stamina,
+            skillName: s.spec.skill.name,
+            skillDesc: s.spec.skill.shortDesc,
+            skillCooldown: s.skillCooldown,
+            skillMaxCooldown: s.spec.skill.cooldownSec,
+            skillActive: s.skillActiveTimer > 0,
+            skillColor: s.spec.skill.color,
+          }
+        : null;
+
     return {
       phase: this.phase,
       homeTeam: this.homeTeam,
@@ -2235,21 +2371,9 @@ export class GameController {
       clockSec: this.clockSec,
       homePenaltySec: homePen,
       awayPenaltySec: awayPen,
-      controlledSkater: ctrl
-        ? {
-            name: ctrl.spec.name,
-            number: ctrl.spec.number,
-            role: ctrl.spec.role,
-            archetype: ctrl.spec.archetype,
-            stamina: ctrl.stamina,
-            skillName: ctrl.spec.skill.name,
-            skillDesc: ctrl.spec.skill.shortDesc,
-            skillCooldown: ctrl.skillCooldown,
-            skillMaxCooldown: ctrl.spec.skill.cooldownSec,
-            skillActive: ctrl.skillActiveTimer > 0,
-            skillColor: ctrl.spec.skill.color,
-          }
-        : null,
+      controlledSkater: toSkaterSnapshot(ctrl),
+      awayHumanActive: this.awayInput.isConnected(),
+      awayControlledSkater: toSkaterSnapshot(this.awayControlledSkater),
       homeCoachMeter: this.coachManager.getMeter('home'),
       awayCoachMeter: this.coachManager.getMeter('away'),
       bannerTitle: this.bannerTitle,

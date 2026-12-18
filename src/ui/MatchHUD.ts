@@ -1,9 +1,13 @@
+import QRCode from 'qrcode';
 import { TEAMS, TEAM_ORDER, type TeamId } from '../config/teams';
+import type { HostBridgeStatus, PhoneHostBridge } from '../controller/PhoneHostBridge';
+import { buildControllerUrl } from '../controller/protocol';
 import type { DifficultyLevel, GameController, MatchHUDSnapshot } from '../game/GameController';
 import type { LineupFocusId, LineupPoseId } from '../visuals/LineupGallery';
 
 export class MatchHUD {
   private readonly controller: GameController;
+  private readonly phoneBridge: PhoneHostBridge;
   private readonly root: HTMLElement;
 
   // Menu state
@@ -36,6 +40,34 @@ export class MatchHUD {
   private btnCamToggle!: HTMLButtonElement;
   private btnMouseToggle!: HTMLButtonElement;
   private btnMute!: HTMLButtonElement;
+  private btnPhoneMenu!: HTMLButtonElement;
+  private btnPhoneHud!: HTMLButtonElement;
+
+  // Phone pairing modal refs
+  private phoneModalEl!: HTMLElement;
+  private phoneQrCanvas!: HTMLCanvasElement;
+  private phoneStatusDot!: HTMLElement;
+  private phoneStatusText!: HTMLElement;
+  private phoneRoomCodeEl!: HTMLElement;
+  private phoneUrlInput!: HTMLInputElement;
+  private phoneLocalhostTip!: HTMLElement;
+  private phoneCopyBtn!: HTMLButtonElement;
+  private phoneSwapBtn!: HTMLButtonElement;
+  private phoneDisconnectBtn!: HTMLButtonElement;
+  private phoneSlotHomeEl!: HTMLElement;
+  private phoneSlotAwayEl!: HTMLElement;
+  private awayPickerLabelEl!: HTMLElement;
+  private p2CardEl!: HTMLElement;
+  private p2Num!: HTMLElement;
+  private p2Name!: HTMLElement;
+  private p2Role!: HTMLElement;
+  private p2StaminaFill!: HTMLElement;
+  private p2SkillName!: HTMLElement;
+  private p2SkillStatus!: HTMLElement;
+  private p2SkillBadge!: HTMLElement;
+  private p2CoachPct!: HTMLElement;
+  private phoneBaseUrl: string;
+  private lastRenderedQrUrl = '';
 
   // Player card refs
   private plNum!: HTMLElement;
@@ -52,11 +84,14 @@ export class MatchHUD {
   private coachMeterPct!: HTMLElement;
   private spellBtns: HTMLButtonElement[] = [];
 
-  constructor(controller: GameController) {
+  constructor(controller: GameController, phoneBridge: PhoneHostBridge) {
     this.controller = controller;
+    this.phoneBridge = phoneBridge;
     this.root = document.getElementById('game-ui-root')!;
+    this.phoneBaseUrl = `${window.location.origin}${window.location.pathname}`;
     this.buildDOM();
     this.renderTeamPreview();
+    this.phoneBridge.onStatusChange((status) => this.syncPhoneStatus(status));
   }
 
   private buildDOM(): void {
@@ -78,7 +113,7 @@ export class MatchHUD {
             </div>
             <div class="picker-vs">VS</div>
             <div class="picker-col">
-              <div class="picker-label">OPPONENT (AWAY)</div>
+              <div class="picker-label" id="away-picker-label">OPPONENT (AWAY)</div>
               <div class="team-grid" id="away-team-grid"></div>
               <div class="team-preview" id="away-team-preview"></div>
             </div>
@@ -104,6 +139,7 @@ export class MatchHUD {
 
           <div class="menu-actions">
             <button class="btn-primary" id="btn-play-match">DROP THE PUCK</button>
+            <button class="btn-secondary btn-phone" id="btn-phone-menu">📱 Phone Controller</button>
             <button class="btn-secondary" id="btn-inspect-lineup">Inspect All 24 Models</button>
             <button class="btn-secondary" id="btn-explore-village">Explore Village</button>
           </div>
@@ -172,6 +208,7 @@ export class MatchHUD {
             <span class="sb-pp hidden" id="sb-pp">PP 0:15</span>
           </div>
           <div class="sb-tools">
+            <button class="hud-icon-btn btn-phone-hud" id="btn-phone-hud" title="Connect Phone Controller (QR Code)">📱 Phone</button>
             <button class="hud-icon-btn" id="btn-mouse-toggle" title="Cycle Mouse Control: Steer+Aim / Aim Only / Keyboard Only">Mouse: Steer</button>
             <button class="hud-icon-btn" id="btn-cam-toggle" title="Toggle Broadcast / End Camera">Cam: Side</button>
             <button class="hud-icon-btn" id="btn-mute-toggle" title="Toggle Sound">🔊</button>
@@ -186,6 +223,29 @@ export class MatchHUD {
           <div class="finish-actions hidden" id="finish-actions">
             <button class="btn-primary btn-sm" id="btn-rematch">Play Rematch</button>
             <button class="btn-secondary btn-sm" id="btn-finish-menu">Change Teams</button>
+          </div>
+        </div>
+
+        <!-- Top Right (2P Mode Only): Player 2 Away Active Skater & Coach Meter -->
+        <div class="skater-card p2-skater-card hidden" id="p2-skater-card">
+          <div class="p2-card-tag">
+            <span>P2 · AWAY (PHONE)</span>
+            <span class="p2-coach-tag">Coach <b id="p2-coach-pct">35%</b></span>
+          </div>
+          <div class="skater-head">
+            <span class="skater-num p2-num" id="p2-num">#99</span>
+            <div>
+              <div class="skater-name" id="p2-name">Player 2</div>
+              <div class="skater-role" id="p2-role">C · Away</div>
+            </div>
+          </div>
+          <div class="stamina-bar">
+            <div class="stamina-fill p2-stamina" id="p2-stamina-fill"></div>
+          </div>
+          <div class="skill-row" id="p2-skill-badge">
+            <span class="keycap p2-keycap">P2</span>
+            <span class="skill-name" id="p2-skill-name">Skill</span>
+            <span class="skill-status" id="p2-skill-status">READY</span>
           </div>
         </div>
 
@@ -239,6 +299,68 @@ export class MatchHUD {
           </div>
         </div>
       </div>
+
+      <!-- PHONE CONTROLLER QR PAIRING MODAL -->
+      <div class="phone-modal hidden" id="phone-modal" role="dialog" aria-modal="true" aria-labelledby="phone-modal-title">
+        <div class="phone-modal-card">
+          <button class="phone-modal-close" id="btn-phone-close" title="Close">✕</button>
+          <div class="phone-modal-header">
+            <span class="menu-eyebrow">SERVERLESS WEBRTC · 1P &amp; 2P COUCH PLAY</span>
+            <h2 class="phone-modal-title" id="phone-modal-title">Phone Controllers</h2>
+            <p class="phone-modal-sub">Scan with 1 phone for solo play (or PC vs Phone), or scan with 2 phones for 2P Couch Hockey!</p>
+          </div>
+
+          <div class="phone-status-pill">
+            <span class="phone-status-dot" id="phone-status-dot"></span>
+            <span id="phone-status-text">Ready to pair</span>
+          </div>
+
+          <div class="phone-slots-grid">
+            <div class="phone-slot-box home" id="phone-slot-home">
+              <span class="phone-slot-tag">P1 · HOME</span>
+              <span class="phone-slot-state">Keyboard / Mouse</span>
+            </div>
+            <div class="phone-slot-box away" id="phone-slot-away">
+              <span class="phone-slot-tag">P2 · AWAY</span>
+              <span class="phone-slot-state">AI Opponent</span>
+            </div>
+          </div>
+
+          <div class="phone-qr-stage">
+            <div class="phone-qr-frame">
+              <canvas id="phone-qr-canvas" width="212" height="212"></canvas>
+            </div>
+            <div class="phone-qr-details">
+              <div class="phone-code-label">ROOM CODE</div>
+              <div class="phone-code-value" id="phone-room-code">-----</div>
+              <div class="phone-modal-actions">
+                <button class="btn-secondary btn-sm" id="btn-phone-copy">Copy Link</button>
+                <button class="btn-secondary btn-sm hidden" id="btn-phone-swap">⇄ Move to Away</button>
+                <button class="btn-secondary btn-sm" id="btn-phone-regen">New Code</button>
+                <button class="btn-secondary btn-sm btn-danger hidden" id="btn-phone-disconnect">Disconnect</button>
+              </div>
+              <p class="phone-controls-note">
+                1st phone joins <b>Home</b>, 2nd joins <b>Away</b>. Tap the <b>HOME / AWAY</b> pill on any phone (or click Swap) to switch sides anytime!
+              </p>
+            </div>
+          </div>
+
+          <div class="phone-localhost-tip hidden" id="phone-localhost-tip">
+            <div class="phone-tip-title">Testing locally?</div>
+            <p>
+              <code>localhost</code> cannot be opened from your phone, and mobile WebRTC requires <b>HTTPS</b>.
+              Deploy to GitHub Pages (works out of the box), or enter an HTTPS dev URL below to update the QR code:
+            </p>
+            <input
+              type="url"
+              id="phone-url-input"
+              class="phone-url-input"
+              placeholder="https://your-site.github.io/fantasyhockey/"
+              spellcheck="false"
+            />
+          </div>
+        </div>
+      </div>
     `;
 
     // Query cached DOM nodes
@@ -264,6 +386,32 @@ export class MatchHUD {
     this.btnCamToggle = document.getElementById('btn-cam-toggle') as HTMLButtonElement;
     this.btnMouseToggle = document.getElementById('btn-mouse-toggle') as HTMLButtonElement;
     this.btnMute = document.getElementById('btn-mute-toggle') as HTMLButtonElement;
+    this.btnPhoneMenu = document.getElementById('btn-phone-menu') as HTMLButtonElement;
+    this.btnPhoneHud = document.getElementById('btn-phone-hud') as HTMLButtonElement;
+
+    this.phoneModalEl = document.getElementById('phone-modal')!;
+    this.phoneQrCanvas = document.getElementById('phone-qr-canvas') as HTMLCanvasElement;
+    this.phoneStatusDot = document.getElementById('phone-status-dot')!;
+    this.phoneStatusText = document.getElementById('phone-status-text')!;
+    this.phoneRoomCodeEl = document.getElementById('phone-room-code')!;
+    this.phoneUrlInput = document.getElementById('phone-url-input') as HTMLInputElement;
+    this.phoneLocalhostTip = document.getElementById('phone-localhost-tip')!;
+    this.phoneCopyBtn = document.getElementById('btn-phone-copy') as HTMLButtonElement;
+    this.phoneSwapBtn = document.getElementById('btn-phone-swap') as HTMLButtonElement;
+    this.phoneDisconnectBtn = document.getElementById('btn-phone-disconnect') as HTMLButtonElement;
+    this.phoneSlotHomeEl = document.getElementById('phone-slot-home')!;
+    this.phoneSlotAwayEl = document.getElementById('phone-slot-away')!;
+    this.awayPickerLabelEl = document.getElementById('away-picker-label')!;
+
+    this.p2CardEl = document.getElementById('p2-skater-card')!;
+    this.p2Num = document.getElementById('p2-num')!;
+    this.p2Name = document.getElementById('p2-name')!;
+    this.p2Role = document.getElementById('p2-role')!;
+    this.p2StaminaFill = document.getElementById('p2-stamina-fill')!;
+    this.p2SkillName = document.getElementById('p2-skill-name')!;
+    this.p2SkillStatus = document.getElementById('p2-skill-status')!;
+    this.p2SkillBadge = document.getElementById('p2-skill-badge')!;
+    this.p2CoachPct = document.getElementById('p2-coach-pct')!;
 
     this.plNum = document.getElementById('pl-num')!;
     this.plName = document.getElementById('pl-name')!;
@@ -355,6 +503,58 @@ export class MatchHUD {
     this.btnMute.addEventListener('click', () => this.controller.toggleMute());
     document.getElementById('btn-menu-open')!.addEventListener('click', () => this.controller.openMenu());
 
+    // Phone Controller modal triggers
+    this.btnPhoneMenu.addEventListener('click', () => this.openPhoneModal());
+    this.btnPhoneHud.addEventListener('click', () => this.openPhoneModal());
+    document.getElementById('btn-phone-close')!.addEventListener('click', () => this.closePhoneModal());
+    this.phoneModalEl.addEventListener('click', (e) => {
+      if (e.target === this.phoneModalEl) this.closePhoneModal();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && !this.phoneModalEl.classList.contains('hidden')) {
+        this.closePhoneModal();
+      }
+    });
+
+    const isLocalHost =
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1' ||
+      window.location.protocol !== 'https:';
+    this.phoneLocalhostTip.classList.toggle('hidden', !isLocalHost);
+    this.phoneUrlInput.value = this.phoneBaseUrl;
+    this.phoneUrlInput.addEventListener('input', () => {
+      const val = this.phoneUrlInput.value.trim();
+      if (val) {
+        this.phoneBaseUrl = val;
+        this.renderQrCode(this.phoneBridge.getStatus().roomCode);
+      }
+    });
+
+    this.phoneCopyBtn.addEventListener('click', async () => {
+      const url = this.getControllerPairUrl(this.phoneBridge.getStatus().roomCode);
+      try {
+        await navigator.clipboard.writeText(url);
+        this.phoneCopyBtn.textContent = 'Copied!';
+        setTimeout(() => {
+          this.phoneCopyBtn.textContent = 'Copy Link';
+        }, 1600);
+      } catch {
+        window.prompt('Copy phone controller link:', url);
+      }
+    });
+
+    this.phoneSwapBtn.addEventListener('click', () => {
+      this.phoneBridge.swapSides();
+    });
+
+    document.getElementById('btn-phone-regen')!.addEventListener('click', () => {
+      this.phoneBridge.regenerateRoom();
+    });
+
+    this.phoneDisconnectBtn.addEventListener('click', () => {
+      void this.phoneBridge.stop();
+    });
+
     // Clickable Coach Spell buttons (in addition to keys 1/2/3)
     this.spellBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -362,6 +562,118 @@ export class MatchHUD {
         this.controller.triggerHomeCoachSpell(tier);
       });
     });
+  }
+
+  private openPhoneModal(): void {
+    this.phoneModalEl.classList.remove('hidden');
+    if (this.phoneBridge.getStatus().kind === 'idle') {
+      this.phoneBridge.start();
+    }
+    this.renderQrCode(this.phoneBridge.getStatus().roomCode);
+  }
+
+  private closePhoneModal(): void {
+    this.phoneModalEl.classList.add('hidden');
+  }
+
+  private getControllerPairUrl(roomCode: string): string {
+    try {
+      return buildControllerUrl(this.phoneBaseUrl, roomCode);
+    } catch {
+      return buildControllerUrl(`${window.location.origin}${window.location.pathname}`, roomCode);
+    }
+  }
+
+  private renderQrCode(roomCode: string): void {
+    const url = this.getControllerPairUrl(roomCode);
+    if (url === this.lastRenderedQrUrl) return;
+    this.lastRenderedQrUrl = url;
+    void QRCode.toCanvas(this.phoneQrCanvas, url, {
+      width: 212,
+      margin: 2,
+      color: {
+        dark: '#071124',
+        light: '#ffffff',
+      },
+      errorCorrectionLevel: 'M',
+    }).catch(() => {});
+  }
+
+  private syncPhoneStatus(status: HostBridgeStatus): void {
+    this.phoneRoomCodeEl.textContent = status.roomCode;
+    if (!this.phoneModalEl.classList.contains('hidden')) {
+      this.renderQrCode(status.roomCode);
+    }
+
+    const connected = status.kind === 'connected';
+    const active = status.kind !== 'idle';
+    const hasHomePhone = status.homePeerId !== null;
+    const hasAwayPhone = status.awayPeerId !== null;
+    const is2P = hasAwayPhone;
+
+    this.phoneDisconnectBtn.classList.toggle('hidden', !active);
+    this.phoneSwapBtn.classList.toggle('hidden', !connected);
+    this.btnPhoneMenu.classList.toggle('connected', connected);
+    this.btnPhoneHud.classList.toggle('connected', connected);
+
+    // Update 2P Slot Boxes
+    this.phoneSlotHomeEl.classList.toggle('active', hasHomePhone);
+    this.phoneSlotAwayEl.classList.toggle('active', hasAwayPhone);
+    const homeStateEl = this.phoneSlotHomeEl.querySelector('.phone-slot-state');
+    const awayStateEl = this.phoneSlotAwayEl.querySelector('.phone-slot-state');
+    if (homeStateEl) {
+      homeStateEl.textContent = hasHomePhone ? '📱 Phone Connected' : 'Keyboard / Mouse';
+    }
+    if (awayStateEl) {
+      awayStateEl.textContent = hasAwayPhone ? '📱 Phone Connected' : 'AI Opponent';
+    }
+
+    if (hasHomePhone && hasAwayPhone) {
+      this.phoneSwapBtn.textContent = '⇄ Swap P1 / P2';
+    } else if (hasHomePhone) {
+      this.phoneSwapBtn.textContent = '→ Move Phone to Away (2P)';
+    } else if (hasAwayPhone) {
+      this.phoneSwapBtn.textContent = '← Move Phone to Home (1P)';
+    }
+
+    // Update Main Menu Away Label & Phone Buttons
+    this.awayPickerLabelEl.textContent = is2P
+      ? 'PLAYER 2 · PHONE (AWAY)'
+      : 'OPPONENT (AWAY)';
+    this.awayPickerLabelEl.classList.toggle('p2-active', is2P);
+
+    if (hasHomePhone && hasAwayPhone) {
+      this.btnPhoneMenu.textContent = '📱 2P Phones Connected';
+      this.btnPhoneHud.textContent = '📱 2P Live';
+    } else if (hasAwayPhone) {
+      this.btnPhoneMenu.textContent = '📱 PC vs Phone (2P)';
+      this.btnPhoneHud.textContent = '📱 2P Live';
+    } else if (hasHomePhone) {
+      this.btnPhoneMenu.textContent = '📱 Phone Connected (P1)';
+      this.btnPhoneHud.textContent = '📱 P1 Live';
+    } else {
+      this.btnPhoneMenu.textContent = '📱 Phone Controllers (1P/2P)';
+      this.btnPhoneHud.textContent = '📱 Phone';
+    }
+
+    this.phoneStatusDot.className = `phone-status-dot ${status.kind}`;
+    if (status.kind === 'idle') {
+      this.phoneStatusText.textContent = 'Inactive — open modal to start pairing';
+    } else if (status.kind === 'connecting') {
+      this.phoneStatusText.textContent = 'Connecting to public relays…';
+    } else if (status.kind === 'waiting') {
+      this.phoneStatusText.textContent = 'Waiting for phone(s) to scan QR code…';
+    } else if (status.kind === 'connected') {
+      if (hasHomePhone && hasAwayPhone) {
+        this.phoneStatusText.textContent = '2P Couch Hockey Ready! Home vs Away phones live';
+      } else if (hasAwayPhone) {
+        this.phoneStatusText.textContent = '2P Ready! PC (Home) vs Phone (Away)';
+      } else {
+        this.phoneStatusText.textContent = '1 phone paired (Home) — scan with a 2nd phone for 2P!';
+      }
+    } else {
+      this.phoneStatusText.textContent = status.errorMessage ?? 'Connection error';
+    }
   }
 
   private startConfiguredMatch(): void {
@@ -475,6 +787,30 @@ export class MatchHUD {
         this.plSkillBadge.classList.remove('ready');
       }
       this.plSkillBadge.style.borderColor = pl.skillCooldown <= 0.05 || pl.skillActive ? pl.skillColor : 'rgba(164,212,255,0.18)';
+    }
+
+    // P2 Away Skater Card (2P Couch Mode)
+    const p2 = snap.awayControlledSkater;
+    this.p2CardEl.classList.toggle('hidden', !snap.awayHumanActive || !p2);
+    if (snap.awayHumanActive && p2) {
+      this.p2Num.textContent = `#${p2.number}`;
+      this.p2Name.textContent = p2.name;
+      this.p2Role.textContent = `${p2.role} · ${p2.archetype}`;
+      this.p2StaminaFill.style.width = `${Math.round(p2.stamina * 100)}%`;
+      this.p2SkillName.textContent = p2.skillName;
+      this.p2CoachPct.textContent = `${Math.floor(snap.awayCoachMeter)}%`;
+      if (p2.skillActive) {
+        this.p2SkillStatus.textContent = 'ACTIVE!';
+        this.p2SkillBadge.classList.add('ready');
+      } else if (p2.skillCooldown <= 0.05) {
+        this.p2SkillStatus.textContent = 'READY';
+        this.p2SkillBadge.classList.add('ready');
+      } else {
+        this.p2SkillStatus.textContent = `${p2.skillCooldown.toFixed(1)}s`;
+        this.p2SkillBadge.classList.remove('ready');
+      }
+      this.p2SkillBadge.style.borderColor =
+        p2.skillCooldown <= 0.05 || p2.skillActive ? p2.skillColor : 'rgba(255, 118, 168, 0.25)';
     }
 
     // Coach Meter & 3 Spells

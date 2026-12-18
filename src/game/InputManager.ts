@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
+import type { RemoteInputState } from '../controller/protocol';
 
 export type MouseControlMode = 'steer' | 'aim' | 'off';
 
@@ -78,6 +79,11 @@ export class InputManager {
 
   public enabled = true;
   public mouseMode: MouseControlMode = 'steer';
+  private remoteInput: RemoteInputState | null = null;
+
+  public setRemoteInput(state: RemoteInputState | null): void {
+    this.remoteInput = state;
+  }
 
   constructor(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCamera) {
     this.canvas = canvas;
@@ -220,6 +226,26 @@ export class InputManager {
       gpPause = Boolean(gp.buttons[9]?.pressed);
     }
 
+    // Optional Remote Phone Controller (WebRTC via Trystero)
+    const phone = this.enabled ? this.remoteInput : null;
+    if (phone) {
+      const phoneStickLen = Math.hypot(phone.moveX, phone.moveY);
+      if (phoneStickLen > 0.04) {
+        rawX = phone.moveX;
+        rawY = phone.moveY;
+      }
+      if (phone.shoot) gpShoot = true;
+      if (phone.pass) gpPass = true;
+      if (phone.trick) gpTrick = true;
+      if (phone.skill) gpSkill = true;
+      if (phone.switchPlayer) gpSwitch = true;
+      if (phone.sprint) gpSprint = true;
+      if (phone.spell1) gpSpells[0] = true;
+      if (phone.spell2) gpSpells[1] = true;
+      if (phone.spell3) gpSpells[2] = true;
+      if (phone.pause) gpPause = true;
+    }
+
     // Normalize keyboard/gamepad vector
     const keyLen = Math.hypot(rawX, rawY);
     if (keyLen > 1) {
@@ -259,8 +285,9 @@ export class InputManager {
         usingMouseAim = true;
       }
 
-      // Mouse Steering: skate smoothly toward the cursor when no keyboard/gamepad move keys are held!
-      if (this.mouseMode === 'steer' && keyLen < 0.05) {
+      // Mouse Steering: skate smoothly toward the cursor when no keyboard/gamepad/phone move keys are held!
+      const allowMouseSteer = !phone || mouseButtonActive || mouseMovedRecently;
+      if (this.mouseMode === 'steer' && keyLen < 0.05 && allowMouseSteer) {
         const stopRadius = 0.75;
         const fullSpeedRadius = 3.2;
         if (dist > stopRadius) {
@@ -406,6 +433,184 @@ export class InputManager {
       mouseWorldX: outMouseWorldX,
       mouseWorldZ: outMouseWorldZ,
       usingMouseAim: outUsingMouseAim,
+      sprint,
+      shootHeld: shootDown,
+      shootCharge,
+      shootReleased,
+      wasSlapShot,
+      checkPressed,
+      passHeld: passDown,
+      passReleased,
+      wasSaucerPass,
+      pokePressed,
+      sweepTripPressed,
+      trickPressed,
+      switchPlayerPressed,
+      skillPressed,
+      coachSpellPressed,
+      pausePressed,
+    };
+  }
+}
+
+/** Standalone input state machine for a remote WebRTC phone player (e.g. Player 2 / Away in 2P Couch mode). */
+export class RemotePlayerInput {
+  private state: RemoteInputState | null = null;
+  private shootHoldTime = 0;
+  private passHoldTime = 0;
+  private prevShootDown = false;
+  private prevPassDown = false;
+  private prevTrickDown = false;
+  private prevSkillDown = false;
+  private prevSwitchDown = false;
+  private prevSpellButtons = [false, false, false];
+  private prevPauseDown = false;
+  private passSnapAimX = 0;
+  private passSnapAimZ = 0;
+
+  public enabled = true;
+
+  public isConnected(): boolean {
+    return this.state !== null;
+  }
+
+  public setState(state: RemoteInputState | null): void {
+    this.state = state;
+    if (!state) {
+      this.resetHolds();
+    }
+  }
+
+  private resetHolds(): void {
+    this.shootHoldTime = 0;
+    this.passHoldTime = 0;
+    this.prevShootDown = false;
+    this.prevPassDown = false;
+    this.prevTrickDown = false;
+    this.prevSkillDown = false;
+    this.prevSwitchDown = false;
+    this.prevSpellButtons = [false, false, false];
+    this.prevPauseDown = false;
+  }
+
+  public poll(delta: number, cameraMode: 'broadcast' | 'action' | 'off'): PlayerInputFrame {
+    const s = this.enabled ? this.state : null;
+
+    let rawX = s ? s.moveX : 0;
+    let rawY = s ? s.moveY : 0;
+    const len = Math.hypot(rawX, rawY);
+    if (len > 1) {
+      rawX /= len;
+      rawY /= len;
+    } else if (len < 0.04) {
+      rawX = 0;
+      rawY = 0;
+    }
+
+    let moveX = rawX;
+    let moveZ = rawY;
+    if (cameraMode === 'action') {
+      moveX = -rawY;
+      moveZ = rawX;
+    }
+
+    const aimX = moveX;
+    const aimZ = moveZ;
+
+    const shootDown = Boolean(s?.shoot);
+    const passDown = Boolean(s?.pass);
+    const trickDown = Boolean(s?.trick);
+    const skillDown = Boolean(s?.skill);
+    const switchDown = Boolean(s?.switchPlayer);
+    const sprint = Boolean(s?.sprint);
+    const pauseDown = Boolean(s?.pause);
+
+    let shootReleased = false;
+    let wasSlapShot = false;
+    let shootCharge = 0;
+    const checkPressed = shootDown && !this.prevShootDown;
+
+    if (shootDown) {
+      this.shootHoldTime += delta;
+      if (this.shootHoldTime >= MATCH_CONFIG.slapShotThresholdSec) {
+        shootCharge = Math.min(
+          1,
+          (this.shootHoldTime - MATCH_CONFIG.slapShotThresholdSec) /
+            (MATCH_CONFIG.slapShotMaxChargeSec - MATCH_CONFIG.slapShotThresholdSec)
+        );
+      }
+    } else if (this.prevShootDown) {
+      shootReleased = true;
+      wasSlapShot = this.shootHoldTime >= MATCH_CONFIG.slapShotThresholdSec;
+      shootCharge = wasSlapShot
+        ? Math.min(
+            1,
+            (this.shootHoldTime - MATCH_CONFIG.slapShotThresholdSec) /
+              (MATCH_CONFIG.slapShotMaxChargeSec - MATCH_CONFIG.slapShotThresholdSec)
+          )
+        : 0;
+      this.shootHoldTime = 0;
+    }
+
+    let passReleased = false;
+    let wasSaucerPass = false;
+    let pokePressed = false;
+    let sweepTripPressed = false;
+    let outAimX = aimX;
+    let outAimZ = aimZ;
+
+    if (passDown) {
+      const prevT = this.passHoldTime;
+      this.passHoldTime += delta;
+      if (prevT === 0) {
+        pokePressed = true;
+        this.passSnapAimX = aimX;
+        this.passSnapAimZ = aimZ;
+      }
+      if (prevT < 0.22 && this.passHoldTime >= 0.22) {
+        sweepTripPressed = true;
+      }
+    } else if (this.prevPassDown) {
+      passReleased = true;
+      wasSaucerPass = this.passHoldTime >= MATCH_CONFIG.saucerThresholdSec;
+      if (this.passHoldTime < 0.28 && Math.hypot(this.passSnapAimX, this.passSnapAimZ) > 0.25) {
+        if (Math.hypot(aimX, aimZ) < 0.25) {
+          outAimX = this.passSnapAimX;
+          outAimZ = this.passSnapAimZ;
+        }
+      }
+      this.passHoldTime = 0;
+    }
+
+    const trickPressed = trickDown && !this.prevTrickDown;
+    const skillPressed = skillDown && !this.prevSkillDown;
+    const switchPlayerPressed = switchDown && !this.prevSwitchDown;
+    const pausePressed = pauseDown && !this.prevPauseDown;
+
+    let coachSpellPressed: 0 | 1 | 2 | 3 = 0;
+    const spellDowns = [Boolean(s?.spell1), Boolean(s?.spell2), Boolean(s?.spell3)];
+    for (let i = 0; i < 3; i++) {
+      if (spellDowns[i] && !this.prevSpellButtons[i]) {
+        coachSpellPressed = (i + 1) as 1 | 2 | 3;
+      }
+      this.prevSpellButtons[i] = spellDowns[i];
+    }
+
+    this.prevShootDown = shootDown;
+    this.prevPassDown = passDown;
+    this.prevTrickDown = trickDown;
+    this.prevSkillDown = skillDown;
+    this.prevSwitchDown = switchDown;
+    this.prevPauseDown = pauseDown;
+
+    return {
+      moveX,
+      moveZ,
+      aimX: outAimX,
+      aimZ: outAimZ,
+      mouseWorldX: 0,
+      mouseWorldZ: 0,
+      usingMouseAim: false,
       sprint,
       shootHeld: shootDown,
       shootCharge,
