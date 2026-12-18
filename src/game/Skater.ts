@@ -359,6 +359,8 @@ export class Skater implements PuckOwnerRef {
   private reachCatchHoldTimer = 0;
   private readonly savedReachPoint = new THREE.Vector3();
   private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpBladeWorld = new THREE.Vector3();
+  private readonly tmpTrickReach = new THREE.Vector3();
 
   constructor(side: 'home' | 'away', team: TeamSpec, spec: CharacterSpec) {
     this.id = `${side}_${spec.id}`;
@@ -526,12 +528,6 @@ export class Skater implements PuckOwnerRef {
   }
 
   public getBladeWorldPosition(out: THREE.Vector3): THREE.Vector3 {
-    const sinY = Math.sin(this.yaw);
-    const cosY = Math.cos(this.yaw);
-    let sideOffset = this.rig.bladeTipLocal.x;
-    let fwdOffset = this.rig.bladeTipLocal.z + 0.08;
-    let liftY = 0.025;
-
     // Continuous protective orbiting puck shield during Ribbon Spin-Storm!
     if (this.isRibbonSpinActive) {
       const spinAngle = this.yaw + this.ribbonSpinAngle;
@@ -545,34 +541,59 @@ export class Skater implements PuckOwnerRef {
       return out;
     }
 
-    if (this.trickTimer > 0) {
-      if (this.trickType === 'toedrag_left') {
-        sideOffset = -0.58;
-        fwdOffset = 0.72;
-      } else if (this.trickType === 'toedrag_right') {
-        sideOffset = 0.62;
-        fwdOffset = 0.72;
-      } else if (this.trickType === 'airflip') {
-        liftY = 0.56 * Math.sin((this.trickTimer / 0.36) * Math.PI);
-        fwdOffset = 0.96;
-      } else if (this.trickType === 'spin') {
-        const spinAngle = this.yaw + (1 - this.trickTimer / 0.52) * Math.PI * 2;
-        out.set(
-          this.pos.x + Math.sin(spinAngle) * 0.72,
-          RINK_DIMENSIONS.iceY + 0.03,
-          this.pos.z + Math.cos(spinAngle) * 0.72
-        );
-        this.tmpVec.set(0, 0, 0);
-        resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
-        return out;
-      }
+    if (this.trickTimer > 0 && this.trickType === 'spin') {
+      const spinAngle = this.yaw + (1 - this.trickTimer / 0.52) * Math.PI * 2;
+      out.set(
+        this.pos.x + Math.sin(spinAngle) * 0.72,
+        RINK_DIMENSIONS.iceY + 0.03,
+        this.pos.z + Math.cos(spinAngle) * 0.72
+      );
+      this.tmpVec.set(0, 0, 0);
+      resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
+      return out;
     }
 
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
     const rightX = cosY;
     const rightZ = -sinY;
+
+    // During slap-shot windup, boulder roll, or airborne tricks, keep puck grounded in the front strike zone
+    // (don't lift the puck over the skater's shoulder during a backswing!)
+    if (this.windupCharge > 0.04 || this.isBoulderRolling || this.trickType === 'airflip') {
+      const sideOffset = this.rig.bladeTipLocal.x;
+      const fwdOffset = this.trickType === 'airflip' ? 1.05 : this.rig.bladeTipLocal.z + 0.16;
+      const liftY =
+        this.trickType === 'airflip' && this.trickTimer > 0
+          ? 0.025 + 0.56 * Math.sin((this.trickTimer / 0.36) * Math.PI)
+          : 0.025;
+      out.set(
+        this.pos.x + sinY * fwdOffset + rightX * sideOffset,
+        RINK_DIMENSIONS.iceY + liftY,
+        this.pos.z + cosY * fwdOffset + rightZ * sideOffset
+      );
+      this.tmpVec.set(0, 0, 0);
+      resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
+      return out;
+    }
+
+    // Track the ACTUAL 3D rendered hockey stick blade pocket so the puck visibly stays cradled on the blade!
+    if (this.rig.getBladePocketWorld(out)) {
+      // Nudge just ~0.07m forward along the skater's facing direction so the puck rests snugly against the blade tape
+      out.x += sinY * 0.07;
+      out.z += cosY * 0.07;
+      out.y = RINK_DIMENSIONS.iceY + 0.025;
+      this.tmpVec.set(0, 0, 0);
+      resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
+      return out;
+    }
+
+    // Fallback if rig has no blade pocket node
+    const sideOffset = this.rig.bladeTipLocal.x;
+    const fwdOffset = this.rig.bladeTipLocal.z + 0.08;
     out.set(
       this.pos.x + sinY * fwdOffset + rightX * sideOffset,
-      RINK_DIMENSIONS.iceY + liftY,
+      RINK_DIMENSIONS.iceY + 0.025,
       this.pos.z + cosY * fwdOffset + rightZ * sideOffset
     );
     this.tmpVec.set(0, 0, 0);
@@ -906,11 +927,20 @@ export class Skater implements PuckOwnerRef {
       );
       const pulse = 0.85 + Math.sin(now * 18) * 0.28;
       vfx.chargedOrb.scale.setScalar(pulse);
-      vfx.chargedOrb.position.set(
-        this.rig.bladeTipLocal.x,
-        0.22 + Math.sin(now * 12) * 0.06,
-        this.rig.bladeTipLocal.z
-      );
+      if (this.rig.getBladePocketWorld(this.tmpBladeWorld)) {
+        this.group.worldToLocal(this.tmpBladeWorld);
+        vfx.chargedOrb.position.set(
+          this.tmpBladeWorld.x,
+          Math.max(0.16, this.tmpBladeWorld.y + 0.1 + Math.sin(now * 12) * 0.05),
+          this.tmpBladeWorld.z
+        );
+      } else {
+        vfx.chargedOrb.position.set(
+          this.rig.bladeTipLocal.x,
+          0.22 + Math.sin(now * 12) * 0.06,
+          this.rig.bladeTipLocal.z
+        );
+      }
     }
 
     // Avalanche boulder roll visual spin for Troll RD (properly wrapped mod 2π!)
@@ -1004,9 +1034,22 @@ export class Skater implements PuckOwnerRef {
     }
 
     r.setAnimState(anim, speedScale);
+    let trickReach: THREE.Vector3 | null = null;
+    if (hasPuck && this.trickTimer > 0 && (this.trickType === 'toedrag_left' || this.trickType === 'toedrag_right')) {
+      // Sweep the 3D stick blade laterally across the ice during toe-drag dekes so puck & blade move together!
+      const sideDrag = this.trickType === 'toedrag_left' ? 0.68 : -0.68;
+      const sinY = Math.sin(this.yaw);
+      const cosY = Math.cos(this.yaw);
+      this.tmpTrickReach.set(
+        this.pos.x + sinY * 1.1 + cosY * sideDrag,
+        RINK_DIMENSIONS.iceY + 0.05,
+        this.pos.z + cosY * 1.1 - sinY * sideDrag
+      );
+      trickReach = this.tmpTrickReach;
+    }
     const activeReach =
       alignStickToIce && this.canAct
-        ? this.reachTarget ?? (this.reachCatchHoldTimer > 0 ? this.savedReachPoint : null)
+        ? trickReach ?? this.reachTarget ?? (this.reachCatchHoldTimer > 0 ? this.savedReachPoint : null)
         : null;
     r.updateAnimation(
       delta,

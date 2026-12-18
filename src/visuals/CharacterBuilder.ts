@@ -1332,6 +1332,16 @@ function buildSculptedHockeyStick(
   blade.rotation.y = dir * 0.12;
   stick.add(blade);
 
+  // Sweet-spot puck pocket right on the front face of the hockey blade for realistic puck cradling
+  const bladePocket = new THREE.Object3D();
+  bladePocket.name = 'blade_pocket';
+  bladePocket.position.set(
+    blade.position.x + dir * 0.04,
+    blade.position.y + 0.03,
+    0.015
+  );
+  stick.add(bladePocket);
+
   return stick;
 }
 
@@ -1447,6 +1457,7 @@ export interface ArticulatedRig {
   bladeTipLocal: THREE.Vector3;
   handRightBone: THREE.Object3D | null;
   stickMount: THREE.Group | null;
+  getBladePocketWorld: (out: THREE.Vector3) => boolean;
   getAnimState: () => RigAnimState;
   setAnimState: (state: RigAnimState, speedScale?: number) => void;
   updateAnimation: (
@@ -1485,6 +1496,7 @@ function createRigController(
   let currentAction: THREE.AnimationAction | null = null;
 
   const handRightBone = stickHandBoneOverride ?? getBone(bones, 'handslot.r') ?? null;
+  const bladePocketNode = stickMount?.getObjectByName('blade_pocket') ?? null;
   const bladeSideSign = isRightHanded ? -1 : 1;
   // Two-handed stick arm bone chains:
   // Left-shot (isRightHanded=false): top hand = Right (-X), bottom hand = Left (+X)
@@ -1864,7 +1876,13 @@ function createRigController(
         if (reachTargetWorld) {
           tmpTargetWorld.copy(reachTargetWorld);
         } else {
-          tmpTargetWorld.copy(bladeTipLocal).applyMatrix4(root.matrixWorld);
+          // Subtle, organic stickhandling cradle when carrying the puck so the blade visibly works the puck!
+          tmpTargetWorld.copy(bladeTipLocal);
+          if (hasPuck && twoHandedStick) {
+            tmpTargetWorld.x += Math.sin(strideSwayTime * 4.4) * 0.14;
+            tmpTargetWorld.z += Math.cos(strideSwayTime * 4.4) * 0.04;
+          }
+          tmpTargetWorld.applyMatrix4(root.matrixWorld);
         }
         tmpTargetWorld.y = Math.max(ICE_BLADE_FLOOR_Y, tmpTargetWorld.y);
 
@@ -2011,6 +2029,13 @@ function createRigController(
   setAnimState(initialAnim);
   mixer.update(0.01);
 
+  const getBladePocketWorld = (out: THREE.Vector3): boolean => {
+    if (!bladePocketNode) return false;
+    root.updateMatrixWorld(true);
+    bladePocketNode.getWorldPosition(out);
+    return true;
+  };
+
   return {
     root,
     modelRoot,
@@ -2020,6 +2045,7 @@ function createRigController(
     bladeTipLocal,
     handRightBone,
     stickMount,
+    getBladePocketWorld,
     getAnimState: () => currentState ?? initialAnim,
     setAnimState,
     updateAnimation,

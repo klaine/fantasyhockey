@@ -11,6 +11,7 @@ import {
 export interface PuckOwnerRef {
   id: string;
   side: 'home' | 'away';
+  vel?: THREE.Vector3;
   getBladeWorldPosition: (out: THREE.Vector3) => THREE.Vector3;
 }
 
@@ -220,14 +221,34 @@ export class Puck {
 
     if (this.owner) {
       this.owner.getBladeWorldPosition(this.tmpBlade);
-      const followAlpha = 1 - Math.exp(-delta * 30);
+
+      // Velocity feedforward removes high-speed skating lag so the puck stays right on the stick blade
+      // while retaining a subtle, believable ice-glide cushion on sharp turns and stickhandling cuts!
+      if (this.owner.vel) {
+        this.pos.x += this.owner.vel.x * delta;
+        this.pos.z += this.owner.vel.z * delta;
+      }
+
+      const followAlpha = 1 - Math.exp(-delta * 26);
       this.pos.x = THREE.MathUtils.lerp(this.pos.x, this.tmpBlade.x, followAlpha);
       this.pos.z = THREE.MathUtils.lerp(this.pos.z, this.tmpBlade.z, followAlpha);
       this.pos.y = THREE.MathUtils.lerp(
         this.pos.y,
         Math.max(RINK_DIMENSIONS.iceY + 0.025, this.tmpBlade.y),
-        followAlpha
+        1 - Math.exp(-delta * 32)
       );
+
+      // Soft leash: allow brief natural catch-in from pickup, then keep puck believably near the blade pocket
+      const dxB = this.pos.x - this.tmpBlade.x;
+      const dzB = this.pos.z - this.tmpBlade.z;
+      const dB = Math.hypot(dxB, dzB);
+      if (dB > 0.28 && dB < 1.35) {
+        const pull = Math.min(1, delta * 18);
+        const clampedD = THREE.MathUtils.lerp(dB, 0.16, pull);
+        this.pos.x = this.tmpBlade.x + (dxB / dB) * clampedD;
+        this.pos.z = this.tmpBlade.z + (dzB / dB) * clampedD;
+      }
+
       this.vel.subVectors(this.pos, this.prevPos).divideScalar(Math.max(delta, 0.001));
       this.lastTouchSide = this.owner.side;
       const carryGoal = checkCarriedPuckGoal(this.prevPos, this.pos);
