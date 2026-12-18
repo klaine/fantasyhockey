@@ -1,0 +1,305 @@
+import * as THREE from 'three';
+import type { AssetFactory } from '../core/AssetFactory';
+import { getTerrainHeight } from './Terrain';
+
+export interface DecorationsResult {
+  group: THREE.Group;
+  brazierPositions: THREE.Vector3[];
+  update: (elapsed: number) => void;
+}
+
+function buildLamppost(
+  assets: AssetFactory,
+  ironMat: THREE.MeshStandardMaterial,
+  snowMat: THREE.MeshStandardMaterial,
+  bulbMat: THREE.MeshStandardMaterial
+): { group: THREE.Group; topAnchor: THREE.Vector3 } {
+  const lp = new THREE.Group();
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 0.55, 8), ironMat);
+  base.position.y = 0.275;
+  base.castShadow = true;
+
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.1, 3.85, 8), ironMat);
+  pole.position.y = 2.35;
+  pole.castShadow = true;
+
+  // Ornate curved lamp crown
+  const lanternBody = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.14, 0.46, 6), bulbMat);
+  lanternBody.position.y = 4.48;
+
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.26, 6), ironMat);
+  cap.position.y = 4.82;
+
+  const capSnow = new THREE.Mesh(new THREE.ConeGeometry(0.29, 0.16, 6), snowMat);
+  capSnow.position.y = 4.9;
+
+  // Festive pine collar wreath on the post
+  const wreath = new THREE.Mesh(
+    new THREE.TorusGeometry(0.16, 0.06, 6, 10),
+    new THREE.MeshStandardMaterial({ color: '#1a4c2d', roughness: 0.9 })
+  );
+  wreath.rotation.x = Math.PI / 2;
+  wreath.position.y = 3.72;
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: assets.textures.softGlowSprite,
+      color: '#ffc668',
+      transparent: true,
+      opacity: 0.8,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  halo.position.y = 4.48;
+  halo.scale.set(2.5, 2.5, 1);
+
+  // Soft warm snow glow pool underneath each lamppost
+  const pool = new THREE.Mesh(
+    new THREE.CircleGeometry(2.6, 16),
+    new THREE.MeshBasicMaterial({
+      map: assets.textures.softGlowSprite,
+      color: '#ffae4c',
+      transparent: true,
+      opacity: 0.3,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  pool.rotation.x = -Math.PI / 2;
+  pool.position.y = 0.04;
+
+  lp.add(base, pole, lanternBody, cap, capSnow, wreath, halo, pool);
+  return { group: lp, topAnchor: new THREE.Vector3(0, 4.18, 0) };
+}
+
+function buildBrazier(
+  assets: AssetFactory,
+  ironMat: THREE.MeshStandardMaterial,
+  stoneMat: THREE.MeshStandardMaterial
+): { group: THREE.Group; flameMesh: THREE.Mesh; halo: THREE.Sprite } {
+  const b = new THREE.Group();
+
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.68, 0.42, 8), stoneMat);
+  plinth.position.y = 0.21;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.34, 0.48, 10), ironMat);
+  bowl.position.y = 0.66;
+  bowl.castShadow = true;
+
+  // Glowing ember bed
+  const coals = new THREE.Mesh(
+    new THREE.SphereGeometry(0.42, 10, 8),
+    new THREE.MeshStandardMaterial({
+      color: '#ff6e26',
+      emissive: '#ff5214',
+      emissiveIntensity: 3.4,
+      roughness: 0.7,
+    })
+  );
+  coals.scale.set(1, 0.45, 1);
+  coals.position.y = 0.88;
+
+  // Stylized dancing flame core
+  const flameMesh = new THREE.Mesh(
+    new THREE.ConeGeometry(0.32, 0.82, 7),
+    new THREE.MeshStandardMaterial({
+      color: '#fff1a6',
+      emissive: '#ff8a24',
+      emissiveIntensity: 4.2,
+      transparent: true,
+      opacity: 0.9,
+      roughness: 0.2,
+    })
+  );
+  flameMesh.position.y = 1.24;
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: assets.textures.softGlowSprite,
+      color: '#ff9638',
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  halo.position.y = 1.22;
+  halo.scale.set(2.8, 2.8, 1);
+
+  const groundPool = new THREE.Mesh(
+    new THREE.CircleGeometry(3.1, 18),
+    new THREE.MeshBasicMaterial({
+      map: assets.textures.softGlowSprite,
+      color: '#ff8a30',
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  groundPool.rotation.x = -Math.PI / 2;
+  groundPool.position.y = 0.04;
+
+  b.add(plinth, bowl, coals, flameMesh, halo, groundPool);
+  return { group: b, flameMesh, halo };
+}
+
+export function createDecorations(
+  assets: AssetFactory,
+  villageLightAnchors: THREE.Vector3[]
+): DecorationsResult {
+  const group = new THREE.Group();
+  const brazierPositions: THREE.Vector3[] = [];
+  const animatedFlames: { flame: THREE.Mesh; halo: THREE.Sprite; seed: number }[] = [];
+
+  const ironMat = new THREE.MeshStandardMaterial({
+    color: '#1e2734',
+    roughness: 0.48,
+    metalness: 0.76,
+  });
+  const snowMat = new THREE.MeshStandardMaterial({
+    color: '#eaf4ff',
+    roughness: 0.68,
+  });
+  const stoneMat = new THREE.MeshStandardMaterial({
+    map: assets.textures.stoneColor,
+    roughness: 0.9,
+  });
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: '#fff7dd',
+    emissive: '#ffbd58',
+    emissiveIntensity: 3.1,
+    roughness: 0.2,
+  });
+
+  // 1. Ornate Nordic Lampposts framing the square walkways
+  const lampCoords: [number, number][] = [
+    [-15.2, -3.4],
+    [-15.2, 3.6],
+    [15.4, -3.4],
+    [15.4, 3.6],
+    [-8.5, 11.6],
+    [8.5, 11.6],
+    [0.0, 12.2],
+    [10.2, -11.8],
+    [-10.2, -11.8],
+  ];
+
+  const lampAnchors: THREE.Vector3[] = [];
+  for (const [lx, lz] of lampCoords) {
+    const built = buildLamppost(assets, ironMat, snowMat, bulbMat);
+    const ly = getTerrainHeight(lx, lz);
+    built.group.position.set(lx, ly, lz);
+    group.add(built.group);
+    lampAnchors.push(new THREE.Vector3(lx, ly + built.topAnchor.y, lz));
+  }
+
+  // 2. Glowing Wood-Fire Braziers on the Square
+  const brazierCoords: [number, number][] = [
+    [14.8, 9.8],
+    [-14.6, 9.6],
+    [14.5, -10.5],
+  ];
+  brazierCoords.forEach(([bx, bz], idx) => {
+    const built = buildBrazier(assets, ironMat, stoneMat);
+    const by = getTerrainHeight(bx, bz);
+    built.group.position.set(bx, by, bz);
+    group.add(built.group);
+    brazierPositions.push(new THREE.Vector3(bx, by + 1.15, bz));
+    animatedFlames.push({ flame: built.flameMesh, halo: built.halo, seed: idx * 2.1 });
+  });
+
+  // 3. Catenary Festive Fairy Light Strands strung across the square
+  const wirePairs: [THREE.Vector3, THREE.Vector3][] = [
+    // Perimeter ring connecting lampposts around the square
+    [lampAnchors[0], lampAnchors[1]],
+    [lampAnchors[1], lampAnchors[4]],
+    [lampAnchors[4], lampAnchors[6]],
+    [lampAnchors[6], lampAnchors[5]],
+    [lampAnchors[5], lampAnchors[3]],
+    [lampAnchors[3], lampAnchors[2]],
+    [lampAnchors[2], lampAnchors[7]],
+    [lampAnchors[7], lampAnchors[8]],
+    [lampAnchors[8], lampAnchors[0]],
+    // Cross-strands tying chalets into the lamppost network
+    ...(villageLightAnchors.length >= 6
+      ? ([
+          [villageLightAnchors[0], lampAnchors[7]],
+          [villageLightAnchors[1], lampAnchors[8]],
+          [villageLightAnchors[3], lampAnchors[0]],
+          [villageLightAnchors[4], lampAnchors[4]],
+          [villageLightAnchors[5], lampAnchors[2]],
+          [villageLightAnchors[6], lampAnchors[6]],
+        ] as [THREE.Vector3, THREE.Vector3][])
+      : []),
+  ];
+
+  const wireMat = new THREE.MeshStandardMaterial({ color: '#1b2330', roughness: 0.9 });
+  const bulbPoints: THREE.Vector3[] = [];
+
+  for (const [pA, pB] of wirePairs) {
+    const dist = pA.distanceTo(pB);
+    const sag = Math.min(1.65, dist * 0.11);
+    const mid = pA.clone().lerp(pB, 0.5);
+    mid.y -= sag;
+
+    const curve = new THREE.CatmullRomCurve3([pA, mid, pB]);
+    const wireGeo = new THREE.TubeGeometry(curve, 14, 0.018, 5, false);
+    group.add(new THREE.Mesh(wireGeo, wireMat));
+
+    const bulbsOnStrand = Math.max(6, Math.floor(dist / 0.88));
+    for (let i = 1; i < bulbsOnStrand; i++) {
+      const pt = curve.getPointAt(i / bulbsOnStrand);
+      pt.y -= 0.06;
+      bulbPoints.push(pt);
+    }
+  }
+
+  // Render all overhead festive string bulbs in 1 single InstancedMesh draw call
+  const fairyGeo = new THREE.SphereGeometry(0.058, 7, 7);
+  const fairyMat = new THREE.MeshStandardMaterial({
+    color: '#fff6da',
+    emissive: '#ffbe58',
+    emissiveIntensity: 3.4,
+    roughness: 0.15,
+  });
+  const fairyInst = new THREE.InstancedMesh(fairyGeo, fairyMat, bulbPoints.length);
+  const dummy = new THREE.Object3D();
+  const warmPalette = [
+    new THREE.Color('#ffd373'),
+    new THREE.Color('#ffaa44'),
+    new THREE.Color('#fff0bd'),
+    new THREE.Color('#ffbd62'),
+  ];
+
+  bulbPoints.forEach((pt, i) => {
+    dummy.position.copy(pt);
+    dummy.scale.setScalar(0.85 + (i % 3) * 0.14);
+    dummy.updateMatrix();
+    fairyInst.setMatrixAt(i, dummy.matrix);
+    fairyInst.setColorAt(i, warmPalette[i % warmPalette.length]);
+  });
+  fairyInst.instanceMatrix.needsUpdate = true;
+  if (fairyInst.instanceColor) fairyInst.instanceColor.needsUpdate = true;
+  group.add(fairyInst);
+
+  return {
+    group,
+    brazierPositions,
+    update(elapsed: number) {
+      for (const item of animatedFlames) {
+        const flicker =
+          0.88 +
+          Math.sin(elapsed * 8.2 + item.seed) * 0.14 +
+          Math.cos(elapsed * 14.5 + item.seed) * 0.08;
+        item.flame.scale.set(0.92 + (flicker - 0.88) * 0.5, flicker, 0.92 + (flicker - 0.88) * 0.5);
+        item.flame.rotation.y = elapsed * 2.4 + item.seed;
+        item.halo.scale.set(2.6 * flicker, 2.6 * flicker, 1);
+      }
+    },
+  };
+}

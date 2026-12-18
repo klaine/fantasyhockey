@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Korvatunturi Square — Lapland Fantasy Hockey Village</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene-canvas"></canvas>
+
+      <div id="loading-screen" class="loading-screen">
+        <div class="loading-card">
+          <div class="loading-crest">✦</div>
+          <h1>Korvatunturi Square</h1>
+          <p>Forging ice, timber, and Northern Lights…</p>
+          <div class="loading-bar">
+            <div class="loading-bar-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <header class="title-badge">
+        <span class="title-eyebrow">LAPLAND · POLAR NIGHT</span>
+        <h1 class="title-main">Korvatunturi Square</h1>
+      </header>
+
+      <nav class="camera-bar" aria-label="Camera Presets">
+        <button class="cam-btn active" data-preset="overview">Village Overview</button>
+        <button class="cam-btn" data-preset="rinkside">Rinkside Ice</button>
+        <button class="cam-btn" data-preset="square">Market Square</button>
+        <button class="cam-btn" data-preset="aurora">Aurora Vista</button>
+      </nav>
+
+      <aside class="controls-panel" id="controls-panel">
+        <button class="controls-toggle" id="controls-toggle" title="Toggle Scene Controls">
+          <span class="toggle-icon">❄</span>
+          <span class="toggle-label">Atmosphere</span>
+        </button>
+
+        <div class="controls-body" id="controls-body">
+          <div class="control-row">
+            <label for="aurora-slider">Aurora</label>
+            <input id="aurora-slider" type="range" min="0" max="1.6" step="0.05" value="1.05" />
+          </div>
+          <div class="control-row">
+            <label for="snow-slider">Snowfall</label>
+            <input id="snow-slider" type="range" min="0" max="1.5" step="0.05" value="0.85" />
+          </div>
+          <div class="control-row toggle-row">
+            <label for="orbit-toggle">Auto-Orbit</label>
+            <button id="orbit-toggle" class="pill-btn">Off</button>
+          </div>
+          <div class="control-row">
+            <label>Quality</label>
+            <div class="quality-group" id="quality-group">
+              <button class="q-btn" data-quality="low">Low</button>
+              <button class="q-btn" data-quality="medium">Med</button>
+              <button class="q-btn active" data-quality="high">High</button>
+            </div>
+          </div>
+          <div class="controls-hint">
+            Drag to orbit · Scroll to zoom · Right-drag to pan
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
