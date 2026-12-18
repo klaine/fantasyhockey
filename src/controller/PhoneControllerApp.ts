@@ -523,7 +523,11 @@ export function mountPhoneController(initialRoomCode: string): void {
     btn.addEventListener('pointerdown', (e: PointerEvent) => {
       e.preventDefault();
       void requestWakeLock();
-      btn.setPointerCapture(e.pointerId);
+      try {
+        btn.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic events without active pointer
+      }
       if (ptrSet.size === 0) {
         btn.classList.add('pressed');
         vibrate(10);
@@ -547,7 +551,7 @@ export function mountPhoneController(initialRoomCode: string): void {
   // Smooth ~60 Hz pump for stick deltas + heartbeat while active
   const pump = () => {
     requestAnimationFrame(pump);
-    if (!hostConnected || !inputAction) return;
+    if (document.hidden || !hostConnected || !inputAction) return;
 
     const now = performance.now();
     const dx = Math.abs(stickX - lastSentX);

@@ -529,6 +529,10 @@ export class GameController {
     }
   }
 
+  public setTouchInput(state: RemoteInputState | null): void {
+    this.input.setTouchInput(state);
+  }
+
   private setMatchActorsVisible(visible: boolean): void {
     this.actorsGroup.visible = visible;
     this.puck.group.visible = visible;

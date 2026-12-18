@@ -81,8 +81,10 @@ export class Engine {
     const outputPass = new OutputPass();
     this.composer.addPass(outputPass);
 
-    // Auto-select Low quality when running on a CPU software rasterizer (SwiftShader / Basic Render Driver)
-    this.setQuality(this.diagnostics.isSoftware ? 'low' : 'high');
+    // Auto-select Low on CPU software rasterizers, Medium on mobile/touch GPUs, High on desktop GPUs
+    const isMobileTouch =
+      window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+    this.setQuality(this.diagnostics.isSoftware ? 'low' : isMobileTouch ? 'medium' : 'high');
     this.resize();
   }
 
@@ -187,6 +189,7 @@ export class Engine {
     this.bloomPass.radius = cfg.bloomRadius;
     this.bloomPass.threshold = cfg.bloomThreshold;
     this.useComposer = cfg.bloomEnabled;
+    document.body.classList.toggle('quality-low', level === 'low');
     this.renderer.shadowMap.needsUpdate = true;
 
     this.resize();

@@ -82,9 +82,14 @@ export class InputManager {
   public enabled = true;
   public mouseMode: MouseControlMode = 'steer';
   private remoteInput: RemoteInputState | null = null;
+  private touchInput: RemoteInputState | null = null;
 
   public setRemoteInput(state: RemoteInputState | null): void {
     this.remoteInput = state;
+  }
+
+  public setTouchInput(state: RemoteInputState | null): void {
+    this.touchInput = state;
   }
 
   constructor(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCamera) {
@@ -261,24 +266,24 @@ export class InputManager {
       gpPause = Boolean(gp.buttons[9]?.pressed);
     }
 
-    // Optional Remote Phone Controller (WebRTC via Trystero)
-    const phone = this.enabled ? this.remoteInput : null;
-    if (phone) {
-      const phoneStickLen = Math.hypot(phone.moveX, phone.moveY);
-      if (phoneStickLen > 0.04) {
-        rawX = phone.moveX;
-        rawY = phone.moveY;
+    // Optional Remote Phone Controller or On-Screen Mobile Touch Controls
+    const altInput = this.enabled ? (this.remoteInput ?? this.touchInput) : null;
+    if (altInput) {
+      const altStickLen = Math.hypot(altInput.moveX, altInput.moveY);
+      if (altStickLen > 0.04) {
+        rawX = altInput.moveX;
+        rawY = altInput.moveY;
       }
-      if (phone.shoot) gpShoot = true;
-      if (phone.pass) gpPass = true;
-      if (phone.trick) gpTrick = true;
-      if (phone.skill) gpSkill = true;
-      if (phone.switchPlayer) gpSwitch = true;
-      if (phone.sprint) gpSprint = true;
-      if (phone.spell1) gpSpells[0] = true;
-      if (phone.spell2) gpSpells[1] = true;
-      if (phone.spell3) gpSpells[2] = true;
-      if (phone.pause) gpPause = true;
+      if (altInput.shoot) gpShoot = true;
+      if (altInput.pass) gpPass = true;
+      if (altInput.trick) gpTrick = true;
+      if (altInput.skill) gpSkill = true;
+      if (altInput.switchPlayer) gpSwitch = true;
+      if (altInput.sprint) gpSprint = true;
+      if (altInput.spell1) gpSpells[0] = true;
+      if (altInput.spell2) gpSpells[1] = true;
+      if (altInput.spell3) gpSpells[2] = true;
+      if (altInput.pause) gpPause = true;
     }
 
     // Normalize keyboard/gamepad vector
@@ -320,8 +325,8 @@ export class InputManager {
         usingMouseAim = true;
       }
 
-      // Mouse Steering: skate smoothly toward the cursor when no keyboard/gamepad/phone move keys are held!
-      const allowMouseSteer = !phone || mouseButtonActive || mouseMovedRecently;
+      // Mouse Steering: skate smoothly toward the cursor when no keyboard/gamepad/phone/touch move keys are held!
+      const allowMouseSteer = !altInput || mouseButtonActive || mouseMovedRecently;
       if (this.mouseMode === 'steer' && keyLen < 0.05 && allowMouseSteer) {
         const stopRadius = 0.75;
         const fullSpeedRadius = 3.2;

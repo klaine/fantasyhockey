@@ -6,6 +6,7 @@ import type { DifficultyLevel, GameController, MatchHUDSnapshot } from '../game/
 import type { ReplayExportHooks } from '../game/ReplayExporter';
 import type { ReplayCameraMode, ReplaySpeed } from '../game/ReplayManager';
 import type { LineupFocusId, LineupPoseId } from '../visuals/LineupGallery';
+import { TouchControls } from './TouchControls';
 
 export class MatchHUD {
   private readonly controller: GameController;
@@ -122,6 +123,8 @@ export class MatchHUD {
   private lastHudSig = '';
   private lastCoachTeamId = '';
   private exportHideTimer: number | null = null;
+  private phoneUrlTimer: number | null = null;
+  private readonly touchControls: TouchControls;
 
   // Player card refs
   private plNum!: HTMLElement;
@@ -149,6 +152,7 @@ export class MatchHUD {
     this.root = document.getElementById('game-ui-root')!;
     this.phoneBaseUrl = `${window.location.origin}${window.location.pathname}`;
     this.buildDOM();
+    this.touchControls = new TouchControls(this.root, (state) => this.controller.setTouchInput(state));
     this.renderTeamPreview();
     this.phoneBridge.onStatusChange((status) => this.syncPhoneStatus(status));
   }
@@ -824,14 +828,18 @@ export class MatchHUD {
     };
     bindTrimHandle(this.rpTrimInEl, 'in');
     bindTrimHandle(this.rpTrimOutEl, 'out');
-    window.addEventListener('pointerup', () => {
+    const endDrag = () => {
       this.isScrubbingReplay = false;
       if (this.draggingTrimHandle) {
         this.rpTrimInEl.classList.remove('dragging');
         this.rpTrimOutEl.classList.remove('dragging');
         this.draggingTrimHandle = null;
       }
-    });
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    this.rpTrimInEl.addEventListener('lostpointercapture', endDrag);
+    this.rpTrimOutEl.addEventListener('lostpointercapture', endDrag);
     this.rpScrubberEl.addEventListener('input', () => {
       if (this.replayExportAbort) return;
       const frac = Number(this.rpScrubberEl.value) / 1000;
@@ -944,11 +952,29 @@ export class MatchHUD {
     this.phoneLocalhostTip.classList.toggle('hidden', !isLocalHost);
     this.phoneUrlInput.value = this.phoneBaseUrl;
     this.phoneUrlInput.addEventListener('input', () => {
-      const val = this.phoneUrlInput.value.trim();
-      if (val) {
-        this.phoneBaseUrl = val;
-        this.renderQrCode(this.phoneBridge.getStatus().roomCode);
-      }
+      if (this.phoneUrlTimer !== null) clearTimeout(this.phoneUrlTimer);
+      this.phoneUrlTimer = window.setTimeout(() => {
+        this.phoneUrlTimer = null;
+        const val = this.phoneUrlInput.value.trim();
+        if (!val) {
+          this.phoneBaseUrl = `${window.location.origin}${window.location.pathname}`;
+          this.phoneUrlInput.style.borderColor = '';
+          this.renderQrCode(this.phoneBridge.getStatus().roomCode);
+          return;
+        }
+        try {
+          const parsed = new URL(val);
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            this.phoneBaseUrl = val;
+            this.phoneUrlInput.style.borderColor = '';
+            this.renderQrCode(this.phoneBridge.getStatus().roomCode);
+          } else {
+            this.phoneUrlInput.style.borderColor = '#ff6f7d';
+          }
+        } catch {
+          this.phoneUrlInput.style.borderColor = '#ff6f7d';
+        }
+      }, 160);
     });
 
     this.phoneCopyBtn.addEventListener('click', async () => {
@@ -1255,7 +1281,8 @@ export class MatchHUD {
     this.lineupBarEl.classList.toggle('hidden', !isLineup);
     this.replayHudEl.classList.toggle('hidden', !isReplay);
     this.hudEl.classList.toggle('hidden', !inMatch);
-    document.body.classList.toggle('in-match-mouse', inMatch && snap.mouseMode !== 'off');
+    this.touchControls.setVisible(inMatch);
+    document.body.classList.toggle('in-match-mouse', inMatch && !this.touchControls.isActive() && snap.mouseMode !== 'off');
 
     // Sync paused-match resume bar when returning to menu mid-game
     const mins = Math.floor(Math.max(0, snap.clockSec) / 60);
