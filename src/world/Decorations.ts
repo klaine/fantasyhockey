@@ -274,19 +274,16 @@ export function createDecorations(
 
   // Render all overhead festive string bulbs in 1 single InstancedMesh draw call
   const fairyGeo = new THREE.SphereGeometry(0.058, 7, 7);
-  const fairyMat = new THREE.MeshStandardMaterial({
-    color: '#fff6da',
-    emissive: '#ffbe58',
-    emissiveIntensity: 3.4,
-    roughness: 0.15,
+  const fairyMat = new THREE.MeshBasicMaterial({
+    color: '#ffffff',
   });
   const fairyInst = new THREE.InstancedMesh(fairyGeo, fairyMat, bulbPoints.length);
   const dummy = new THREE.Object3D();
   const warmPalette = [
-    new THREE.Color('#ffd373'),
-    new THREE.Color('#ffaa44'),
-    new THREE.Color('#fff0bd'),
-    new THREE.Color('#ffbd62'),
+    new THREE.Color('#ffd373').multiplyScalar(2.4),
+    new THREE.Color('#ffaa44').multiplyScalar(2.4),
+    new THREE.Color('#fff0bd').multiplyScalar(2.2),
+    new THREE.Color('#ffbd62').multiplyScalar(2.35),
   ];
 
   bulbPoints.forEach((pt, i) => {

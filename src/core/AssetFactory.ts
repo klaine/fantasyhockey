@@ -165,7 +165,7 @@ export class AssetFactory {
     cCtx.fillRect(0, 0, size, size);
     hCtx.fillStyle = '#808080';
     hCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#c4c4c4';
+    rCtx.fillStyle = '#e0e0e0';
     rCtx.fillRect(0, 0, size, size);
 
     // Gentle, soft wind-swept powder snow swells (low contrast, velvety roll-off)
@@ -202,7 +202,7 @@ export class AssetFactory {
       cCtx.fill();
       cCtx.restore();
 
-      rCtx.fillStyle = isCrest ? 'rgba(145,145,145,0.1)' : 'rgba(218,218,218,0.1)';
+      rCtx.fillStyle = isCrest ? 'rgba(218,218,218,0.1)' : 'rgba(244,244,244,0.1)';
       rCtx.beginPath();
       rCtx.ellipse(x, y, rx * 0.7, ry * 0.7, 0.24, 0, Math.PI * 2);
       rCtx.fill();
@@ -804,7 +804,7 @@ export class AssetFactory {
       ctx.fill();
     }
 
-    ctx.fillStyle = 'rgba(222, 238, 250, 0.12)';
+    ctx.fillStyle = 'rgba(222, 238, 250, 0.05)';
     ctx.fillRect(0, 0, W, H);
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -823,7 +823,7 @@ export class AssetFactory {
     const [hCanvas, hCtx] = createCanvas(size, size);
     const rand = mulberry32(909);
 
-    rCtx.fillStyle = 'rgb(26, 26, 26)';
+    rCtx.fillStyle = 'rgb(64, 64, 64)';
     rCtx.fillRect(0, 0, size, size);
     hCtx.fillStyle = 'rgb(128, 128, 128)';
     hCtx.fillRect(0, 0, size, size);

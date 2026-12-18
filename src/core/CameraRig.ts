@@ -93,7 +93,7 @@ export class CameraRig {
         const px = THREE.MathUtils.clamp(this.replayPuckPos.x, -26, 26);
         const pz = THREE.MathUtils.clamp(this.replayPuckPos.z, -12, 12);
         this.controls.target.set(px, 0.85, pz);
-        this.camera.position.set(px * 0.75, 11.5, pz + 16.5);
+        this.camera.position.set(px * 0.72, 13.5, Math.min(26.0, pz + 16.5));
         this.controls.update();
       }
       return;
@@ -117,7 +117,8 @@ export class CameraRig {
     puckZ: number,
     puckVx: number,
     puckVz: number,
-    focusNet: 'west' | 'east'
+    focusNet: 'west' | 'east',
+    delta = 1 / 60
   ): void {
     this.replayPuckPos.set(puckX, puckY, puckZ);
     this.replayFocusNet = focusNet;
@@ -125,8 +126,9 @@ export class CameraRig {
     if (spd > 1.8) {
       const nx = puckVx / spd;
       const nz = puckVz / spd;
-      this.replaySmoothDir.x = THREE.MathUtils.lerp(this.replaySmoothDir.x, nx, 0.12);
-      this.replaySmoothDir.y = THREE.MathUtils.lerp(this.replaySmoothDir.y, nz, 0.12);
+      const smoothAlpha = 1 - Math.exp(-Math.max(0.001, delta) * 7.5);
+      this.replaySmoothDir.x = THREE.MathUtils.lerp(this.replaySmoothDir.x, nx, smoothAlpha);
+      this.replaySmoothDir.y = THREE.MathUtils.lerp(this.replaySmoothDir.y, nz, smoothAlpha);
       const dLen = this.replaySmoothDir.length();
       if (dLen > 1e-4) this.replaySmoothDir.divideScalar(dLen);
     }
@@ -179,6 +181,7 @@ export class CameraRig {
     this.endFov = preset.fov;
 
     this.transitionProgress = 0;
+    this.transitionDuration = 1.25;
     this.isTransitioning = true;
   }
 
@@ -211,20 +214,35 @@ export class CameraRig {
       if (this.replayMode === 'broadcast') {
         const fx = THREE.MathUtils.clamp(px, -23, 23);
         const fz = THREE.MathUtils.clamp(pz, -10, 10);
-        const zoneZoom = Math.abs(fx) > 14 ? 3.2 : 0;
-        this.desiredPos.set(fx * 0.62, 17.8 - zoneZoom * 0.5, 28.4 + fz * 0.36 - zoneZoom);
+        const zoneZoom = THREE.MathUtils.smoothstep(Math.abs(fx), 10, 20) * 3.2;
+        this.desiredPos.set(fx * 0.62, 18.8 - zoneZoom * 0.35, 28.4 + fz * 0.36 - zoneZoom);
         this.desiredTarget.set(fx * 0.85, 0.85, fz * 0.48 - 1.0);
       } else if (this.replayMode === 'puck_cam') {
         const dx = this.replaySmoothDir.x;
         const dz = this.replaySmoothDir.y;
         const backDist = 8.8;
-        const cx = THREE.MathUtils.clamp(px - dx * backDist, -28.8, 28.8);
-        const cz = THREE.MathUtils.clamp(pz - dz * backDist + 1.6, -13.2, 13.2);
+        let cx = THREE.MathUtils.clamp(px - dx * backDist, -28.6, 28.6);
+        let cz = THREE.MathUtils.clamp(pz - dz * backDist + 1.6, -12.8, 12.8);
+        // Clamp cleanly inside rounded 8.5m rink corners so camera never clips outside glass
+        const cX0 = 21.5;
+        const cZ0 = 5.5;
+        const maxR = 7.4;
+        if (Math.abs(cx) > cX0 && Math.abs(cz) > cZ0) {
+          const sx = Math.sign(cx);
+          const sz = Math.sign(cz);
+          const ox = cx - sx * cX0;
+          const oz = cz - sz * cZ0;
+          const od = Math.hypot(ox, oz);
+          if (od > maxR && od > 1e-4) {
+            cx = sx * cX0 + (ox / od) * maxR;
+            cz = sz * cZ0 + (oz / od) * maxR;
+          }
+        }
         this.desiredPos.set(cx, 3.35 + Math.max(0, py - RINK_DIMENSIONS.iceY) * 0.4, cz);
         this.desiredTarget.set(px + dx * 2.2, Math.max(0.55, py + 0.3), pz + dz * 2.2);
       } else if (this.replayMode === 'goal_cam') {
-        // Inside the net right beneath the crossbar looking straight out through the crease!
-        this.desiredPos.set(goalX + netSign * 0.96, RINK_DIMENSIONS.iceY + 1.08, THREE.MathUtils.clamp(-pz * 0.08, -0.45, 0.45));
+        // Inside the net mouth in front of the sloped spine bar looking straight out through the crease!
+        this.desiredPos.set(goalX + netSign * 0.6, RINK_DIMENSIONS.iceY + 1.0, THREE.MathUtils.clamp(-pz * 0.08, -0.45, 0.45));
         const lookX = THREE.MathUtils.clamp(px, goalX - netSign * 22, goalX - netSign * 1.2);
         this.desiredTarget.set(lookX, Math.max(0.45, py + 0.22), THREE.MathUtils.clamp(pz * 0.88, -11, 11));
       } else if (this.replayMode === 'overhead') {
@@ -233,10 +251,11 @@ export class CameraRig {
         this.desiredPos.set(fx, 25.5, fz + 2.6);
         this.desiredTarget.set(fx, 0.2, fz * 0.92);
       } else {
-        // corner_cam: low behind-the-glass corner camera looking across the slot & crease
-        const cornerX = netSign * 28.8;
-        const cornerZ = this.replayCornerSignZ * 13.4;
-        this.desiredPos.set(cornerX, 3.15, cornerZ);
+        // corner_cam: cleanly inside rounded corner glass looking across the slot & crease
+        const invSqrt2 = 0.7071;
+        const cornerX = netSign * (21.5 + invSqrt2 * 7.5);
+        const cornerZ = this.replayCornerSignZ * (5.5 + invSqrt2 * 7.5);
+        this.desiredPos.set(cornerX, 3.25, cornerZ);
         this.desiredTarget.set(
           THREE.MathUtils.lerp(px, goalX - netSign * 4.5, 0.28),
           Math.max(0.65, py + 0.32),
@@ -253,17 +272,17 @@ export class CameraRig {
         this.camera.position.lerp(this.desiredPos, alpha);
         this.controls.target.lerp(this.desiredTarget, alpha);
       }
-      this.camera.lookAt(this.controls.target);
+      this.applyShakeLookAt(delta);
       return;
     }
 
     if (this.matchMode === 'broadcast') {
-      // Elevated side broadcast cam from south bleachers looking north over rink, benches & aurora
+      // Elevated side broadcast cam clearing south floodlight halos while looking over rink, benches & aurora
       const fx = THREE.MathUtils.clamp(this.followFocus.x, -22, 22);
       const fz = THREE.MathUtils.clamp(this.followFocus.z, -10, 10);
-      const zoneZoom = Math.abs(fx) > 14 ? 2.4 : 0;
+      const zoneZoom = THREE.MathUtils.smoothstep(Math.abs(fx), 10, 20) * 2.4;
 
-      this.desiredPos.set(fx * 0.62, 18.8 - zoneZoom * 0.5, 29.8 + fz * 0.36 - zoneZoom);
+      this.desiredPos.set(fx * 0.62, 20.0 - zoneZoom * 0.35, 29.8 + fz * 0.36 - zoneZoom);
       this.desiredTarget.set(fx * 0.82, 0.85, fz * 0.45 - 1.2);
 
       const alpha = 1 - Math.exp(-delta * 5.2);
@@ -274,10 +293,12 @@ export class CameraRig {
     }
 
     if (this.matchMode === 'action') {
-      // Dynamic end-to-end camera behind the home attacking direction (+X)
+      // Dynamic end-to-end camera clamped clear of west village chalets/trees
       const fx = THREE.MathUtils.clamp(this.followFocus.x, -24, 24);
       const fz = THREE.MathUtils.clamp(this.followFocus.z, -10, 10);
-      this.desiredPos.set(fx - 22.5, 13.8, fz * 0.58);
+      const camX = Math.max(-36.5, fx - 22.5);
+      const liftForDeepZone = THREE.MathUtils.smoothstep(-fx, 8, 24) * 3.8;
+      this.desiredPos.set(camX, 13.8 + liftForDeepZone, fz * 0.58);
       this.desiredTarget.set(fx + 9.0, 0.9, fz * 0.48);
 
       const alpha = 1 - Math.exp(-delta * 5.0);

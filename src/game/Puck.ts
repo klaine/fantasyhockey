@@ -115,7 +115,7 @@ export class Puck {
       depthWrite: false,
     });
     this.shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-    this.shadowMesh.position.y = RINK_DIMENSIONS.iceY + 0.004;
+    this.shadowMesh.position.y = RINK_DIMENSIONS.iceY + 0.008;
     this.group.add(this.shadowMesh);
 
     // Dynamic 3D tapered volumetric ribbon trail (reads crisply on every GPU unlike 1px WebGL lines!)

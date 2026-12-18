@@ -101,7 +101,7 @@ const SKY_FRAGMENT = /* glsl */ `
     if (starVis > 0.005) {
       float starFade = smoothstep(0.02, 0.18, h) * starVis;
       float s1 = starLayer(dir, 145.0, 0.982, uTime);
-      float s2 = starLayer(dir, 265.0, 0.986, uTime * 1.25);
+      float s2 = starLayer(dir, 196.0, 0.985, uTime * 1.25);
       float s3 = starLayer(dir, 74.0, 0.990, uTime * 0.85);
 
       float temp = hash31(floor(dir * 145.0) + 9.2);

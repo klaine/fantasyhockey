@@ -491,7 +491,8 @@ export class GameController {
         sample.puckZ,
         sample.puckVx,
         sample.puckVz,
-        sample.focusNetSide
+        sample.focusNetSide,
+        delta
       );
     }
   }

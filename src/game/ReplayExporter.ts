@@ -57,6 +57,9 @@ function drawRoundedRect(
  * Draws the 3D WebGL canvas plus a crisp TV broadcast replay overlay onto the 1280x720 2D export canvas.
  */
 let cachedVignetteGrad: CanvasGradient | null = null;
+let cachedOverlaySig = '';
+let cachedPillW = 100;
+let cachedCardW = 280;
 
 function compositeBroadcastFrame(
   ctx: CanvasRenderingContext2D,
@@ -65,8 +68,7 @@ function compositeBroadcastFrame(
   speed: number,
   frameIdx: number
 ): void {
-  // 1. Draw the 3D WebGL scene cleanly to 1280x720
-  ctx.clearRect(0, 0, EXPORT_WIDTH, EXPORT_HEIGHT);
+  // 1. Draw the 3D WebGL scene cleanly to 1280x720 (opaque destination, no clearRect needed)
   ctx.drawImage(sourceCanvas, 0, 0, EXPORT_WIDTH, EXPORT_HEIGHT);
 
   // Subtle broadcast edge vignette (cached once per session)
@@ -94,13 +96,25 @@ function compositeBroadcastFrame(
   const titleText = rp.clipTitle.toUpperCase();
   const subText = rp.clipSubtitle;
 
-  ctx.font = '700 13px Inter, system-ui, sans-serif';
-  const pillW = ctx.measureText(`● REPLAY${speedText}`).width + 24;
-  ctx.font = '700 18px Cinzel, Georgia, serif';
-  const titleW = ctx.measureText(titleText).width;
-  ctx.font = '500 13px Inter, system-ui, sans-serif';
-  const subW = ctx.measureText(subText).width;
-  const cardW = Math.max(250, pillW + Math.max(titleW, subW) + 38);
+  const sbW = 356;
+  const sbH = 44;
+  const sbX = EXPORT_WIDTH - sbW - 24;
+  const sbY = 24;
+  const maxCardW = sbX - badgeX - 16;
+
+  const measureSig = `${speedText}|${titleText}|${subText}`;
+  if (measureSig !== cachedOverlaySig) {
+    cachedOverlaySig = measureSig;
+    ctx.font = '700 13px Inter, system-ui, sans-serif';
+    cachedPillW = ctx.measureText(`● REPLAY${speedText}`).width + 24;
+    ctx.font = '700 18px Cinzel, Georgia, serif';
+    const titleW = ctx.measureText(titleText).width;
+    ctx.font = '500 13px Inter, system-ui, sans-serif';
+    const subW = ctx.measureText(subText).width;
+    cachedCardW = Math.min(maxCardW, Math.max(250, cachedPillW + Math.max(titleW, subW) + 38));
+  }
+  const pillW = cachedPillW;
+  const cardW = cachedCardW;
   const cardH = 56;
 
   drawRoundedRect(ctx, badgeX, badgeY, cardW, cardH, 14);
@@ -130,13 +144,14 @@ function compositeBroadcastFrame(
   ctx.fillText(`REPLAY${speedText}`, badgeX + 34, badgeY + 28.5);
 
   const textX = badgeX + pillW + 24;
+  const textMaxW = Math.max(80, cardW - pillW - 36);
   ctx.fillStyle = rp.clipAccent || '#6ef7c8';
   ctx.font = '700 17px Cinzel, Georgia, serif';
-  ctx.fillText(titleText, textX, badgeY + 21);
+  ctx.fillText(titleText, textX, badgeY + 21, textMaxW);
 
   ctx.fillStyle = '#b6d0ee';
   ctx.font = '500 12.5px Inter, system-ui, sans-serif';
-  ctx.fillText(subText, textX, badgeY + 41);
+  ctx.fillText(subText, textX, badgeY + 41, textMaxW);
 
   // 3. Top-right Compact Scorebug
   const mins = Math.floor(Math.max(0, rp.recordedClockSec) / 60);
@@ -144,11 +159,6 @@ function compositeBroadcastFrame(
   const pNames = ['1ST', '2ND', '3RD', 'OT'];
   const pStr = pNames[Math.min(rp.recordedPeriod - 1, 3)] ?? 'OT';
   const clkStr = `${pStr}  ${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-
-  const sbW = 356;
-  const sbH = 44;
-  const sbX = EXPORT_WIDTH - sbW - 24;
-  const sbY = 24;
 
   drawRoundedRect(ctx, sbX, sbY, sbW, sbH, 12);
   ctx.fillStyle = 'rgba(7, 15, 32, 0.84)';
@@ -165,7 +175,7 @@ function compositeBroadcastFrame(
   ctx.fillStyle = '#eef6ff';
   ctx.font = '700 14px Inter, system-ui, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(snap.homeTeam.shortName, sbX + 24, sbY + 23);
+  ctx.fillText(snap.homeTeam.shortName, sbX + 24, sbY + 23, 72);
 
   ctx.fillStyle = '#ffe28f';
   ctx.font = '800 18px Inter, system-ui, sans-serif';
@@ -185,7 +195,7 @@ function compositeBroadcastFrame(
   ctx.fillStyle = '#eef6ff';
   ctx.font = '700 14px Inter, system-ui, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(snap.awayTeam.shortName, sbX + sbW - 24, sbY + 23);
+  ctx.fillText(snap.awayTeam.shortName, sbX + sbW - 24, sbY + 23, 72);
 
   drawRoundedRect(ctx, sbX + sbW - 18, sbY + 13, 6, 18, 3);
   ctx.fillStyle = snap.awayTeam.primaryColor;

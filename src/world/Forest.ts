@@ -150,7 +150,14 @@ export function applySpruceSnowAndWindShader(
         `#include <worldpos_vertex>
         #ifdef USE_INSTANCING
           vSpruceWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
-          vSpruceWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+          mat3 spInstN = mat3(instanceMatrix);
+          vec3 spInv = vec3(
+            1.0 / max(dot(spInstN[0], spInstN[0]), 1e-4),
+            1.0 / max(dot(spInstN[1], spInstN[1]), 1e-4),
+            1.0 / max(dot(spInstN[2], spInstN[2]), 1e-4)
+          );
+          mat3 spInvT = mat3(spInstN[0] * spInv.x, spInstN[1] * spInv.y, spInstN[2] * spInv.z);
+          vSpruceWorldNormal = normalize(mat3(modelMatrix) * spInvT * objectNormal);
         #else
           vSpruceWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
           vSpruceWorldNormal = normalize(mat3(modelMatrix) * objectNormal);

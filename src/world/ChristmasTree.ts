@@ -79,20 +79,17 @@ export function createChristmasTree(assets: AssetFactory): ChristmasTreeSystem {
   // 3. Spiral Glowing Fairy Lights draped organically around the drooping boughs
   const bulbCount = 180;
   const bulbGeo = new THREE.SphereGeometry(0.062, 7, 7);
-  const bulbMat = new THREE.MeshStandardMaterial({
+  const bulbMat = new THREE.MeshBasicMaterial({
     color: '#ffffff',
-    emissive: '#ffffff',
-    emissiveIntensity: 3.1,
-    roughness: 0.15,
   });
   const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, bulbCount);
 
   const bulbPalette = [
-    new THREE.Color('#ffd074'),
-    new THREE.Color('#ff9c4a'),
-    new THREE.Color('#fff2c4'),
-    new THREE.Color('#70f0d6'),
-    new THREE.Color('#ff6e72'),
+    new THREE.Color('#ffd074').multiplyScalar(2.4),
+    new THREE.Color('#ff9c4a').multiplyScalar(2.4),
+    new THREE.Color('#fff2c4').multiplyScalar(2.2),
+    new THREE.Color('#70f0d6').multiplyScalar(2.3),
+    new THREE.Color('#ff6e72').multiplyScalar(2.4),
   ];
   const dummy = new THREE.Object3D();
 

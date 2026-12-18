@@ -55,13 +55,17 @@ export class Engine {
       650
     );
 
-    // Use crisp 4x MSAA on real GPUs; disable MSAA only on software CPU rasterizers
+    // Auto-select Low on CPU software rasterizers, Medium on mobile/touch GPUs, High on desktop GPUs
+    const isMobileTouch =
+      window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+
+    // Avoid wasting VRAM/bandwidth with 4x MSAA on software or mobile GPUs
     const renderTarget = new THREE.WebGLRenderTarget(
       window.innerWidth,
       window.innerHeight,
       {
         type: THREE.HalfFloatType,
-        samples: this.diagnostics.isSoftware ? 0 : 4,
+        samples: this.diagnostics.isSoftware ? 0 : isMobileTouch ? 2 : 4,
       }
     );
 
@@ -81,9 +85,6 @@ export class Engine {
     const outputPass = new OutputPass();
     this.composer.addPass(outputPass);
 
-    // Auto-select Low on CPU software rasterizers, Medium on mobile/touch GPUs, High on desktop GPUs
-    const isMobileTouch =
-      window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
     this.setQuality(this.diagnostics.isSoftware ? 'low' : isMobileTouch ? 'medium' : 'high');
     this.resize();
   }
@@ -209,7 +210,7 @@ export class Engine {
     if (this.useComposer) {
       this.composer.setSize(width, height);
       const bloomScale = this.quality === 'medium' ? 0.5 : 1.0;
-      this.bloomPass.resolution.set(
+      this.bloomPass.setSize(
         Math.max(1, Math.floor(width * bloomScale)),
         Math.max(1, Math.floor(height * bloomScale))
       );
@@ -234,11 +235,13 @@ export class Engine {
 
     this.renderer.setSize(width, height, false);
     if (this.useComposer) {
+      const cfg = QUALITY_PRESETS[this.quality];
+      const pr = Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap);
       this.composer.setSize(width, height);
       const bloomScale = this.quality === 'medium' ? 0.5 : 1.0;
-      this.bloomPass.resolution.set(
-        Math.max(1, Math.floor(width * bloomScale)),
-        Math.max(1, Math.floor(height * bloomScale))
+      this.bloomPass.setSize(
+        Math.max(1, Math.floor(width * pr * bloomScale)),
+        Math.max(1, Math.floor(height * pr * bloomScale))
       );
     }
   }

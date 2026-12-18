@@ -276,20 +276,48 @@ function buildHockeyGoal(netTex: THREE.CanvasTexture): THREE.Group {
     depthWrite: false,
   });
 
-  const netPts: THREE.Vector2[] = [
-    new THREE.Vector2(0, -w / 2),
-    new THREE.Vector2(-depth * 0.72, -w * 0.46),
-    new THREE.Vector2(-depth, 0),
-    new THREE.Vector2(-depth * 0.72, w * 0.46),
-    new THREE.Vector2(0, w / 2),
+  // Build sloped net mesh following topFrame at the top and baseSkirt at the bottom
+  const backNetPos: number[] = [];
+  const backNetUv: number[] = [];
+  const backNetIdx: number[] = [];
+  const bottomPts: [number, number, number][] = [
+    [0, 0.04, -w / 2],
+    [-depth * 0.72, 0.04, -w * 0.46],
+    [-depth, 0.04, 0],
+    [-depth * 0.72, 0.04, w * 0.46],
+    [0, 0.04, w / 2],
   ];
-  const backNetGeo = buildExtrudedWallAlongPoints(netPts, 0.04, h - 0.06, false, false);
+  const topD = depth * 0.62;
+  const topPts: [number, number, number][] = [
+    [0, h - 0.06, -w / 2],
+    [-topD * 0.72, h - 0.06, -w * 0.46],
+    [-topD, h - 0.06, 0],
+    [-topD * 0.72, h - 0.06, w * 0.46],
+    [0, h - 0.06, w / 2],
+  ];
+  for (let i = 0; i < bottomPts.length; i++) {
+    const u = i / (bottomPts.length - 1);
+    backNetPos.push(...bottomPts[i], ...topPts[i]);
+    backNetUv.push(u * 2.5, 0, u * 2.5, 1.2);
+    if (i < bottomPts.length - 1) {
+      const b0 = i * 2;
+      const t0 = b0 + 1;
+      const b1 = b0 + 2;
+      const t1 = b0 + 3;
+      backNetIdx.push(b0, b1, t1, b0, t1, t0);
+    }
+  }
+  const backNetGeo = new THREE.BufferGeometry();
+  backNetGeo.setAttribute('position', new THREE.Float32BufferAttribute(backNetPos, 3));
+  backNetGeo.setAttribute('uv', new THREE.Float32BufferAttribute(backNetUv, 2));
+  backNetGeo.setIndex(backNetIdx);
+  backNetGeo.computeVertexNormals();
   const backNet = new THREE.Mesh(backNetGeo, netMat);
 
-  const roofNetGeo = new THREE.PlaneGeometry(depth * 0.75, w * 0.95);
+  const roofNetGeo = new THREE.PlaneGeometry(topD * 1.02, w * 0.95);
   roofNetGeo.rotateX(-Math.PI / 2);
   const roofNet = new THREE.Mesh(roofNetGeo, netMat);
-  roofNet.position.set(-depth * 0.38, h - 0.04, 0);
+  roofNet.position.set(-topD * 0.5, h - 0.05, 0);
 
   goal.add(leftPost, rightPost, crossbar, baseSkirt, topFrame, centerSpine, backNet, roofNet);
   return goal;
@@ -302,7 +330,6 @@ function buildHockeyStick(): THREE.Group {
 
   const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.032, 1.52, 0.02), woodMat);
   shaft.position.y = 0.76;
-  shaft.castShadow = true;
 
   const grip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.16, 0.024), tapeMat);
   grip.position.y = 1.44;
@@ -311,7 +338,6 @@ function buildHockeyStick(): THREE.Group {
   blade.position.set(0.12, 0.035, 0.012);
   blade.rotation.z = -0.14;
   blade.rotation.y = 0.12;
-  blade.castShadow = true;
 
   stick.add(shaft, grip, blade);
   return stick;
@@ -502,17 +528,17 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
   const topIceGeo = baseIceGeo.clone();
   const topIceMat = new THREE.MeshPhysicalMaterial({
     color: '#d8f0ff',
-    roughness: 0.34,
+    roughness: 0.9,
     roughnessMap: assets.textures.iceScratchRoughness,
     normalMap: assets.textures.iceScratchNormal,
     normalScale: new THREE.Vector2(0.45, 0.45),
     metalness: 0.02,
-    clearcoat: 0.42,
-    clearcoatRoughness: 0.28,
-    reflectivity: 0.48,
-    envMapIntensity: 0.48,
+    clearcoat: 0.34,
+    clearcoatRoughness: 0.34,
+    reflectivity: 0.42,
+    envMapIntensity: 0.42,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.22,
     depthWrite: false,
   });
   const topIceMesh = new THREE.Mesh(topIceGeo, topIceMat);
@@ -564,7 +590,7 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
   );
   const capHole = createRoundedRectShape(length - 0.04, width - 0.04, cornerRadius - 0.04);
   capShape.holes.push(capHole);
-  const capGeo = new THREE.ExtrudeGeometry(capShape, { depth: 0.08, bevelEnabled: false });
+  const capGeo = new THREE.ExtrudeGeometry(capShape, { depth: 0.08, bevelEnabled: false, curveSegments: 28 });
   capGeo.rotateX(-Math.PI / 2);
   const capMat = new THREE.MeshStandardMaterial({
     color: '#9c2832',

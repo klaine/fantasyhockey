@@ -20,9 +20,9 @@ export function createLightingSystem(): LightingSystem {
   const hemiLight = new THREE.HemisphereLight('#4775b8', '#15253d', 0.88);
   group.add(hemiLight);
 
-  // 2. Primary Directional Light (shifts smoothly from rose-gold Kaamos sun to silver-blue moonlight)
+  // 2. Primary Directional Light aligned with visible sky moon & PMREM specular key (0.36, 0.37, -0.86)
   const moonLight = new THREE.DirectionalLight('#a8ceff', 1.35);
-  moonLight.position.set(-48, 56, -54);
+  moonLight.position.set(36, 46, -82);
   moonLight.castShadow = true;
   moonLight.shadow.mapSize.set(2048, 2048);
   moonLight.shadow.camera.near = 10;

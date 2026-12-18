@@ -110,8 +110,8 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
     normalScale: new THREE.Vector2(0.38, 0.38),
     roughnessMap: assets.textures.snowRoughness,
     vertexColors: true,
-    roughness: 0.78,
-    metalness: 0.03,
+    roughness: 0.94,
+    metalness: 0.02,
   });
 
   // View-dependent crystalline snow sparkle glints as the camera orbits
@@ -140,18 +140,18 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
         }`
       )
       .replace(
-        '#include <dithering_fragment>',
+        '#include <fog_fragment>',
         `vec3 viewDirSnow = normalize(cameraPosition - vSnowWorldPos);
         float camDistSnow = length(cameraPosition - vSnowWorldPos);
-        float distFade = 1.0 - smoothstep(18.0, 72.0, camDistSnow);
+        float distFade = 1.0 - smoothstep(18.0, 68.0, camDistSnow);
         vec2 cell = floor(vSnowWorldPos.xz * 7.5);
         float h1 = snowHash21(cell);
         float h2 = snowHash21(cell + 19.3);
         vec3 facetNormal = normalize(vec3((h1 - 0.5) * 1.4, 1.0, (h2 - 0.5) * 1.4));
-        float align = max(dot(facetNormal, normalize(viewDirSnow + vec3(-0.35, 0.75, -0.35))), 0.0);
-        float sparkle = step(0.965, h1) * smoothstep(0.986, 0.9985, align) * distFade;
-        gl_FragColor.rgb += vec3(0.85, 0.95, 1.0) * sparkle * 0.9;
-        #include <dithering_fragment>`
+        float align = max(dot(facetNormal, normalize(viewDirSnow + vec3(0.36, 0.46, -0.82))), 0.0);
+        float sparkle = step(0.968, h1) * smoothstep(0.986, 0.9985, align) * distFade;
+        gl_FragColor.rgb += vec3(0.85, 0.95, 1.0) * sparkle * 0.72;
+        #include <fog_fragment>`
       );
   };
 
@@ -283,7 +283,14 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
         #ifdef USE_INSTANCING
-          vBoulderNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+          mat3 instN = mat3(instanceMatrix);
+          vec3 sInv = vec3(
+            1.0 / max(dot(instN[0], instN[0]), 1e-4),
+            1.0 / max(dot(instN[1], instN[1]), 1e-4),
+            1.0 / max(dot(instN[2], instN[2]), 1e-4)
+          );
+          mat3 invT = mat3(instN[0] * sInv.x, instN[1] * sInv.y, instN[2] * sInv.z);
+          vBoulderNormal = normalize(mat3(modelMatrix) * invT * objectNormal);
         #else
           vBoulderNormal = normalize(mat3(modelMatrix) * objectNormal);
         #endif`
