@@ -42,16 +42,16 @@ export function createLightingSystem(): LightingSystem {
   group.add(auroraLight);
 
   // 4. Three balanced warm stadium light pools spanning the full 60m regulation ice sheet
-  const rinkLightWest = new THREE.PointLight('#ffbe6b', 72, 44, 1.45);
-  rinkLightWest.position.set(-20.0, 9.2, 0);
+  const rinkLightWest = new THREE.PointLight('#ffbe6b', 56, 50, 1.45);
+  rinkLightWest.position.set(-20.0, 11.2, 0);
   group.add(rinkLightWest);
 
-  const rinkLightCenter = new THREE.PointLight('#ffc878', 78, 46, 1.45);
-  rinkLightCenter.position.set(0.0, 9.8, 0);
+  const rinkLightCenter = new THREE.PointLight('#ffc878', 60, 52, 1.45);
+  rinkLightCenter.position.set(0.0, 11.8, 0);
   group.add(rinkLightCenter);
 
-  const rinkLightEast = new THREE.PointLight('#ffbe6b', 72, 44, 1.45);
-  rinkLightEast.position.set(20.0, 9.2, 0);
+  const rinkLightEast = new THREE.PointLight('#ffbe6b', 56, 50, 1.45);
+  rinkLightEast.position.set(20.0, 11.2, 0);
   group.add(rinkLightEast);
 
   // 5. Giant Christmas Tree warm golden glow
@@ -130,9 +130,9 @@ export function createLightingSystem(): LightingSystem {
 
       // Warm village & rink stadium lights glow softly in dusk and shine brilliantly as night falls
       const lampScale = THREE.MathUtils.lerp(0.55, 1.0, THREE.MathUtils.smoothstep(nightFactor, 0.1, 0.75));
-      rinkLightWest.intensity = 72 * lampScale;
-      rinkLightCenter.intensity = 78 * lampScale;
-      rinkLightEast.intensity = 72 * lampScale;
+      rinkLightWest.intensity = 56 * lampScale;
+      rinkLightCenter.intensity = 60 * lampScale;
+      rinkLightEast.intensity = 56 * lampScale;
       treeLight.intensity = 46 * lampScale;
 
       // Subtle aurora pulsing tint on snow and ice (strongest in polar night)

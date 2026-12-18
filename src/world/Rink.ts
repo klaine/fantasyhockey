@@ -483,28 +483,30 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
 
   const baseIceMat = new THREE.MeshStandardMaterial({
     map: assets.textures.rinkLinesColor,
-    roughness: 0.42,
-    metalness: 0.08,
+    roughness: 0.62,
+    metalness: 0.02,
+    envMapIntensity: 0.42,
   });
   const baseIceMesh = new THREE.Mesh(baseIceGeo, baseIceMat);
   baseIceMesh.position.y = iceY - 0.04;
   baseIceMesh.receiveShadow = true;
   group.add(baseIceMesh);
 
-  // 2. Glossy Skate-Scratched Clearcoat Surface Ice Layer (with true normal map + HDR sky reflections)
+  // 2. Frosted Skate-Scratched Clearcoat Surface Ice Layer (balanced sheen without blinding glare)
   const topIceGeo = baseIceGeo.clone();
   const topIceMat = new THREE.MeshPhysicalMaterial({
     color: '#d8f0ff',
-    roughness: 0.18,
+    roughness: 0.34,
     roughnessMap: assets.textures.iceScratchRoughness,
     normalMap: assets.textures.iceScratchNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    metalness: 0.08,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.1,
-    reflectivity: 1.0,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    metalness: 0.02,
+    clearcoat: 0.42,
+    clearcoatRoughness: 0.28,
+    reflectivity: 0.48,
+    envMapIntensity: 0.48,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.28,
     depthWrite: false,
   });
   const topIceMesh = new THREE.Mesh(topIceGeo, topIceMat);
