@@ -167,6 +167,12 @@ export class GameController {
   private delayedOffsideSide: 'home' | 'away' | null = null;
   private ownerWasOffsideAtPickup = false;
 
+  // Brief one-timer shot-release buffer so slightly early releases execute on arrival
+  private oneTimerBuffer: Record<'home' | 'away', { timer: number; aimX: number; aimZ: number; mouseX: number; mouseZ: number; useMouse: boolean }> = {
+    home: { timer: 0, aimX: 0, aimZ: 0, mouseX: 0, mouseZ: 0, useMouse: false },
+    away: { timer: 0, aimX: 0, aimZ: 0, mouseX: 0, mouseZ: 0, useMouse: false },
+  };
+
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
   private readonly stickObstacles: StickObstacle[] = [];
@@ -579,6 +585,11 @@ export class GameController {
       !this.puckInAttackZone[skater.side] && isSkaterInAttackZone(skater.pos.x, skater.side);
     this.puck.owner = skater;
     this.puck.lastTouchSide = skater.side;
+    this.puck.lastCarrierId = skater.id;
+    // Clear puck flight magic modifiers whenever possession changes cleanly
+    this.puck.auroraCurveTimer = 0;
+    this.puck.auroraCurveSide = null;
+    this.puck.crackerBlast = false;
   }
 
   public triggerHomeCoachSpell(tier: 1 | 2 | 3): void {
@@ -738,7 +749,12 @@ export class GameController {
       for (const s of skaters) {
         if (s.inPenaltyBox) {
           s.pos.set(s.side === 'home' ? -0.9 : 0.9, RINK_DIMENSIONS.iceY, RINK_DIMENSIONS.width / 2 + 0.95);
+          s.vel.set(0, 0, 0);
           s.yaw = Math.PI;
+          s.knockdownTimer = 0;
+          s.stunTimer = 0;
+          s.windupCharge = 0;
+          s.syncTransform();
           continue;
         }
         let ox = 0;
@@ -1004,6 +1020,12 @@ export class GameController {
     }
 
     // 1. Update Controlled Player Inputs (P1 Home + optional P2 Away)
+    if (this.oneTimerBuffer.home.timer > 0) {
+      this.oneTimerBuffer.home.timer = Math.max(0, this.oneTimerBuffer.home.timer - delta);
+    }
+    if (this.oneTimerBuffer.away.timer > 0) {
+      this.oneTimerBuffer.away.timer = Math.max(0, this.oneTimerBuffer.away.timer - delta);
+    }
     const ctrl = this.controlledSkater;
     const ctrlHasPuck = this.puck.owner?.id === ctrl.id;
     this.applyHumanSkaterActions(ctrl, inputFrame, homeAura, this.homeSkaters);
@@ -1187,7 +1209,7 @@ export class GameController {
 
     // 5. Save puck position before step so goalies can intercept along the full swept shot trajectory!
     const puckFrameStart = this.tmpVec.copy(this.puck.pos);
-    const puckSlush = this.hazards.getPuckSlushDrag(this.puck.pos.x, this.puck.pos.z);
+    const puckSlush = this.hazards.getPuckSlushDrag(this.puck.pos.x, this.puck.pos.z, this.puck.lastTouchSide);
     const { bounce, goal } = this.puck.update(delta, homeAura.windForceX * 0.45, 0, puckSlush);
 
     // Enchanted puck live flight sparkles (Comet, Cracker, Ricochet Muck, Aurora Curve)
@@ -1213,6 +1235,9 @@ export class GameController {
     }
 
     if (bounce.hitBoard || bounce.hitPost) {
+      // Allow goalies to defend rebound chances immediately after a post/board deflection!
+      this.homeGoalie.shotPassThroughTimer = 0;
+      this.awayGoalie.shotPassThroughTimer = 0;
       if (this.puck.ricochetTimer > 0 && bounce.impactSpeed > 4.5) {
         this.sound.playSlimeSplat();
         this.hazards.spawnRingBurst(this.puck.pos.x, this.puck.pos.z, '#a6ff38', 2.6, 0.36);
@@ -1358,7 +1383,9 @@ export class GameController {
           }
           this.sound.playBodyCheck();
           this.cameraRig.addShake(0.3);
+          return true;
         }
+        return false;
       },
       {
         windForceX: homeAura.windForceX,
@@ -1482,8 +1509,16 @@ export class GameController {
         this.executePlayerTrick(ctrl, frame.moveX, frame.moveZ);
       }
     } else {
+      // Suppress defensive check-lunge when timing a one-timer on an incoming pass!
+      const incomingPassDist =
+        this.puck.passTargetId === ctrl.id
+          ? Math.hypot(this.puck.pos.x - ctrl.pos.x, this.puck.pos.z - ctrl.pos.z)
+          : Infinity;
+      const preparingOneTimer = incomingPassDist < 7.0 && this.puck.passTimer > 0;
+      const otBuf = this.oneTimerBuffer[ctrl.side];
+
       // Defense actions: Check / Poke / Sweep-Trip
-      if (frame.checkPressed) {
+      if (frame.checkPressed && !preparingOneTimer) {
         if (frame.usingMouseAim) {
           ctrl.yaw = Math.atan2(frame.aimX, frame.aimZ);
         }
@@ -1498,23 +1533,40 @@ export class GameController {
         if (frame.usingMouseAim) ctrl.yaw = Math.atan2(frame.aimX, frame.aimZ);
         ctrl.startPoke(false);
       }
-      // One-timer queue if a pass is flying toward controlled skater (must be reachable height!)
-      if (frame.shootReleased && this.puck.passTargetId === ctrl.id) {
-        const dist = Math.hypot(this.puck.pos.x - ctrl.pos.x, this.puck.pos.z - ctrl.pos.z);
-        if (dist < 2.25 && this.puck.pos.y < RINK_DIMENSIONS.iceY + 0.78) {
-          this.puck.passTargetId = null;
-          this.puck.passTimer = 0;
-          this.fireShot(
-            ctrl,
-            frame.aimX,
-            frame.aimZ,
-            true,
-            0.9,
-            aura,
-            frame.usingMouseAim ? { x: frame.mouseWorldX, z: frame.mouseWorldZ } : null
-          );
-          this.showBanner('ONE-TIMER BLAST!', `${ctrl.spec.name} rips it on arrival!`, '#ffd466', 1.2);
-        }
+
+      // Queue brief one-timer buffer on shoot release when pass is incoming
+      if (frame.shootReleased && this.puck.passTargetId === ctrl.id && incomingPassDist < 9.5) {
+        otBuf.timer = 0.18;
+        otBuf.aimX = frame.aimX;
+        otBuf.aimZ = frame.aimZ;
+        otBuf.mouseX = frame.mouseWorldX;
+        otBuf.mouseZ = frame.mouseWorldZ;
+        otBuf.useMouse = frame.usingMouseAim;
+      }
+
+      // One-timer execution if a pass is flying within reach (either fresh release or buffered!)
+      if (
+        (frame.shootReleased || otBuf.timer > 0) &&
+        this.puck.passTargetId === ctrl.id &&
+        incomingPassDist < 2.35 &&
+        this.puck.pos.y < RINK_DIMENSIONS.iceY + 0.82
+      ) {
+        const useBuf = !frame.shootReleased && otBuf.timer > 0;
+        otBuf.timer = 0;
+        this.puck.passTargetId = null;
+        this.puck.passTimer = 0;
+        this.fireShot(
+          ctrl,
+          useBuf ? otBuf.aimX : frame.aimX,
+          useBuf ? otBuf.aimZ : frame.aimZ,
+          true,
+          0.9,
+          aura,
+          (useBuf ? otBuf.useMouse : frame.usingMouseAim)
+            ? { x: useBuf ? otBuf.mouseX : frame.mouseWorldX, z: useBuf ? otBuf.mouseZ : frame.mouseWorldZ }
+            : null
+        );
+        this.showBanner('ONE-TIMER BLAST!', `${ctrl.spec.name} rips it on arrival!`, '#ffd466', 1.2);
       }
     }
   }
@@ -1535,6 +1587,7 @@ export class GameController {
     // Pick aim direction:
     // - If mouse cursor is active, aim precisely toward the mouse reticle (with smart corner assist when aiming near enemy net!)
     // - Otherwise, pick open corner opposite goalie or player keyboard Up/Down corner aim.
+    const inFrontOfTargetNet = (targetNetX - skater.pos.x) * attackDir > 0.3;
     let aimCornerZ = targetGoalie.pos.z >= 0 ? -0.68 : 0.68;
     let dirX = targetNetX - skater.pos.x;
     let dirZ = aimCornerZ - skater.pos.z;
@@ -1543,7 +1596,7 @@ export class GameController {
       const pointingAtEnemyZone = (mouseTarget.x - skater.pos.x) * attackDir > 0.5;
       const nearEnemyNet =
         Math.abs(mouseTarget.x - targetNetX) < 11.5 && Math.abs(mouseTarget.z) < 4.5;
-      if (pointingAtEnemyZone && nearEnemyNet) {
+      if (inFrontOfTargetNet && pointingAtEnemyZone && nearEnemyNet) {
         // Precision mouse corner snipe! Clamp slightly inside the ±0.915m posts so corner clicks score cleanly
         aimCornerZ = THREE.MathUtils.clamp(mouseTarget.z * 0.55, -0.76, 0.76);
         dirX = targetNetX - skater.pos.x;
@@ -1552,6 +1605,15 @@ export class GameController {
         // Free directional shot/clear directly toward the mouse cursor anywhere on the ice!
         dirX = mouseTarget.x - skater.pos.x;
         dirZ = mouseTarget.z - skater.pos.z;
+      }
+    } else if (!inFrontOfTargetNet) {
+      // Behind the goal line: center/clear toward free aim direction or slot instead of hitting the back netting
+      if (Math.hypot(aimX, aimZ) > 0.25) {
+        dirX = aimX * 16;
+        dirZ = aimZ * 16;
+      } else {
+        dirX = targetNetX - attackDir * 5.0 - skater.pos.x;
+        dirZ = -skater.pos.z;
       }
     } else {
       if (Math.abs(aimZ) > 0.25) {
@@ -1569,8 +1631,8 @@ export class GameController {
 
     const powerStat = skater.spec.stats.shotPower;
     let speed = isSlapShot
-      ? (22.0 + powerStat * 0.95 + charge * 7.5) * aura.shotPowerBonus
-      : (17.5 + powerStat * 0.78) * aura.shotPowerBonus;
+      ? (19.5 + powerStat * 0.85 + charge * 6.5) * aura.shotPowerBonus
+      : (16.5 + powerStat * 0.72) * aura.shotPowerBonus;
 
     // Keep elevation cleanly under the 1.22m crossbar so well-aimed shots bury top-shelf instead of sailing over!
     const distToNet = Math.hypot(targetNetX - skater.pos.x, aimCornerZ - skater.pos.z);
@@ -1610,8 +1672,8 @@ export class GameController {
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.9, skater.pos.z, '#b894ff', 16, 6.2);
       }
     }
-    if (this.puck.cometTimer > 0) {
-      speed *= 1.35;
+    if (this.puck.cometTimer > 0 && (!this.puck.cometSide || this.puck.cometSide === skater.side)) {
+      speed *= 1.3;
       this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffaa38', 3.6, 0.45);
       this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.5, skater.pos.z, '#ffba42', 14, 7.2);
     }
@@ -1735,18 +1797,19 @@ export class GameController {
   }
 
   private executePlayerTrick(skater: Skater, moveX: number, moveZ: number): void {
-    // Pick trick flavor from input relative to facing direction
-    const fwdX = Math.sin(skater.yaw);
-    const fwdZ = Math.cos(skater.yaw);
-    const rightX = -fwdZ;
-    const rightZ = fwdX;
+    // Pick trick flavor from input relative to velocity direction (avoids fast yaw snapping collapsing latDot!)
+    const speed = Math.hypot(skater.vel.x, skater.vel.z);
+    const refX = speed > 1.8 ? skater.vel.x / speed : Math.sin(skater.yaw);
+    const refZ = speed > 1.8 ? skater.vel.z / speed : Math.cos(skater.yaw);
+    const rightX = -refZ;
+    const rightZ = refX;
     const latDot = moveX * rightX + moveZ * rightZ;
-    const fwdDot = moveX * fwdX + moveZ * fwdZ;
+    const fwdDot = moveX * refX + moveZ * refZ;
 
     let type: TrickType = 'spin';
-    if (Math.abs(latDot) > 0.45) {
+    if (Math.abs(latDot) > 0.36) {
       type = latDot > 0 ? 'toedrag_right' : 'toedrag_left';
-    } else if (fwdDot > 0.65) {
+    } else if (fwdDot > 0.72) {
       type = 'airflip';
     }
 
@@ -1882,7 +1945,7 @@ export class GameController {
       case 'lasso_puck_snatch': {
         this.sound.playLassoWhip();
         const dPuck = Math.hypot(this.puck.pos.x - skater.pos.x, this.puck.pos.z - skater.pos.z);
-        if (dPuck < 7.6 && this.puck.owner?.id !== skater.id) {
+        if (dPuck < 7.6 && this.puck.pos.y < RINK_DIMENSIONS.iceY + 1.4 && this.puck.owner?.id !== skater.id) {
           this.hazards.spawnTether(skater.pos, this.puck.pos, '#f2bd3d', 0.46, 0.08, true);
           this.hazards.spawnRingBurst(this.puck.pos.x, this.puck.pos.z, '#f2bd3d', 2.8, 0.4);
           this.hazards.spawnSparks(this.puck.pos.x, RINK_DIMENSIONS.iceY + 0.35, this.puck.pos.z, '#ffe478', 16, 6.2);
@@ -1946,8 +2009,35 @@ export class GameController {
           resolveRinkBounds(skater.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius, 0, false);
           resolveSkaterGoalCageCollision(skater.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius);
         }
-        // Never land inside another skater or goalie after blinking!
-        this.resolveCombatAndCollisions([...this.homeSkaters, ...this.awaySkaters], false);
+        // Lightweight local separation so blinking skater never lands inside another skater/goalie without mid-loop global solve
+        const blinkR = this.getSkaterBodyRadius(skater);
+        for (const other of [...this.homeSkaters, ...this.awaySkaters]) {
+          if (other.id === skater.id || other.inPenaltyBox) continue;
+          const minSep = blinkR + this.getSkaterBodyRadius(other) + 0.08;
+          const bx = skater.pos.x - other.pos.x;
+          const bz = skater.pos.z - other.pos.z;
+          const bd = Math.hypot(bx, bz);
+          if (bd < minSep) {
+            const nx = bd > 1e-4 ? bx / bd : fx;
+            const nz = bd > 1e-4 ? bz / bd : fz;
+            skater.pos.x = other.pos.x + nx * minSep;
+            skater.pos.z = other.pos.z + nz * minSep;
+          }
+        }
+        for (const g of [this.homeGoalie, this.awayGoalie]) {
+          const minSep = blinkR + MATCH_CONFIG.goalieRadius + 0.1;
+          const bx = skater.pos.x - g.pos.x;
+          const bz = skater.pos.z - g.pos.z;
+          const bd = Math.hypot(bx, bz);
+          if (bd < minSep) {
+            const nx = bd > 1e-4 ? bx / bd : g.forwardDirX;
+            const nz = bd > 1e-4 ? bz / bd : 0;
+            skater.pos.x = g.pos.x + nx * minSep;
+            skater.pos.z = g.pos.z + nz * minSep;
+          }
+        }
+        resolveRinkBounds(skater.pos, this.tmpVec2, blinkR, 0, false);
+        resolveSkaterGoalCageCollision(skater.pos, this.tmpVec2, blinkR);
         skater.knockdownImmuneTimer = Math.max(skater.knockdownImmuneTimer, 0.5);
         skater.unTrippableTimer = Math.max(skater.unTrippableTimer, 0.5);
         skater.vel.x = fx * Math.max(Math.hypot(skater.vel.x, skater.vel.z), skater.maxSpeed * 1.15);
@@ -2060,7 +2150,7 @@ export class GameController {
       case 'slime_lash_steal': {
         this.sound.playSlimeSplat();
         const dPuck = Math.hypot(this.puck.pos.x - skater.pos.x, this.puck.pos.z - skater.pos.z);
-        if (dPuck < 7.0 && this.puck.owner?.id !== skater.id) {
+        if (dPuck < 7.0 && this.puck.pos.y < RINK_DIMENSIONS.iceY + 1.4 && this.puck.owner?.id !== skater.id) {
           this.hazards.spawnTether(skater.pos, this.puck.pos, '#a6ff38', 0.46, 0.095, true);
           this.hazards.spawnRingBurst(this.puck.pos.x, this.puck.pos.z, '#a6ff38', 2.8, 0.42);
           this.hazards.spawnSparks(this.puck.pos.x, RINK_DIMENSIONS.iceY + 0.35, this.puck.pos.z, '#b8ff42', 16, 6.2);
@@ -2183,6 +2273,7 @@ export class GameController {
         this.sound.playJingleChime();
         this.hazards.spawnSleighFlyby(side);
         this.puck.cometTimer = 9.5;
+        this.puck.cometSide = side;
         this.hazards.spawnFireworkBurst(this.puck.pos.x, RINK_DIMENSIONS.iceY + 0.5, this.puck.pos.z, '#ffba42');
         break;
 
@@ -2432,6 +2523,7 @@ export class GameController {
   }
 
   private evaluateBodyCheck(attacker: Skater, victim: Skater, nx: number, nz: number): void {
+    if (!attacker.canAct) return;
     const isStag = attacker.isStagRushing;
     const isBoulder = attacker.isBoulderRolling;
     const isChecking = attacker.checkLungeTimer > 0 || isStag || isBoulder;
@@ -2501,7 +2593,9 @@ export class GameController {
           Math.abs(victim.pos.z) > halfW - 1.8 ||
           distToCornerBoard < 1.8;
         if (nearBoards && atkPower * skillMult > defResist * 1.4) {
-          const inStink = this.hazards.isPointInStinkCloud(victim.pos.x, victim.pos.z);
+          const inStink =
+            this.hazards.isPointInStinkCloud(victim.pos.x, victim.pos.z) ||
+            this.hazards.isPointInStinkCloud(this.referee.pos.x, this.referee.pos.z);
           const foul = this.referee.evaluateFoul(
             attacker.side,
             attacker.id,
@@ -2526,7 +2620,7 @@ export class GameController {
   }
 
   private evaluateStickAction(poker: Skater, target: Skater, dist: number): void {
-    if (poker.pokeTimer <= 0 && poker.sweepTripTimer <= 0) return;
+    if (!poker.canAct || (poker.pokeTimer <= 0 && poker.sweepTripTimer <= 0)) return;
     if (target.knockdownTimer > 0) return;
 
     // Must be generally facing target
@@ -2561,7 +2655,9 @@ export class GameController {
         if (this.puck.owner?.id === target.id) {
           this.puck.releaseWithImpulse(fx * 5, 1.2, fz * 5, poker.side, poker.id, 0.32);
         }
-        const inStink = this.hazards.isPointInStinkCloud(target.pos.x, target.pos.z);
+        const inStink =
+          this.hazards.isPointInStinkCloud(target.pos.x, target.pos.z) ||
+          this.hazards.isPointInStinkCloud(this.referee.pos.x, this.referee.pos.z);
         const foul = this.referee.evaluateFoul(
           poker.side,
           poker.id,
@@ -2845,7 +2941,9 @@ export class GameController {
     const scoringTeam = scoringSide === 'home' ? this.homeTeam : this.awayTeam;
     const scorers = scoringSide === 'home' ? this.homeSkaters : this.awaySkaters;
     const shooter =
-      scorers.find((s) => s.id === this.puck.lastShooterId) ?? scorers[0];
+      scorers.find((s) => s.id === this.puck.lastShooterId) ??
+      scorers.find((s) => s.id === this.puck.lastCarrierId) ??
+      scorers[0];
 
     this.replay.notifyGoalScored({
       scoringSide,
@@ -2862,17 +2960,26 @@ export class GameController {
 
     for (const s of scorers) s.triggerCelebration(3.2);
 
-    // Classic hockey rule: a power-play goal releases the conceding team's earliest penalized skater!
+    // Classic hockey rule: only a POWER-PLAY goal (scoring team has more skaters) releases conceding team's earliest penalty!
     const concedingSkaters = scoringSide === 'home' ? this.awaySkaters : this.homeSkaters;
-    let earliestPen: Skater | null = null;
-    for (const cs of concedingSkaters) {
-      if (cs.inPenaltyBox && (!earliestPen || cs.penaltyTimer < earliestPen.penaltyTimer)) {
-        earliestPen = cs;
+    const scoringActive = scorers.filter((s) => !s.inPenaltyBox).length;
+    const concedingActive = concedingSkaters.filter((s) => !s.inPenaltyBox).length;
+    if (scoringActive > concedingActive) {
+      let earliestPen: Skater | null = null;
+      for (const cs of concedingSkaters) {
+        if (cs.inPenaltyBox && (!earliestPen || cs.penaltyTimer < earliestPen.penaltyTimer)) {
+          earliestPen = cs;
+        }
       }
-    }
-    if (earliestPen) {
-      earliestPen.inPenaltyBox = false;
-      earliestPen.penaltyTimer = 0;
+      if (earliestPen) {
+        earliestPen.inPenaltyBox = false;
+        earliestPen.penaltyTimer = 0;
+        earliestPen.resetAt(
+          earliestPen.side === 'home' ? -1.5 : 1.5,
+          RINK_DIMENSIONS.width / 2 - 1.2,
+          Math.PI
+        );
+      }
     }
 
     this.rink.triggerGoalLight(netSide, 3.6);

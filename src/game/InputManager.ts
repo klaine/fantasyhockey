@@ -441,10 +441,10 @@ export class InputManager {
       passReleased = true;
       wasSaucerPass = this.passHoldTime >= MATCH_CONFIG.saucerThresholdSec;
       passCharge = computePassCharge(this.passHoldTime);
-      // Preserve press-time forward aim if the skater glided past a stationary cursor while passing/charging
+      // Preserve press-time forward aim if the skater glided past a stationary cursor while passing/charging (mouse-aim only)
       const mouseMoved =
         Math.hypot(this.mouseWorldX - this.passSnapMouseX, this.mouseWorldZ - this.passSnapMouseZ) > 0.75;
-      if (!mouseMoved && Math.hypot(this.passSnapAimX, this.passSnapAimZ) > 0.25) {
+      if (this.passSnapUsingMouse && !mouseMoved && Math.hypot(this.passSnapAimX, this.passSnapAimZ) > 0.25) {
         const dotSnap = aimX * this.passSnapAimX + aimZ * this.passSnapAimZ;
         if (dotSnap < 0.2 || Math.hypot(aimX, aimZ) < 0.25) {
           outAimX = this.passSnapAimX;
@@ -648,11 +648,9 @@ export class RemotePlayerInput {
       passReleased = true;
       wasSaucerPass = this.passHoldTime >= MATCH_CONFIG.saucerThresholdSec;
       passCharge = computePassCharge(this.passHoldTime);
-      if (this.passHoldTime < 0.28 && Math.hypot(this.passSnapAimX, this.passSnapAimZ) > 0.25) {
-        if (Math.hypot(aimX, aimZ) < 0.25) {
-          outAimX = this.passSnapAimX;
-          outAimZ = this.passSnapAimZ;
-        }
+      if (Math.hypot(this.passSnapAimX, this.passSnapAimZ) > 0.25 && Math.hypot(aimX, aimZ) < 0.25) {
+        outAimX = this.passSnapAimX;
+        outAimZ = this.passSnapAimZ;
       }
       this.passHoldTime = 0;
     }

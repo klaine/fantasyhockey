@@ -390,6 +390,8 @@ export class HazardsAndVFX {
   private readonly bellGeo = new THREE.SphereGeometry(0.17, 8, 8);
   private readonly sharedGeoSet: Set<THREE.BufferGeometry>;
   private readonly sparkMatCache = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly sparkMatSet = new Set<THREE.Material>();
+  private readonly reindeerHitCooldown = new Map<string, number>();
   private readonly tmpIceSample: IceModifierSample = {
     speedMult: 1.0,
     gripMult: 1.0,
@@ -521,7 +523,7 @@ export class HazardsAndVFX {
       for (const mat of mats) {
         if (!mat) continue;
         // Skip cached shared spark materials
-        if (mat instanceof THREE.MeshBasicMaterial && this.sparkMatCache.get('#' + mat.color.getHexString()) === mat) {
+        if (this.sparkMatSet.has(mat)) {
           continue;
         }
         mat.dispose();
@@ -889,8 +891,12 @@ export class HazardsAndVFX {
 
   public spawnReindeerStampede(ownerSide: 'home' | 'away'): void {
     this.recordEmit({ kind: 'reindeer', ownerSide });
-    for (const r of this.reindeer) this.group.remove(r.mesh);
+    for (const r of this.reindeer) {
+      this.group.remove(r.mesh);
+      this.disposeObjectTree(r.mesh);
+    }
     this.reindeer.length = 0;
+    this.reindeerHitCooldown.clear();
     this.reindeerOwnerSide = ownerSide;
     this.reindeerTimer = 6.2;
 
@@ -937,7 +943,10 @@ export class HazardsAndVFX {
 
   public spawnDecoyPuck(x: number, z: number, vx: number, vz: number): void {
     this.recordEmit({ kind: 'decoy_puck', x, z, vx, vz });
-    if (this.decoy) this.group.remove(this.decoy.group);
+    if (this.decoy) {
+      this.group.remove(this.decoy.group);
+      this.disposeObjectTree(this.decoy.group);
+    }
     const g = new THREE.Group();
     const mesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.14, 0.14, 0.055, 14),
@@ -1289,10 +1298,12 @@ export class HazardsAndVFX {
   ): void {
     this.recordEmit({ kind: 'sparks', x, y, z, color, count, speed, gravity });
     if (this.sparks.length > 220) return;
-    let mat = this.sparkMatCache.get(color);
+    const key = color.toLowerCase();
+    let mat = this.sparkMatCache.get(key);
     if (!mat) {
       mat = new THREE.MeshBasicMaterial({ color });
-      this.sparkMatCache.set(color, mat);
+      this.sparkMatCache.set(key, mat);
+      this.sparkMatSet.add(mat);
     }
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
@@ -1357,9 +1368,13 @@ export class HazardsAndVFX {
     return out;
   }
 
-  public getPuckSlushDrag(x: number, z: number): number {
+  public getPuckSlushDrag(x: number, z: number, lastTouchSide: 'home' | 'away' | null = null): number {
     for (const p of this.patches) {
-      if ((p.kind === 'molasses' || p.kind === 'snot_slush') && Math.hypot(x - p.x, z - p.z) <= p.radius) {
+      if (
+        (p.kind === 'molasses' || p.kind === 'snot_slush') &&
+        Math.hypot(x - p.x, z - p.z) <= p.radius
+      ) {
+        if (lastTouchSide && p.ownerSide === lastTouchSide) return 1.12;
         return 2.75;
       }
     }
@@ -1394,6 +1409,7 @@ export class HazardsAndVFX {
         }
         if (bestIdx >= 0) {
           this.group.remove(this.gifts[bestIdx].mesh);
+          this.disposeObjectTree(this.gifts[bestIdx].mesh);
           this.gifts.splice(bestIdx, 1);
         }
         if (ev.isFriendly) {
@@ -1459,7 +1475,7 @@ export class HazardsAndVFX {
     elapsed: number,
     allSkaters: Skater[],
     onGiftTrigger: (skater: Skater, isFriendly: boolean) => void,
-    onReindeerHit: (skater: Skater) => void,
+    onReindeerHit: (skater: Skater) => boolean | void,
     coachCtx?: ActiveCoachVfxContext
   ): void {
     const prevSup = this.suppressRecording;
@@ -1593,8 +1609,14 @@ export class HazardsAndVFX {
           if (s.inPenaltyBox || s.knockdownTimer > 0) continue;
           if (Math.hypot(s.pos.x - r.x, s.pos.z - r.z) < 1.4) {
             if (s.side !== this.reindeerOwnerSide) {
-              onReindeerHit(s);
-              this.spawnRingBurst(s.pos.x, s.pos.z, '#64ffd6', 3.4, 0.45);
+              if (s.knockdownImmuneTimer > 0) continue;
+              const cd = this.reindeerHitCooldown.get(s.id) ?? 0;
+              if (elapsed < cd) continue;
+              const hitApplied = onReindeerHit(s);
+              if (hitApplied !== false) {
+                this.reindeerHitCooldown.set(s.id, elapsed + 0.65);
+                this.spawnRingBurst(s.pos.x, s.pos.z, '#64ffd6', 3.4, 0.45);
+              }
             } else {
               s.speedBuffTimer = Math.max(s.speedBuffTimer, 1.5);
             }

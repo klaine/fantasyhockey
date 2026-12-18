@@ -424,6 +424,7 @@ export class Skater implements PuckOwnerRef {
     this.trickType = 'none';
     this.slipSpinTimer = 0;
     this.slipSpinImmunity = 0;
+    this.slowDebuffTimer = 0;
     this.owlLeapTimer = 0;
     this.shockCheckTimer = 0;
     this.shockCheckReady = false;
@@ -510,6 +511,9 @@ export class Skater implements PuckOwnerRef {
     this.vel.x = impulseX;
     this.vel.z = impulseZ;
     this.windupCharge = 0;
+    this.checkLungeTimer = 0;
+    this.pokeTimer = 0;
+    this.sweepTripTimer = 0;
     this.trickTimer = 0;
     this.trickType = 'none';
     this.slipSpinTimer = 0;
@@ -522,6 +526,9 @@ export class Skater implements PuckOwnerRef {
     this.knockdownTimer = Math.max(this.knockdownTimer, duration);
     this.vel.multiplyScalar(0.75);
     this.windupCharge = 0;
+    this.checkLungeTimer = 0;
+    this.pokeTimer = 0;
+    this.sweepTripTimer = 0;
     this.trickTimer = 0;
     this.slipSpinTimer = 0;
     this.owlLeapTimer = 0;
@@ -539,6 +546,7 @@ export class Skater implements PuckOwnerRef {
       );
       this.tmpVec.set(0, 0, 0);
       resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
+      resolveSkaterGoalCageCollision(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.02);
       return out;
     }
 
@@ -551,6 +559,7 @@ export class Skater implements PuckOwnerRef {
       );
       this.tmpVec.set(0, 0, 0);
       resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
+      resolveSkaterGoalCageCollision(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.02);
       return out;
     }
 
@@ -575,6 +584,7 @@ export class Skater implements PuckOwnerRef {
       );
       this.tmpVec.set(0, 0, 0);
       resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
+      resolveSkaterGoalCageCollision(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.02);
       return out;
     }
 
@@ -586,6 +596,7 @@ export class Skater implements PuckOwnerRef {
       out.y = RINK_DIMENSIONS.iceY + 0.025;
       this.tmpVec.set(0, 0, 0);
       resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
+      resolveSkaterGoalCageCollision(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.02);
       return out;
     }
 
@@ -599,6 +610,7 @@ export class Skater implements PuckOwnerRef {
     );
     this.tmpVec.set(0, 0, 0);
     resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
+    resolveSkaterGoalCageCollision(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.02);
     return out;
   }
 
@@ -705,15 +717,19 @@ export class Skater implements PuckOwnerRef {
     const effSurfaceSpeed = isAirborneOwl ? Math.max(1.0, surface.speedMult) : surface.speedMult;
     const effSurfaceGrip = isAirborneOwl ? 1.0 : surface.gripMult;
 
-    let topSpeed =
-      this.maxSpeed *
+    const boostMult = Math.min(
+      1.82,
       teamSpeedBonus *
+        (isSprinting ? 1.24 : 1.0) *
+        (this.speedBuffTimer > 0 ? 1.22 : 1.0) *
+        (activeWarp ? 1.32 : 1.0) *
+        (isRibbonSpin ? 1.15 : 1.0) *
+        (isAirborneOwl ? 1.28 : 1.0)
+    );
+    const topSpeed =
+      this.maxSpeed *
+      boostMult *
       effSurfaceSpeed *
-      (isSprinting ? 1.24 : 1.0) *
-      (this.speedBuffTimer > 0 ? 1.22 : 1.0) *
-      (activeWarp ? 1.32 : 1.0) *
-      (isRibbonSpin ? 1.15 : 1.0) *
-      (isAirborneOwl ? 1.28 : 1.0) *
       (this.slowDebuffTimer > 0 && !isAirborneOwl ? 0.64 : 1.0) *
       (hasPuck ? 0.94 : 1.0) *
       (this.windupCharge > 0.05 ? 0.68 : 1.0);
@@ -772,7 +788,7 @@ export class Skater implements PuckOwnerRef {
       } else {
         const grip = this.slipSpinTimer > 0 ? 0.2 : effSurfaceGrip;
         const brakeBoost = hardBrake ? 1.48 : 1.0;
-        const rate = (this.accelRate / Math.max(topSpeed, 1)) * 1.45 * grip * brakeBoost;
+        const rate = (this.accelRate / Math.max(this.maxSpeed, 1)) * 1.45 * grip * brakeBoost;
         const steerFactor = 1 - Math.exp(-delta * rate);
         this.vel.x += (targetVx - this.vel.x) * steerFactor;
         this.vel.z += (targetVz - this.vel.z) * steerFactor;

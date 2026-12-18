@@ -79,6 +79,7 @@ export class TouchControls {
 
   public setVisible(visible: boolean): void {
     const show = this.active && visible;
+    if (show === this.enabled) return;
     this.enabled = show;
     this.el.classList.toggle('hidden', !show);
     if (!show) {

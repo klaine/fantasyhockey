@@ -70,6 +70,10 @@ export class MatchHUD {
   private draggingTrimHandle: 'in' | 'out' | null = null;
   private replayExportAbort: AbortController | null = null;
   private lastReplayClipsSig = '';
+  private lastReplayMetaSig = '';
+  private lastReplayTimeSig = '';
+  private lastReplayTrimSig = '';
+  private lastReplayControlsSig = '';
   private lastReplayDuration = 0;
   private lastReplayPlayhead = 0;
 
@@ -1536,62 +1540,76 @@ export class MatchHUD {
     this.lastReplayDuration = Math.max(0.05, rp.durationSec);
     this.lastReplayPlayhead = rp.playheadSec;
 
-    this.rpTitleEl.textContent = rp.clipTitle;
-    this.rpTitleEl.style.color = rp.clipAccent;
-    this.rpSubEl.textContent = rp.clipSubtitle;
-
     const rMins = Math.floor(Math.max(0, rp.recordedClockSec) / 60);
     const rSecs = Math.floor(Math.max(0, rp.recordedClockSec) % 60);
-    const pNames = ['1ST', '2ND', '3RD'];
-    const rPer =
-      rp.recordedPeriod <= 3
-        ? (pNames[rp.recordedPeriod - 1] ?? 'FINAL')
-        : rp.recordedPeriod === 4
-          ? 'OT'
-          : `${rp.recordedPeriod - 3}OT`;
-    this.rpScoreEl.textContent = `${snap.homeTeam.shortName} ${rp.recordedHomeScore} – ${rp.recordedAwayScore} ${snap.awayTeam.shortName} · ${rPer} ${String(rMins).padStart(2, '0')}:${String(rSecs).padStart(2, '0')}`;
-
-    this.rpTimeCurEl.textContent = this.formatReplayTime(rp.playheadSec);
-    this.rpTimeDurEl.textContent = this.formatReplayTime(rp.durationSec);
-
-    if (!this.isScrubbingReplay) {
-      const frac = Math.max(0, Math.min(1, rp.playheadSec / this.lastReplayDuration));
-      this.rpScrubberEl.value = String(Math.round(frac * 1000));
+    const metaSig = `${rp.clipTitle}|${rp.clipAccent}|${rp.clipSubtitle}|${rp.recordedHomeScore}|${rp.recordedAwayScore}|${rp.recordedPeriod}|${rMins}:${rSecs}`;
+    if (metaSig !== this.lastReplayMetaSig) {
+      this.lastReplayMetaSig = metaSig;
+      this.rpTitleEl.textContent = rp.clipTitle;
+      this.rpTitleEl.style.color = rp.clipAccent;
+      this.rpSubEl.textContent = rp.clipSubtitle;
+      const pNames = ['1ST', '2ND', '3RD'];
+      const rPer =
+        rp.recordedPeriod <= 3
+          ? (pNames[rp.recordedPeriod - 1] ?? 'FINAL')
+          : rp.recordedPeriod === 4
+            ? 'OT'
+            : `${rp.recordedPeriod - 3}OT`;
+      this.rpScoreEl.textContent = `${snap.homeTeam.shortName} ${rp.recordedHomeScore} – ${rp.recordedAwayScore} ${snap.awayTeam.shortName} · ${rPer} ${String(rMins).padStart(2, '0')}:${String(rSecs).padStart(2, '0')}`;
     }
 
-    // Update draggable trim markers & active trim highlight window
-    const inPct = Math.max(0, Math.min(100, (rp.trimStartSec / this.lastReplayDuration) * 100));
-    const outPct = Math.max(inPct, Math.min(100, (rp.trimEndSec / this.lastReplayDuration) * 100));
-    this.rpTrimDimLeftEl.style.width = `${inPct}%`;
-    this.rpTrimDimRightEl.style.width = `${100 - outPct}%`;
-    this.rpTrimWindowEl.style.left = `${inPct}%`;
-    this.rpTrimWindowEl.style.width = `${Math.max(0.5, outPct - inPct)}%`;
-    this.rpTrimInEl.style.left = `${inPct}%`;
-    this.rpTrimOutEl.style.left = `${outPct}%`;
-
-    const spanSec = Math.max(0.1, rp.trimEndSec - rp.trimStartSec);
-    const outVideoSec = spanSec / Math.max(0.25, rp.speed);
-    const speedNote = rp.speed !== 1 ? ` → ${outVideoSec.toFixed(1)}s @ ${rp.speed}×` : '';
-    this.rpTrimSummaryEl.textContent = `${this.formatReplayTime(rp.trimStartSec)} – ${this.formatReplayTime(rp.trimEndSec)} (${spanSec.toFixed(1)}s${speedNote})`;
-    this.rpExportBtn.classList.toggle('hidden', this.replayExportHooks === null);
-
-    if (rp.goalMarkerSec !== null && rp.durationSec > 0.05) {
-      const pct = Math.max(0, Math.min(100, (rp.goalMarkerSec / rp.durationSec) * 100));
-      this.rpGoalMarkerEl.style.left = `${pct}%`;
-      this.rpGoalMarkerEl.classList.remove('hidden');
-    } else {
-      this.rpGoalMarkerEl.classList.add('hidden');
+    const curText = this.formatReplayTime(rp.playheadSec);
+    const durText = this.formatReplayTime(rp.durationSec);
+    const fracVal = Math.round(Math.max(0, Math.min(1, rp.playheadSec / this.lastReplayDuration)) * 1000);
+    const timeSig = `${curText}|${durText}|${fracVal}|${this.isScrubbingReplay ? 1 : 0}`;
+    if (timeSig !== this.lastReplayTimeSig) {
+      this.lastReplayTimeSig = timeSig;
+      this.rpTimeCurEl.textContent = curText;
+      this.rpTimeDurEl.textContent = durText;
+      if (!this.isScrubbingReplay) {
+        this.rpScrubberEl.value = String(fracVal);
+      }
     }
 
-    this.rpPlayBtn.textContent = rp.playing ? '⏸ Pause' : '▶ Play';
+    // Update draggable trim markers & active trim highlight window only when changed
+    const trimSig = `${rp.trimStartSec.toFixed(2)}|${rp.trimEndSec.toFixed(2)}|${this.lastReplayDuration.toFixed(2)}|${rp.speed}|${rp.goalMarkerSec?.toFixed(2) ?? 'n'}|${this.replayExportHooks ? 1 : 0}`;
+    if (trimSig !== this.lastReplayTrimSig) {
+      this.lastReplayTrimSig = trimSig;
+      const inPct = Math.max(0, Math.min(100, (rp.trimStartSec / this.lastReplayDuration) * 100));
+      const outPct = Math.max(inPct, Math.min(100, (rp.trimEndSec / this.lastReplayDuration) * 100));
+      this.rpTrimDimLeftEl.style.width = `${inPct}%`;
+      this.rpTrimDimRightEl.style.width = `${100 - outPct}%`;
+      this.rpTrimWindowEl.style.left = `${inPct}%`;
+      this.rpTrimWindowEl.style.width = `${Math.max(0.5, outPct - inPct)}%`;
+      this.rpTrimInEl.style.left = `${inPct}%`;
+      this.rpTrimOutEl.style.left = `${outPct}%`;
 
-    for (const btn of this.rpCamBtns) {
-      btn.classList.toggle('active', btn.dataset.rcam === rp.cameraMode);
+      const spanSec = Math.max(0.1, rp.trimEndSec - rp.trimStartSec);
+      const outVideoSec = spanSec / Math.max(0.25, rp.speed);
+      const speedNote = rp.speed !== 1 ? ` → ${outVideoSec.toFixed(1)}s @ ${rp.speed}×` : '';
+      this.rpTrimSummaryEl.textContent = `${this.formatReplayTime(rp.trimStartSec)} – ${this.formatReplayTime(rp.trimEndSec)} (${spanSec.toFixed(1)}s${speedNote})`;
+      this.rpExportBtn.classList.toggle('hidden', this.replayExportHooks === null);
+
+      if (rp.goalMarkerSec !== null && rp.durationSec > 0.05) {
+        const pct = Math.max(0, Math.min(100, (rp.goalMarkerSec / rp.durationSec) * 100));
+        this.rpGoalMarkerEl.style.left = `${pct}%`;
+        this.rpGoalMarkerEl.classList.remove('hidden');
+      } else {
+        this.rpGoalMarkerEl.classList.add('hidden');
+      }
     }
-    this.rpFreeOrbitHintEl.classList.toggle('hidden', rp.cameraMode !== 'free_orbit');
 
-    for (const btn of this.rpSpeedBtns) {
-      btn.classList.toggle('active', Number(btn.dataset.rspeed) === rp.speed);
+    const controlsSig = `${rp.playing ? 1 : 0}|${rp.cameraMode}|${rp.speed}`;
+    if (controlsSig !== this.lastReplayControlsSig) {
+      this.lastReplayControlsSig = controlsSig;
+      this.rpPlayBtn.textContent = rp.playing ? '⏸ Pause' : '▶ Play';
+      for (const btn of this.rpCamBtns) {
+        btn.classList.toggle('active', btn.dataset.rcam === rp.cameraMode);
+      }
+      this.rpFreeOrbitHintEl.classList.toggle('hidden', rp.cameraMode !== 'free_orbit');
+      for (const btn of this.rpSpeedBtns) {
+        btn.classList.toggle('active', Number(btn.dataset.rspeed) === rp.speed);
+      }
     }
 
     // Rebuild clip switcher pills only when clip list or active clip changes

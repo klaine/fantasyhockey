@@ -2847,10 +2847,6 @@ body.phone-controller-mode #app {
 
 /* ================= 2P COUCH MULTIPLAYER UI ENHANCEMENTS ================= */
 
-.picker-side-badge.p2-active {
-  color: #ff8fb8;
-}
-
 .phone-slots-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2904,7 +2900,6 @@ body.phone-controller-mode #app {
   left: auto;
   top: 108px;
   right: 16px;
-  z-index: 9;
   border-color: rgba(255, 110, 162, 0.42);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
 }
@@ -2980,7 +2975,9 @@ body.phone-controller-mode #app {
 }
 
 /* ================= LOW-QUALITY BLUR FALLBACK ================= */
-body.quality-low .title-badge,
+body.quality-low .loading-card,
+body.quality-low .menu-overlay,
+body.quality-low .lineup-bar,
 body.quality-low .camera-bar,
 body.quality-low .controls-toggle,
 body.quality-low .controls-body,
@@ -2988,13 +2985,18 @@ body.quality-low .scorebug,
 body.quality-low .skater-card,
 body.quality-low .coach-card,
 body.quality-low .event-banner,
-body.quality-low .replay-hud {
+body.quality-low .replay-badge-card,
+body.quality-low .replay-clips-bar,
+body.quality-low .replay-dock,
+body.quality-low .phone-modal,
+body.quality-low .pc-secure-warning {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
 /* ================= DIRECT ON-PHONE TOUCH CONTROLS ================= */
-body.is-touch-device .key-legend,
+body.is-touch-device .hud-keys-strip,
+body.is-touch-device .menu-controls-summary,
 body.is-touch-device #btn-mouse-toggle {
   display: none !important;
 }
@@ -3220,12 +3222,33 @@ body.is-touch-device #btn-mouse-toggle {
     top: max(58px, calc(env(safe-area-inset-top) + 52px));
   }
 
+  .p2-skater-card,
+  body.is-touch-device .p2-skater-card {
+    left: auto;
+    right: max(8px, env(safe-area-inset-right));
+    top: max(172px, calc(env(safe-area-inset-top) + 166px));
+    width: 196px;
+    transform: scale(0.88);
+    transform-origin: top right;
+  }
+
   .replay-hud {
     padding: 8px 10px max(10px, env(safe-area-inset-bottom));
   }
 
-  .replay-bar {
-    max-width: calc(100vw - 16px);
+  .replay-dock {
+    width: calc(100vw - 16px);
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .replay-topbar {
+    padding-right: 10px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .replay-transport-row {
     flex-wrap: wrap;
     gap: 6px;
   }

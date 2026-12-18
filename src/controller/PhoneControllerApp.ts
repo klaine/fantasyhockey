@@ -260,6 +260,7 @@ export function mountPhoneController(initialRoomCode: string): void {
   let inputAction: MessageAction<ControllerInputPacket> | null = null;
   let roleAction: MessageAction<ControllerRolePacket> | null = null;
   let hostConnected = false;
+  let hostPeerId: string | null = null;
   let assignedSide: ControllerSide = 'home';
   let lastTeamName = '';
   let roomFull = false;
@@ -276,10 +277,10 @@ export function mountPhoneController(initialRoomCode: string): void {
   applyAssignedSide('home');
 
   sideBtnEl.addEventListener('click', () => {
-    if (!roleAction || !hostConnected) return;
+    if (!roleAction || !hostConnected || !hostPeerId) return;
     const desired: ControllerSide = assignedSide === 'home' ? 'away' : 'home';
     vibrate(14);
-    void roleAction.send({ side: desired }).catch(() => {});
+    void roleAction.send({ side: desired }, { target: hostPeerId }).catch(() => {});
   });
 
   const setStatus = (state: 'connecting' | 'connected' | 'error', text: string) => {
@@ -288,7 +289,7 @@ export function mountPhoneController(initialRoomCode: string): void {
   };
 
   const sendInputNow = () => {
-    if (!inputAction || !hostConnected || roomFull) return;
+    if (!inputAction || !hostConnected || !hostPeerId || roomFull) return;
     const qx = Math.round(stickX * 1000) / 1000;
     const qy = Math.round(stickY * 1000) / 1000;
     packetSeq += 1;
@@ -297,7 +298,7 @@ export function mountPhoneController(initialRoomCode: string): void {
     lastSentMask = buttonMask;
     lastSendMs = performance.now();
     void inputAction
-      .send({ x: qx, y: qy, b: buttonMask, s: packetSeq })
+      .send({ x: qx, y: qy, b: buttonMask, s: packetSeq }, { target: hostPeerId })
       .catch(() => {});
   };
 
@@ -364,30 +365,42 @@ export function mountPhoneController(initialRoomCode: string): void {
     const hapticAction = room.makeAction<ControllerHapticPacket>('ctrlHaptic');
     roleAction = room.makeAction<ControllerRolePacket>('ctrlRole');
 
-    roleAction.onMessage((pkt) => {
+    roleAction.onMessage((pkt, { peerId }) => {
       if (pkt.side === 'full') {
         roomFull = true;
+        hostConnected = false;
         setStatus('error', 'Room full (2/2 players)');
         skaterLineEl.textContent = 'Wait for a player to leave or create a new room.';
         sideBtnEl.textContent = 'FULL (2/2)';
         sideBtnEl.disabled = true;
       } else if (pkt.side === 'home' || pkt.side === 'away') {
+        const wasConnected = hostConnected;
+        hostPeerId = peerId;
         roomFull = false;
+        hostConnected = true;
         sideBtnEl.disabled = false;
         applyAssignedSide(pkt.side);
+        if (!wasConnected) {
+          setStatus('connected', 'Connected to PC');
+          vibrate([20, 40, 25]);
+          sendInputNow();
+        }
       }
     });
 
     room.onPeerJoin(() => {
-      hostConnected = true;
-      setStatus('connected', 'Connected to PC');
-      vibrate([20, 40, 25]);
-      sendInputNow();
+      if (!hostConnected && !roomFull) {
+        setStatus('connecting', 'Waiting for host slot…');
+      }
     });
 
-    room.onPeerLeave(() => {
-      const remaining = Object.keys(room?.getPeers() ?? {}).length;
-      if (remaining === 0) {
+    room.onPeerLeave(({ peerId }) => {
+      if (hostPeerId && peerId === hostPeerId) {
+        hostPeerId = null;
+        hostConnected = false;
+        setStatus('connecting', 'Reconnecting to PC…');
+      } else if (Object.keys(room?.getPeers() ?? {}).length === 0) {
+        hostPeerId = null;
         hostConnected = false;
         setStatus('connecting', 'Reconnecting to PC…');
       }
@@ -399,7 +412,12 @@ export function mountPhoneController(initialRoomCode: string): void {
       }
     });
 
-    telemetryAction.onMessage((pkt) => {
+    telemetryAction.onMessage((pkt, { peerId }) => {
+      if (!hostPeerId) {
+        hostPeerId = peerId;
+        hostConnected = true;
+        setStatus('connected', 'Connected to PC');
+      }
       applyTelemetry(pkt);
     });
 

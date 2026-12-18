@@ -109,6 +109,7 @@ export function resolveRinkBounds(
         res.impactSpeed = Math.max(res.impactSpeed, vel.z);
         vel.z = -vel.z * restitution;
         res.hitBoard = true;
+        res.hitGlass = isPuck && pos.y > ICE_Y + RINK_DIMENSIONS.boardHeight;
         res.normalZ = -1;
       }
     } else if (pos.z < -maxZ) {
@@ -117,6 +118,7 @@ export function resolveRinkBounds(
         res.impactSpeed = Math.max(res.impactSpeed, -vel.z);
         vel.z = -vel.z * restitution;
         res.hitBoard = true;
+        res.hitGlass = isPuck && pos.y > ICE_Y + RINK_DIMENSIONS.boardHeight;
         res.normalZ = 1;
       }
     }

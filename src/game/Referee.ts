@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RINK_DIMENSIONS } from '../config/settings';
 import { buildRefereeRig, type ArticulatedRig } from '../visuals/CharacterBuilder';
-import { resolveRinkBounds } from './Physics';
+import { resolveRinkBounds, resolveSkaterGoalCageCollision } from './Physics';
 
 export type RefSignal = 'none' | 'faceoff_drop' | 'delayed_penalty' | 'delayed_offside' | 'goal' | 'distracted';
 
@@ -159,8 +159,10 @@ export class Referee {
       let targetZ: number;
       if (this.distractedByFishTimer > 0) {
         // Skate over to inspect the stinky fish in disgust!
-        targetX = this.fishPos.x + 0.9;
-        targetZ = this.fishPos.z + 0.9;
+        const toCenterX = this.fishPos.x >= 0 ? -0.9 : 0.9;
+        const toCenterZ = this.fishPos.z >= 0 ? -0.9 : 0.9;
+        targetX = THREE.MathUtils.clamp(this.fishPos.x + toCenterX, -22, 22);
+        targetZ = THREE.MathUtils.clamp(this.fishPos.z + toCenterZ, -11.5, 11.5);
       } else {
         // Stay gracefully near the north/south perimeter following play, avoiding the puck lane
         targetX = THREE.MathUtils.clamp(puckX * 0.75, -22, 22);
@@ -181,6 +183,7 @@ export class Referee {
       this.pos.x += this.vel.x * delta;
       this.pos.z += this.vel.z * delta;
       resolveRinkBounds(this.pos, this.vel, 0.5, 0.25, false);
+      resolveSkaterGoalCageCollision(this.pos, this.vel, 0.5);
 
       // Look at puck (or fish if distracted)
       const lookX = this.distractedByFishTimer > 0 ? this.fishPos.x : puckX;

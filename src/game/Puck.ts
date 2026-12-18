@@ -4,6 +4,7 @@ import {
   checkCarriedPuckGoal,
   resolvePuckGoalInteraction,
   resolveRinkBounds,
+  resolveSkaterGoalCageCollision,
   type GoalCheckResult,
   type RinkBounceResult,
 } from './Physics';
@@ -34,10 +35,12 @@ export class Puck {
   public owner: PuckOwnerRef | null = null;
   public lastTouchSide: 'home' | 'away' | null = null;
   public lastShooterId: string | null = null;
+  public lastCarrierId: string | null = null;
   public pickupCooldown = 0;
 
   // Special fantasy modifiers on the puck
   public cometTimer = 0; // Santa Hyper Sleigh: blazing mega-speed puck
+  public cometSide: 'home' | 'away' | null = null;
   public ricochetTimer = 0; // Troll Moss-Tosser: super bouncy muck puck
   public auroraCurveSide: 'home' | 'away' | null = null; // Sami Aurora Surge / Owl-Swoop homing
   public auroraCurveTimer = 0;
@@ -155,10 +158,12 @@ export class Puck {
     this.passTimer = 0;
     this.crackerBlast = false;
     this.cometTimer = 0;
+    this.cometSide = null;
     this.ricochetTimer = 0;
     this.auroraCurveTimer = 0;
     this.auroraCurveSide = null;
     this.lastShooterId = null;
+    this.lastCarrierId = null;
     this.lastTouchSide = null;
     this.pos.set(x, RINK_DIMENSIONS.iceY + dropHeight, z);
     this.prevPos.copy(this.pos);
@@ -210,7 +215,10 @@ export class Puck {
     if (this.passGraceTimer > 0) {
       this.passGraceTimer = Math.max(0, this.passGraceTimer - delta);
     }
-    if (this.cometTimer > 0) this.cometTimer = Math.max(0, this.cometTimer - delta);
+    if (this.cometTimer > 0) {
+      this.cometTimer = Math.max(0, this.cometTimer - delta);
+      if (this.cometTimer <= 0) this.cometSide = null;
+    }
     if (this.ricochetTimer > 0) this.ricochetTimer = Math.max(0, this.ricochetTimer - delta);
     if (this.auroraCurveTimer > 0) {
       this.auroraCurveTimer = Math.max(0, this.auroraCurveTimer - delta);
@@ -254,6 +262,11 @@ export class Puck {
         this.pos.z = this.tmpBlade.z + (dzB / dB) * clampedD;
       }
 
+      // Constrain carried puck against dasher boards and outer goal-cage shell
+      this.tmpBlade.set(0, 0, 0);
+      resolveRinkBounds(this.pos, this.tmpBlade, MATCH_CONFIG.puckRadius + 0.02, 0, false);
+      resolveSkaterGoalCageCollision(this.pos, this.tmpBlade, MATCH_CONFIG.puckRadius + 0.02);
+
       this.vel.subVectors(this.pos, this.prevPos).divideScalar(Math.max(delta, 0.001));
       const carriedSpeed = Math.hypot(this.vel.x, this.vel.z);
       if (carriedSpeed > 22) {
@@ -262,8 +275,10 @@ export class Puck {
         this.vel.z *= s;
       }
       this.lastTouchSide = this.owner.side;
+      this.lastCarrierId = this.owner.id;
       const carryGoal = checkCarriedPuckGoal(this.prevPos, this.pos);
       if (carryGoal.scored) {
+        this.lastShooterId = this.owner.id;
         this.owner = null;
       }
       this.updateTrailAndVisuals();
@@ -301,8 +316,10 @@ export class Puck {
     this.vel.x *= damp;
     this.vel.z *= damp;
 
-    // Speed cap
-    const maxSpeed = this.cometTimer > 0 ? 44 : 35;
+    // Speed cap (comet bonus scoped to owning team when set)
+    const cometBoostActive =
+      this.cometTimer > 0 && (!this.cometSide || this.lastTouchSide === this.cometSide);
+    const maxSpeed = cometBoostActive ? 46 : this.crackerBlast ? 41 : 37;
     const hSpeed = Math.hypot(this.vel.x, this.vel.z);
     if (hSpeed > maxSpeed) {
       const s = maxSpeed / hSpeed;
@@ -310,11 +327,12 @@ export class Puck {
       this.vel.z *= s;
     }
 
-    // Dynamic substepping so fast shots (even 44 m/s comet shots) never tunnel through 0.185m goal posts
+    // Dynamic substepping so fast shots (even 46 m/s comet shots) never tunnel through 0.185m goal posts
     const frameStartX = this.pos.x;
     const frameStartY = this.pos.y;
     const frameStartZ = this.pos.z;
-    const substeps = Math.max(1, Math.min(8, Math.ceil((hSpeed * delta) / 0.12)));
+    const totalSpeed = Math.hypot(hSpeed, this.vel.y);
+    const substeps = Math.max(1, Math.min(20, Math.ceil((totalSpeed * delta) / 0.12)));
     const subDt = delta / substeps;
     const combinedBounce: RinkBounceResult = {
       hitBoard: false,
