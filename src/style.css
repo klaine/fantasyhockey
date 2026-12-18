@@ -193,6 +193,14 @@ body.in-match-mouse #scene-canvas:active {
   box-shadow: 0 0 16px rgba(255, 185, 86, 0.45);
 }
 
+:root {
+  --kc-surface: rgba(8, 15, 32, 0.78);
+  --kc-border: rgba(164, 212, 255, 0.22);
+  --kc-accent: #7eeec8;
+  --kc-text: #eaf4ff;
+  --kc-gold: #ffd466;
+}
+
 /* Collapsible Atmosphere Panel */
 .controls-panel {
   position: fixed;
@@ -203,6 +211,10 @@ body.in-match-mouse #scene-canvas:active {
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
+}
+
+.controls-panel:not(.collapsed) {
+  z-index: 32;
 }
 
 .controls-toggle {

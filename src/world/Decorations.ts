@@ -8,141 +8,102 @@ export interface DecorationsResult {
   update: (elapsed: number) => void;
 }
 
+interface SharedLampAssets {
+  baseGeo: THREE.CylinderGeometry;
+  poleGeo: THREE.CylinderGeometry;
+  lanternGeo: THREE.CylinderGeometry;
+  capGeo: THREE.ConeGeometry;
+  capSnowGeo: THREE.ConeGeometry;
+  wreathGeo: THREE.TorusGeometry;
+  poolGeo: THREE.CircleGeometry;
+  wreathMat: THREE.MeshStandardMaterial;
+  haloMat: THREE.SpriteMaterial;
+  poolMat: THREE.MeshBasicMaterial;
+}
+
 function buildLamppost(
-  assets: AssetFactory,
+  shared: SharedLampAssets,
   ironMat: THREE.MeshStandardMaterial,
   snowMat: THREE.MeshStandardMaterial,
   bulbMat: THREE.MeshStandardMaterial
 ): { group: THREE.Group; topAnchor: THREE.Vector3 } {
   const lp = new THREE.Group();
 
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 0.55, 8), ironMat);
+  const base = new THREE.Mesh(shared.baseGeo, ironMat);
   base.position.y = 0.275;
   base.castShadow = true;
 
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.1, 3.85, 8), ironMat);
+  const pole = new THREE.Mesh(shared.poleGeo, ironMat);
   pole.position.y = 2.35;
   pole.castShadow = true;
 
-  // Ornate curved lamp crown
-  const lanternBody = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.14, 0.46, 6), bulbMat);
+  const lanternBody = new THREE.Mesh(shared.lanternGeo, bulbMat);
   lanternBody.position.y = 4.48;
 
-  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.26, 6), ironMat);
+  const cap = new THREE.Mesh(shared.capGeo, ironMat);
   cap.position.y = 4.82;
 
-  const capSnow = new THREE.Mesh(new THREE.ConeGeometry(0.29, 0.16, 6), snowMat);
+  const capSnow = new THREE.Mesh(shared.capSnowGeo, snowMat);
   capSnow.position.y = 4.9;
 
-  // Festive pine collar wreath on the post
-  const wreath = new THREE.Mesh(
-    new THREE.TorusGeometry(0.16, 0.06, 6, 10),
-    new THREE.MeshStandardMaterial({ color: '#1a4c2d', roughness: 0.9 })
-  );
+  const wreath = new THREE.Mesh(shared.wreathGeo, shared.wreathMat);
   wreath.rotation.x = Math.PI / 2;
   wreath.position.y = 3.72;
 
-  const halo = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: assets.textures.softGlowSprite,
-      color: '#ffc668',
-      transparent: true,
-      opacity: 0.8,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
+  const halo = new THREE.Sprite(shared.haloMat);
   halo.position.y = 4.48;
   halo.scale.set(2.5, 2.5, 1);
 
-  // Soft warm snow glow pool underneath each lamppost
-  const pool = new THREE.Mesh(
-    new THREE.CircleGeometry(2.6, 16),
-    new THREE.MeshBasicMaterial({
-      map: assets.textures.softGlowSprite,
-      color: '#ffae4c',
-      transparent: true,
-      opacity: 0.3,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
+  const pool = new THREE.Mesh(shared.poolGeo, shared.poolMat);
   pool.rotation.x = -Math.PI / 2;
-  pool.position.y = 0.04;
+  pool.position.y = 0.046;
 
   lp.add(base, pole, lanternBody, cap, capSnow, wreath, halo, pool);
   return { group: lp, topAnchor: new THREE.Vector3(0, 4.18, 0) };
 }
 
+interface SharedBrazierAssets {
+  plinthGeo: THREE.CylinderGeometry;
+  bowlGeo: THREE.CylinderGeometry;
+  coalsGeo: THREE.SphereGeometry;
+  flameGeo: THREE.ConeGeometry;
+  poolGeo: THREE.CircleGeometry;
+  coalsMat: THREE.MeshStandardMaterial;
+  flameMat: THREE.MeshStandardMaterial;
+  haloMat: THREE.SpriteMaterial;
+  poolMat: THREE.MeshBasicMaterial;
+}
+
 function buildBrazier(
-  assets: AssetFactory,
+  shared: SharedBrazierAssets,
   ironMat: THREE.MeshStandardMaterial,
   stoneMat: THREE.MeshStandardMaterial
 ): { group: THREE.Group; flameMesh: THREE.Mesh; halo: THREE.Sprite } {
   const b = new THREE.Group();
 
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.68, 0.42, 8), stoneMat);
+  const plinth = new THREE.Mesh(shared.plinthGeo, stoneMat);
   plinth.position.y = 0.21;
   plinth.castShadow = true;
   plinth.receiveShadow = true;
 
-  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.34, 0.48, 10), ironMat);
+  const bowl = new THREE.Mesh(shared.bowlGeo, ironMat);
   bowl.position.y = 0.66;
   bowl.castShadow = true;
 
-  // Glowing ember bed
-  const coals = new THREE.Mesh(
-    new THREE.SphereGeometry(0.42, 10, 8),
-    new THREE.MeshStandardMaterial({
-      color: '#ff6e26',
-      emissive: '#ff5214',
-      emissiveIntensity: 3.4,
-      roughness: 0.7,
-    })
-  );
+  const coals = new THREE.Mesh(shared.coalsGeo, shared.coalsMat);
   coals.scale.set(1, 0.45, 1);
   coals.position.y = 0.88;
 
-  // Stylized dancing flame core
-  const flameMesh = new THREE.Mesh(
-    new THREE.ConeGeometry(0.32, 0.82, 7),
-    new THREE.MeshStandardMaterial({
-      color: '#fff1a6',
-      emissive: '#ff8a24',
-      emissiveIntensity: 4.2,
-      transparent: true,
-      opacity: 0.9,
-      roughness: 0.2,
-    })
-  );
+  const flameMesh = new THREE.Mesh(shared.flameGeo, shared.flameMat);
   flameMesh.position.y = 1.24;
 
-  const halo = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: assets.textures.softGlowSprite,
-      color: '#ff9638',
-      transparent: true,
-      opacity: 0.75,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
+  const halo = new THREE.Sprite(shared.haloMat);
   halo.position.y = 1.22;
   halo.scale.set(2.8, 2.8, 1);
 
-  const groundPool = new THREE.Mesh(
-    new THREE.CircleGeometry(3.1, 18),
-    new THREE.MeshBasicMaterial({
-      map: assets.textures.softGlowSprite,
-      color: '#ff8a30',
-      transparent: true,
-      opacity: 0.34,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
+  const groundPool = new THREE.Mesh(shared.poolGeo, shared.poolMat);
   groundPool.rotation.x = -Math.PI / 2;
-  groundPool.position.y = 0.04;
+  groundPool.position.y = 0.052;
 
   b.add(plinth, bowl, coals, flameMesh, halo, groundPool);
   return { group: b, flameMesh, halo };
@@ -196,9 +157,36 @@ export function createDecorations(
     [-23.5, -18.2], // 11: North-West
   ];
 
+  const sharedLamp: SharedLampAssets = {
+    baseGeo: new THREE.CylinderGeometry(0.16, 0.24, 0.55, 8),
+    poleGeo: new THREE.CylinderGeometry(0.065, 0.1, 3.85, 8),
+    lanternGeo: new THREE.CylinderGeometry(0.22, 0.14, 0.46, 6),
+    capGeo: new THREE.ConeGeometry(0.32, 0.26, 6),
+    capSnowGeo: new THREE.ConeGeometry(0.29, 0.16, 6),
+    wreathGeo: new THREE.TorusGeometry(0.16, 0.06, 6, 10),
+    poolGeo: new THREE.CircleGeometry(2.6, 16),
+    wreathMat: new THREE.MeshStandardMaterial({ color: '#1a4c2d', roughness: 0.9 }),
+    haloMat: new THREE.SpriteMaterial({
+      map: assets.textures.softGlowSprite,
+      color: '#ffc668',
+      transparent: true,
+      opacity: 0.8,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+    poolMat: new THREE.MeshBasicMaterial({
+      map: assets.textures.softGlowSprite,
+      color: '#ffae4c',
+      transparent: true,
+      opacity: 0.3,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  };
+
   const lampAnchors: THREE.Vector3[] = [];
   for (const [lx, lz] of lampCoords) {
-    const built = buildLamppost(assets, ironMat, snowMat, bulbMat);
+    const built = buildLamppost(sharedLamp, ironMat, snowMat, bulbMat);
     const ly = getTerrainHeight(lx, lz);
     built.group.position.set(lx, ly, lz);
     group.add(built.group);
@@ -206,13 +194,51 @@ export function createDecorations(
   }
 
   // 2. Glowing Wood-Fire Braziers on the Square
+  const sharedBrazier: SharedBrazierAssets = {
+    plinthGeo: new THREE.CylinderGeometry(0.54, 0.68, 0.42, 8),
+    bowlGeo: new THREE.CylinderGeometry(0.58, 0.34, 0.48, 10),
+    coalsGeo: new THREE.SphereGeometry(0.42, 10, 8),
+    flameGeo: new THREE.ConeGeometry(0.32, 0.82, 7),
+    poolGeo: new THREE.CircleGeometry(3.1, 18),
+    coalsMat: new THREE.MeshStandardMaterial({
+      color: '#ff6e26',
+      emissive: '#ff5214',
+      emissiveIntensity: 3.4,
+      roughness: 0.7,
+    }),
+    flameMat: new THREE.MeshStandardMaterial({
+      color: '#fff1a6',
+      emissive: '#ff8a24',
+      emissiveIntensity: 4.2,
+      transparent: true,
+      opacity: 0.9,
+      roughness: 0.2,
+    }),
+    haloMat: new THREE.SpriteMaterial({
+      map: assets.textures.softGlowSprite,
+      color: '#ff9638',
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+    poolMat: new THREE.MeshBasicMaterial({
+      map: assets.textures.softGlowSprite,
+      color: '#ff8a30',
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  };
+
   const brazierCoords: [number, number][] = [
     [31.0, 17.5],
     [-30.5, 17.2],
     [29.5, -18.2],
   ];
   brazierCoords.forEach(([bx, bz], idx) => {
-    const built = buildBrazier(assets, ironMat, stoneMat);
+    const built = buildBrazier(sharedBrazier, ironMat, stoneMat);
     const by = getTerrainHeight(bx, bz);
     built.group.position.set(bx, by, bz);
     group.add(built.group);

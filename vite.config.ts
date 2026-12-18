@@ -8,8 +8,11 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          three: ['three'],
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'three';
+          if (id.includes('/src/world/') || id.includes('/src/shaders/')) return 'world';
+          if (id.includes('/src/visuals/')) return 'visuals';
+          return undefined;
         },
       },
     },

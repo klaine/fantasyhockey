@@ -12,6 +12,12 @@ export class SoundEngine {
   public muted = false;
 
   constructor() {
+    try {
+      const savedMute = localStorage.getItem('kc_muted');
+      if (savedMute === '1') this.muted = true;
+    } catch {
+      // Ignore storage access errors
+    }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
         if (!this.ctx) return;
@@ -26,6 +32,11 @@ export class SoundEngine {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    try {
+      localStorage.setItem('kc_muted', muted ? '1' : '0');
+    } catch {
+      // Ignore storage access errors
+    }
     if (this.ctx && this.masterGain) {
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
