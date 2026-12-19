@@ -356,6 +356,13 @@ export class Skater implements PuckOwnerRef {
 
   // Animation accumulators & pass stick-reach state
   private celebrateTimer = 0;
+  private prevYaw = 0;
+  private prevSpeed = 0;
+  private lastInputMag = 0;
+  private idlePhase = 0;
+  private leanRoll = 0;
+  private leanPitch = 0;
+  private cutSprayCooldown = 0;
   public reachTarget: THREE.Vector3 | null = null;
   private reachCatchHoldTimer = 0;
   private readonly savedReachPoint = new THREE.Vector3();
@@ -373,6 +380,10 @@ export class Skater implements PuckOwnerRef {
     this.group.position.copy(this.pos);
 
     this.vfx = createSkaterVfxPack(spec);
+    // Deterministic staggered breathing/idle phase per skater ID
+    let h = 0;
+    for (let i = 0; i < this.id.length; i++) h = (h * 31 + this.id.charCodeAt(i)) | 0;
+    this.idlePhase = (Math.abs(h) % 100) * 0.0628;
     if (this.vfx.boulderShell) this.group.add(this.vfx.boulderShell);
     if (this.vfx.ribbonStorm) this.group.add(this.vfx.ribbonStorm);
     if (this.vfx.stagAntlers) this.group.add(this.vfx.stagAntlers);
@@ -433,7 +444,13 @@ export class Skater implements PuckOwnerRef {
     this.windupCharge = 0;
     this.shotFollowThrough = 0;
     this.celebrateTimer = 0;
-    this.rig.modelRoot.rotation.x = 0;
+    this.prevYaw = facingYaw;
+    this.prevSpeed = 0;
+    this.lastInputMag = 0;
+    this.leanRoll = 0;
+    this.leanPitch = 0;
+    this.cutSprayCooldown = 0;
+    this.rig.modelRoot.rotation.set(0, 0, 0);
     this.rig.modelRoot.position.y = 0;
     this.syncTransform();
   }
@@ -649,6 +666,8 @@ export class Skater implements PuckOwnerRef {
     if (this.slipSpinTimer > 0) this.slipSpinTimer = Math.max(0, this.slipSpinTimer - delta);
     if (this.slipSpinImmunity > 0) this.slipSpinImmunity = Math.max(0, this.slipSpinImmunity - delta);
     if (this.owlLeapTimer > 0) this.owlLeapTimer = Math.max(0, this.owlLeapTimer - delta);
+    if (this.cutSprayCooldown > 0) this.cutSprayCooldown = Math.max(0, this.cutSprayCooldown - delta);
+    this.idlePhase += delta * 2.9;
 
     if (this.shockCheckTimer > 0) {
       this.shockCheckTimer = Math.max(0, this.shockCheckTimer - delta);
@@ -836,7 +855,45 @@ export class Skater implements PuckOwnerRef {
     }
     resolveSkaterGoalCageCollision(this.pos, this.vel, MATCH_CONFIG.skaterRadius);
 
+    this.lastInputMag = inputMag;
     const speed = Math.hypot(this.vel.x, this.vel.z);
+    // Compute angular turn rate for carving bank roll and sharp-cut ice spray detection
+    let yawDelta = this.yaw - this.prevYaw;
+    while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+    while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+    const yawRate = delta > 0.001 ? yawDelta / delta : 0;
+    this.prevYaw = this.yaw;
+
+    const accelFwd = delta > 0.001 ? (speed - this.prevSpeed) / delta : 0;
+    this.prevSpeed = speed;
+
+    if (
+      this.canAct &&
+      !isAirborneOwl &&
+      speed > 4.2 &&
+      Math.abs(yawRate) > 3.6 &&
+      this.cutSprayCooldown <= 0
+    ) {
+      hardBrake = true;
+      this.cutSprayCooldown = 0.22;
+    }
+
+    // Smooth carving bank (roll into turn) + forward acceleration / braking pitch
+    const speedNormLean = Math.min(1, speed / 9.0);
+    const targetRoll =
+      this.canAct && !isBoulderRoll && !isRibbonSpin && this.slipSpinTimer <= 0
+        ? THREE.MathUtils.clamp(-yawRate * speedNormLean * 0.048, -0.26, 0.26)
+        : 0;
+    const targetPitch =
+      this.canAct && !isBoulderRoll && !isRibbonSpin
+        ? hardBrake
+          ? -0.14
+          : THREE.MathUtils.clamp(accelFwd * 0.018 + (speedNormLean * 0.085), -0.14, 0.19)
+        : 0;
+    const leanAlpha = 1 - Math.exp(-delta * 10.5);
+    this.leanRoll = THREE.MathUtils.lerp(this.leanRoll, targetRoll, leanAlpha);
+    this.leanPitch = THREE.MathUtils.lerp(this.leanPitch, targetPitch, leanAlpha);
+
     // Sync world transform BEFORE stick collision solver so root.matrixWorld reflects this frame's exact pos/yaw!
     this.syncTransform();
     this.animateRig(delta, speed, hasPuck, stickObstacles);
@@ -977,24 +1034,29 @@ export class Skater implements PuckOwnerRef {
       return;
     }
 
-    // Shortest-path smooth upright recovery after boulder roll
+    // Shortest-path smooth upright recovery after boulder roll + carving pitch/roll lean
     if (Math.abs(this.boulderRollAngle) > 0.001) {
       let wrapped = this.boulderRollAngle % (Math.PI * 2);
       if (wrapped > Math.PI) wrapped -= Math.PI * 2;
-      this.boulderRollAngle = THREE.MathUtils.lerp(wrapped, 0, Math.min(1, delta * 16));
+      this.boulderRollAngle = THREE.MathUtils.lerp(wrapped, 0, 1 - Math.exp(-delta * 16));
       if (Math.abs(this.boulderRollAngle) < 0.01) this.boulderRollAngle = 0;
       r.modelRoot.rotation.x = this.boulderRollAngle;
+      r.modelRoot.rotation.z = 0;
     } else {
-      r.modelRoot.rotation.x = 0;
+      r.modelRoot.rotation.x = this.leanPitch;
+      r.modelRoot.rotation.z = this.leanRoll;
     }
 
-    // Owl-Swoop graceful airborne leap arc vs grounded skating
+    // Owl-Swoop graceful airborne leap arc vs grounded skating + subtle fatigue/breathing stance
     if (this.owlLeapTimer > 0) {
       const t = 1 - this.owlLeapTimer / 0.72;
       const leapH = Math.sin(THREE.MathUtils.clamp(t, 0, 1) * Math.PI) * 0.88;
       r.modelRoot.position.y = leapH;
     } else {
-      r.modelRoot.position.y = THREE.MathUtils.lerp(r.modelRoot.position.y, 0, Math.min(1, delta * 14));
+      const fatigueCrouch = this.canAct && this.stamina < 0.28 ? -0.055 * (1 - this.stamina / 0.28) : 0;
+      const idleBob = speed < 0.5 && this.canAct ? Math.sin(this.idlePhase) * 0.012 : 0;
+      const targetY = fatigueCrouch + idleBob;
+      r.modelRoot.position.y = THREE.MathUtils.lerp(r.modelRoot.position.y, targetY, 1 - Math.exp(-delta * 14));
     }
 
     // Choose authentic KayKit skeletal animation state!
@@ -1044,13 +1106,18 @@ export class Skater implements PuckOwnerRef {
     } else if (this.checkLungeTimer > 0 || this.isStagRushing) {
       anim = 'check';
       alignStickToIce = false;
-    } else if (speed > this.maxSpeed * 0.92) {
+    } else if (speed > this.maxSpeed * 0.92 && this.lastInputMag > 0.1) {
       anim = 'sprint';
-      speedScale = THREE.MathUtils.clamp(speed / 6.4, 0.75, 1.35);
+      const tireScale = this.stamina < 0.25 ? 0.86 : 1.0;
+      speedScale = THREE.MathUtils.clamp((speed / 6.4) * tireScale, 0.75, 1.35);
       alignStickToIce = true;
     } else if (speed > 0.45) {
+      // Smooth low-cadence glide when coasting with no input instead of frantically pumping legs
+      const isCoasting = this.lastInputMag < 0.1 && speed > 1.2;
       anim = 'skate';
-      speedScale = THREE.MathUtils.clamp(speed / 5.0, 0.5, 1.25);
+      speedScale = isCoasting
+        ? 0.28
+        : THREE.MathUtils.clamp(speed / 5.0, 0.5, 1.25) * (this.stamina < 0.25 ? 0.88 : 1.0);
       alignStickToIce = true;
     } else {
       anim = 'idle';
@@ -1214,7 +1281,8 @@ export class Skater implements PuckOwnerRef {
       this.owlLeapTimer > 0
         ? Math.sin(THREE.MathUtils.clamp(this.owlLeapTimer / 0.72, 0, 1) * Math.PI) * 1.15
         : 0;
-    this.rig.modelRoot.rotation.x = this.isBoulderRolling ? this.boulderRollAngle : 0;
+    this.rig.modelRoot.rotation.x = this.isBoulderRolling ? this.boulderRollAngle : this.leanPitch;
+    this.rig.modelRoot.rotation.z = this.isBoulderRolling ? 0 : this.leanRoll;
     this.rig.modelRoot.position.y = this.isBoulderRolling ? 0.58 : owlLift;
     this.animateRig(0, 0, this.reachCatchHoldTimer > 0, stickObstacles);
   }

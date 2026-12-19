@@ -886,11 +886,26 @@ export class GameController {
       this.puck.update(delta);
       const allSkaters = [...this.homeSkaters, ...this.awaySkaters];
       this.rebuildStickObstacles(allSkaters);
+      const scoringSideGoal: 'home' | 'away' = this.puck.pos.x >= 0 ? 'home' : 'away';
+      const celebFocusX = THREE.MathUtils.clamp(this.puck.pos.x * 0.78, -22, 22);
+      const celebFocusZ = THREE.MathUtils.clamp(this.puck.pos.z * 0.65, -8, 8);
       for (const s of allSkaters) {
+        let mx = 0;
+        let mz = 0;
+        // Scoring teammates organically glide toward the scorer / net huddle while celebrating!
+        if (s.side === scoringSideGoal && !s.inPenaltyBox && s.canAct) {
+          const dx = celebFocusX - s.pos.x;
+          const dz = celebFocusZ - s.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 3.2 && d < 28) {
+            mx = (dx / d) * 0.52;
+            mz = (dz / d) * 0.52;
+          }
+        }
         s.update(
           delta,
-          0,
-          0,
+          mx,
+          mz,
           false,
           false,
           { speedMult: 1, gripMult: 1, slipSpin: false, windX: 0, windZ: 0 },
