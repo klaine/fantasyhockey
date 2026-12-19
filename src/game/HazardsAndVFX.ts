@@ -1329,6 +1329,45 @@ export class HazardsAndVFX {
     return false;
   }
 
+  /**
+   * Computes a lightweight repulsion steering vector away from enemy ice hazards and reindeer stampedes.
+   */
+  public computeHazardAvoidance(
+    x: number,
+    z: number,
+    skaterSide: 'home' | 'away',
+    isTroll: boolean,
+    out: THREE.Vector2
+  ): void {
+    out.set(0, 0);
+    for (const p of this.patches) {
+      if (p.ownerSide === skaterSide) continue;
+      if (p.kind === 'stink_cloud') continue;
+      if (isTroll && (p.kind === 'mucus' || p.kind === 'snot_slush')) continue;
+      const avoidR = p.radius + 1.35;
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < avoidR && d > 0.01) {
+        const w = (1 - d / avoidR) * 0.95;
+        out.x += (dx / d) * w;
+        out.y += (dz / d) * w;
+      }
+    }
+    if (this.reindeerTimer > 0 && this.reindeerOwnerSide !== skaterSide) {
+      for (const r of this.reindeer) {
+        const dx = x - r.x;
+        const dz = z - r.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 3.6 && d > 0.01) {
+          const w = (1 - d / 3.6) * 1.45;
+          out.x += (dx / d) * w;
+          out.y += (dz / d) * w;
+        }
+      }
+    }
+  }
+
   public sampleIceSurface(
     x: number,
     z: number,

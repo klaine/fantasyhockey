@@ -12,6 +12,8 @@ export interface OffsideAIContext {
 export interface AIDecision {
   moveX: number;
   moveZ: number;
+  faceX: number | null;
+  faceZ: number | null;
   sprint: boolean;
   shoot: boolean;
   slapShot: boolean;
@@ -27,6 +29,8 @@ export interface AIDecision {
 const emptyDecision = (): AIDecision => ({
   moveX: 0,
   moveZ: 0,
+  faceX: null,
+  faceZ: null,
   sprint: false,
   shoot: false,
   slapShot: false,
@@ -41,6 +45,7 @@ const emptyDecision = (): AIDecision => ({
 
 export class AIController {
   private readonly thinkCooldowns = new Map<string, number>();
+  private readonly giveAndGoTimers = new Map<string, number>();
 
   public computeDecision(
     skater: Skater,
@@ -57,6 +62,11 @@ export class AIController {
   ): AIDecision {
     const dec = emptyDecision();
     if (!skater.canAct) return dec;
+    // Default puck-facing hint so stopped off-ball players keep their chest open to play
+    dec.faceX = puck.pos.x;
+    dec.faceZ = puck.pos.z;
+    const prevGG = this.giveAndGoTimers.get(skater.id) ?? 0;
+    if (prevGG > 0) this.giveAndGoTimers.set(skater.id, Math.max(0, prevGG - delta));
 
     const cd = Math.max(0, (this.thinkCooldowns.get(skater.id) ?? 0) - delta);
     this.thinkCooldowns.set(skater.id, cd);
@@ -221,6 +231,10 @@ export class AIController {
           dec.passTo = bestMate;
           dec.saucerPass = closestOppDist < 2.8;
           this.thinkCooldowns.set(skater.id, 0.5);
+          // Brief give-and-go cut forward into open ice after releasing a pass!
+          if (!delayingEntryForOffside) {
+            this.giveAndGoTimers.set(skater.id, 1.15);
+          }
           return dec;
         }
       }
@@ -352,43 +366,90 @@ export class AIController {
       return applyBlueLineSafetyGuard(dec);
     }
 
-    // 3. TACTICAL ROLE SUPPORT POSITIONING
+    // 3. TACTICAL ROLE SUPPORT POSITIONING (strong/weak-side wingers, goal-side D, special teams & give-and-go!)
     let anchorX = 0;
     let anchorZ = 0;
     const puckZoneX = THREE.MathUtils.clamp(puck.pos.x, -22, 22);
+    const activeMates = teammates.filter((m) => !m.inPenaltyBox).length;
+    const activeOpps = opponents.filter((o) => !o.inPenaltyBox).length;
+    const onPowerPlay = activeMates > activeOpps;
+    const onPenaltyKill = activeMates < activeOpps;
+    const puckInOwnZone = puck.pos.x * attackDir < -blueLineX;
+    const ggActive = (this.giveAndGoTimers.get(skater.id) ?? 0) > 0 && teamHasPuck;
 
     switch (skater.spec.role) {
       case 'LD':
         anchorX = teamHasPuck
-          ? THREE.MathUtils.clamp(puckZoneX - attackDir * 10, -20, 18)
-          : THREE.MathUtils.clamp(ownNetX + attackDir * 9.5 + puckZoneX * 0.22, -22, 22);
-        anchorZ = teamHasPuck ? -6.2 : THREE.MathUtils.clamp(-5.2 + puck.pos.z * 0.32, -8.2, 0.8);
+          ? THREE.MathUtils.clamp(puckZoneX - attackDir * (onPowerPlay ? 7.5 : 10.0), -20, 18)
+          : THREE.MathUtils.clamp(ownNetX + attackDir * (onPenaltyKill ? 6.5 : 9.2) + puckZoneX * 0.22, -22, 22);
+        anchorZ = teamHasPuck
+          ? (onPowerPlay ? -4.8 : -6.0)
+          : THREE.MathUtils.clamp((onPenaltyKill ? -3.2 : -5.2) + puck.pos.z * 0.34, -8.2, 0.8);
         break;
       case 'RD':
         anchorX = teamHasPuck
-          ? THREE.MathUtils.clamp(puckZoneX - attackDir * 10, -20, 18)
-          : THREE.MathUtils.clamp(ownNetX + attackDir * 9.5 + puckZoneX * 0.22, -22, 22);
-        anchorZ = teamHasPuck ? 6.2 : THREE.MathUtils.clamp(5.2 + puck.pos.z * 0.32, -0.8, 8.2);
+          ? THREE.MathUtils.clamp(puckZoneX - attackDir * (onPowerPlay ? 7.5 : 10.0), -20, 18)
+          : THREE.MathUtils.clamp(ownNetX + attackDir * (onPenaltyKill ? 6.5 : 9.2) + puckZoneX * 0.22, -22, 22);
+        anchorZ = teamHasPuck
+          ? (onPowerPlay ? 4.8 : 6.0)
+          : THREE.MathUtils.clamp((onPenaltyKill ? 3.2 : 5.2) + puck.pos.z * 0.34, -0.8, 8.2);
         break;
-      case 'LW':
+      case 'LW': {
+        // Strong-side supports boards; weak-side pinches into backdoor / high slot!
+        const isWeakSide = puck.pos.z > 2.2;
+        const breakoutPush = teamHasPuck && puckInOwnZone ? 4.5 : 0;
         anchorX = teamHasPuck
-          ? THREE.MathUtils.clamp(puckZoneX + attackDir * 9.5, -22, 22.5)
-          : THREE.MathUtils.clamp(puckZoneX - attackDir * 3.5, -20, 20);
-        anchorZ = -8.0;
+          ? THREE.MathUtils.clamp(puckZoneX + attackDir * (9.5 + breakoutPush), -22, 22.8)
+          : THREE.MathUtils.clamp(puckZoneX - attackDir * (onPenaltyKill ? 5.2 : 3.5), -20, 20);
+        anchorZ = teamHasPuck
+          ? (isWeakSide ? -2.8 : -7.6)
+          : (onPenaltyKill ? -4.0 : -6.8);
         break;
-      case 'RW':
+      }
+      case 'RW': {
+        const isWeakSide = puck.pos.z < -2.2;
+        const breakoutPush = teamHasPuck && puckInOwnZone ? 4.5 : 0;
         anchorX = teamHasPuck
-          ? THREE.MathUtils.clamp(puckZoneX + attackDir * 9.5, -22, 22.5)
-          : THREE.MathUtils.clamp(puckZoneX - attackDir * 3.5, -20, 20);
-        anchorZ = 8.0;
+          ? THREE.MathUtils.clamp(puckZoneX + attackDir * (9.5 + breakoutPush), -22, 22.8)
+          : THREE.MathUtils.clamp(puckZoneX - attackDir * (onPenaltyKill ? 5.2 : 3.5), -20, 20);
+        anchorZ = teamHasPuck
+          ? (isWeakSide ? 2.8 : 7.6)
+          : (onPenaltyKill ? 4.0 : 6.8);
         break;
+      }
       case 'C':
       default:
         anchorX = teamHasPuck
-          ? THREE.MathUtils.clamp(puckZoneX + attackDir * 6.5, -21, 21.5)
+          ? THREE.MathUtils.clamp(puckZoneX + attackDir * 6.5, -21, 21.8)
           : THREE.MathUtils.clamp(puckZoneX - attackDir * 5.0, -21, 21);
-        anchorZ = THREE.MathUtils.clamp(-puck.pos.z * 0.4, -5.5, 5.5);
+        anchorZ = THREE.MathUtils.clamp(-puck.pos.z * 0.42, -5.5, 5.5);
         break;
+    }
+
+    // Give-and-go surge forward right after making a pass
+    if (ggActive) {
+      anchorX = THREE.MathUtils.clamp(skater.pos.x + attackDir * 6.0, -22, 22.5);
+    }
+
+    // Goal-side shading in our defensive zone for LD/RD when opponent controls the puck
+    if (!teamHasPuck && puckInOwnZone && (skater.spec.role === 'LD' || skater.spec.role === 'RD')) {
+      const targetSide = skater.spec.role === 'LD' ? -1 : 1;
+      let markOpp: Skater | null = null;
+      let bestOppDist = 11.0;
+      for (const opp of opponents) {
+        if (opp.inPenaltyBox || opp.knockdownTimer > 0) continue;
+        if (Math.sign(opp.pos.z || targetSide) !== targetSide && Math.abs(opp.pos.z) > 2.5) continue;
+        const dOwn = Math.hypot(opp.pos.x - ownNetX, opp.pos.z);
+        if (dOwn < bestOppDist) {
+          bestOppDist = dOwn;
+          markOpp = opp;
+        }
+      }
+      if (markOpp) {
+        // Sit 35% of the way from dangerous attacker back toward our own net ("goal-side")
+        anchorX = THREE.MathUtils.lerp(markOpp.pos.x, ownNetX, 0.35);
+        anchorZ = THREE.MathUtils.lerp(markOpp.pos.z, 0, 0.35);
+      }
     }
 
     // Hold the attacking blue line until the puck enters the zone (or delayed offside clears)!
@@ -396,13 +457,26 @@ export class AIController {
       anchorX = attackDir * safeHoldU;
     }
 
-    const dx = anchorX - skater.pos.x;
-    const dz = anchorZ - skater.pos.z;
+    let dx = anchorX - skater.pos.x;
+    let dz = anchorZ - skater.pos.z;
+    // Lightweight teammate spacing repulsion so off-ball players keep crisp passing triangles
+    for (const mate of teammates) {
+      if (mate.id === skater.id || mate.inPenaltyBox) continue;
+      const sx = skater.pos.x - mate.pos.x;
+      const sz = skater.pos.z - mate.pos.z;
+      const sd = Math.hypot(sx, sz);
+      if (sd < 3.4 && sd > 0.05) {
+        const push = (1 - sd / 3.4) * 2.2;
+        dx += (sx / sd) * push;
+        dz += (sz / sd) * push;
+      }
+    }
+
     const dist = Math.hypot(dx, dz);
-    if (dist > 1.1) {
+    if (dist > 1.05) {
       dec.moveX = dx / dist;
       dec.moveZ = dz / dist;
-      dec.sprint = false;
+      dec.sprint = ggActive && skater.stamina > 0.4;
     }
 
     return applyBlueLineSafetyGuard(dec);

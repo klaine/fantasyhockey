@@ -175,6 +175,7 @@ export class GameController {
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
+  private readonly tmpAvoid = new THREE.Vector2();
   private readonly stickObstacles: StickObstacle[] = [];
 
   constructor(
@@ -1122,6 +1123,36 @@ export class GameController {
         moveX = dec.moveX;
         moveZ = dec.moveZ;
         sprint = dec.sprint;
+
+        // Blend enemy ice-hazard & reindeer stampede avoidance into AI steering (scaled by difficulty)
+        if (!s.isBoulderRolling && s.owlLeapTimer <= 0 && !dec.shoot && !dec.passTo) {
+          this.hazards.computeHazardAvoidance(
+            s.pos.x,
+            s.pos.z,
+            s.side,
+            s.team.factionType === 'troll',
+            this.tmpAvoid
+          );
+          if (this.tmpAvoid.lengthSq() > 0.001) {
+            const avoidScale = aiDiff === 'legend' ? 0.92 : aiDiff === 'pro' ? 0.56 : 0.28;
+            moveX += this.tmpAvoid.x * avoidScale;
+            moveZ += this.tmpAvoid.y * avoidScale;
+            const mLen = Math.hypot(moveX, moveZ);
+            if (mLen > 1) {
+              moveX /= mLen;
+              moveZ /= mLen;
+            }
+          }
+        }
+
+        // Smoothly pivot stopped off-ball AI skaters so they keep their chest open to the puck!
+        if (Math.hypot(moveX, moveZ) < 0.08 && dec.faceX !== null && dec.faceZ !== null && s.canAct) {
+          const desiredYaw = Math.atan2(dec.faceX - s.pos.x, dec.faceZ - s.pos.z);
+          let diff = desiredYaw - s.yaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          s.yaw += diff * (1 - Math.exp(-delta * 6.5));
+        }
 
         if (dec.useSkill) this.tryActivateSkaterSkill(s);
         if (dec.shoot && this.puck.owner?.id === s.id) {
