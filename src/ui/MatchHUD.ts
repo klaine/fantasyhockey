@@ -20,6 +20,8 @@ export class MatchHUD {
   private selectedDifficulty: DifficultyLevel = 'pro';
   private rulesEnabled = true;
   private offsidesEnabled = true;
+  private selectedPeriodSec = 120;
+  private lastModalOpener: HTMLElement | null = null;
 
   // Cached DOM references
   private menuEl!: HTMLElement;
@@ -232,6 +234,14 @@ export class MatchHUD {
                 <button data-offsides="off">Off</button>
               </div>
             </div>
+            <div class="opt-group">
+              <span>Period</span>
+              <div class="opt-pills" id="period-pills">
+                <button data-period="60">1 min</button>
+                <button data-period="120" class="active">2 min</button>
+                <button data-period="180">3 min</button>
+              </div>
+            </div>
           </div>
 
           <div class="menu-actions">
@@ -318,7 +328,7 @@ export class MatchHUD {
         </div>
 
         <!-- Center Event Banner -->
-        <div class="event-banner hidden" id="event-banner">
+        <div class="event-banner hidden" id="event-banner" role="status" aria-live="polite">
           <div class="banner-title" id="banner-title">GOAL!</div>
           <div class="banner-sub" id="banner-sub">Scored by #10</div>
           <div class="goal-replay-actions hidden" id="goal-replay-actions">
@@ -396,6 +406,9 @@ export class MatchHUD {
           </div>
           <div class="coach-meter">
             <div class="coach-meter-fill" id="coach-meter-fill"></div>
+            <span class="coach-tier-tick" style="left:35%" aria-hidden="true"></span>
+            <span class="coach-tier-tick" style="left:65%" aria-hidden="true"></span>
+            <span class="coach-tier-tick" style="left:100%" aria-hidden="true"></span>
           </div>
           <div class="coach-spells" id="coach-spells">
             <button class="spell-btn" data-tier="1"></button>
@@ -694,6 +707,15 @@ export class MatchHUD {
         const enabled = btn.dataset.offsides === 'on';
         this.syncOffsidesMenuPills(enabled);
         this.controller.setOffsidesEnabled(enabled);
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>('#period-pills button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sec = Number(btn.dataset.period);
+        if (sec === 60 || sec === 120 || sec === 180) {
+          this.selectedPeriodSec = sec;
+          document.querySelectorAll('#period-pills button').forEach((b) => b.classList.toggle('active', b === btn));
+        }
       });
     });
 
@@ -1016,15 +1038,19 @@ export class MatchHUD {
   }
 
   private openPhoneModal(): void {
+    this.lastModalOpener = document.activeElement as HTMLElement | null;
     this.phoneModalEl.classList.remove('hidden');
     if (this.phoneBridge.getStatus().kind === 'idle') {
       this.phoneBridge.start();
     }
     this.renderQrCode(this.phoneBridge.getStatus().roomCode);
+    document.getElementById('btn-phone-close')?.focus();
   }
 
   private closePhoneModal(): void {
     this.phoneModalEl.classList.add('hidden');
+    this.lastModalOpener?.focus();
+    this.lastModalOpener = null;
   }
 
   private getControllerPairUrl(roomCode: string): string {
@@ -1139,7 +1165,7 @@ export class MatchHUD {
       difficulty: this.selectedDifficulty,
       rulesEnabled: this.rulesEnabled,
       offsidesEnabled: this.offsidesEnabled,
-      periodDurationSec: 120,
+      periodDurationSec: this.selectedPeriodSec,
     });
   }
 
@@ -1424,6 +1450,12 @@ export class MatchHUD {
         this.plSkillBadge.classList.remove('ready');
       }
       this.plSkillBadge.style.borderColor = pl.skillCooldown <= 0.05 || pl.skillActive ? pl.skillColor : 'rgba(164,212,255,0.18)';
+      const plFill =
+        pl.skillActive || pl.skillCooldown <= 0.05
+          ? 1
+          : Math.max(0, Math.min(1, 1 - pl.skillCooldown / Math.max(0.1, pl.skillMaxCooldown)));
+      this.plSkillBadge.style.setProperty('--skill-fill', `${Math.round(plFill * 100)}%`);
+      this.plSkillBadge.style.setProperty('--skill-color', pl.skillColor);
     }
 
     // P2 Away Skater Card (2P Couch Mode)

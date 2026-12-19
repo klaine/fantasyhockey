@@ -3328,3 +3328,36 @@ input:focus-visible,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ================= STICKY MENU ACTIONS, COOLDOWN BAR & TIER TICKS ================= */
+.menu-actions {
+  position: sticky;
+  bottom: -14px;
+  padding: 10px 0 6px;
+  background: linear-gradient(180deg, rgba(7, 15, 32, 0) 0%, rgba(7, 15, 32, 0.92) 30%);
+  z-index: 4;
+}
+
+.coach-meter {
+  position: relative;
+}
+
+.coach-tier-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.42);
+  transform: translateX(-1px);
+  pointer-events: none;
+}
+
+.skill-row {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--skill-color, #6ef7c8) 26%, transparent) var(--skill-fill, 100%),
+    rgba(255, 255, 255, 0.04) var(--skill-fill, 100%)
+  );
+}

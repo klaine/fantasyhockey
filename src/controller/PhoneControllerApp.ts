@@ -330,7 +330,12 @@ export function mountPhoneController(initialRoomCode: string): void {
     awayNameSpan.textContent = t.awayName;
     awayNameSpan.style.color = safeHexColor(t.awayColor, '#ff9ec2');
     if (t.skaterName) {
-      skaterLineEl.textContent = `#${t.skaterNum} ${t.skaterName}`;
+      const clk =
+        typeof t.clockSec === 'number' && typeof t.period === 'number' && t.phase !== 'menu'
+          ? ` · P${t.period} ${Math.floor(t.clockSec / 60)}:${String(t.clockSec % 60).padStart(2, '0')}`
+          : '';
+      const pp = t.powerPlay ? ` · ${t.powerPlay}` : '';
+      skaterLineEl.textContent = `#${t.skaterNum} ${t.skaterName}${clk}${pp}`;
     } else {
       skaterLineEl.textContent = t.phase === 'menu' ? 'In Main Menu' : 'Korvatunturi Clash';
     }

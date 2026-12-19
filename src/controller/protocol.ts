@@ -64,6 +64,9 @@ export interface ControllerTelemetryPacket {
   awayName: string;
   homeScore: number;
   awayScore: number;
+  period?: number;
+  clockSec?: number;
+  powerPlay?: string;
   homeColor: string;
   awayColor: string;
   myTeamName: string;
@@ -79,7 +82,7 @@ export interface ControllerTelemetryPacket {
   stamina: number;
   coachMeter: number;
   spells: ControllerSpellInfo[];
-  [key: string]: string | number | boolean | ControllerSpellInfo[];
+  [key: string]: string | number | boolean | ControllerSpellInfo[] | undefined;
 }
 
 export interface ControllerHapticPacket {

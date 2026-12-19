@@ -345,6 +345,12 @@ export class PhoneHostBridge {
     const coachMeter = isHome ? snap.homeCoachMeter : snap.awayCoachMeter;
     const coach = team.coach;
 
+    const activePen = Math.max(snap.homePenaltySec, snap.awayPenaltySec);
+    const powerPlay =
+      activePen > 0.1
+        ? `PP ${snap.awayPenaltySec > snap.homePenaltySec ? snap.homeTeam.shortName : snap.awayTeam.shortName} ${Math.ceil(activePen)}s`
+        : '';
+
     const pkt: ControllerTelemetryPacket = {
       assignedSide: side,
       phase: snap.phase,
@@ -352,6 +358,9 @@ export class PhoneHostBridge {
       awayName: snap.awayTeam.shortName,
       homeScore: snap.homeScore,
       awayScore: snap.awayScore,
+      period: snap.period,
+      clockSec: Math.max(0, Math.floor(snap.clockSec)),
+      powerPlay,
       homeColor: snap.homeTeam.primaryColor,
       awayColor: snap.awayTeam.primaryColor,
       myTeamName: team.shortName,
