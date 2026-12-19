@@ -392,6 +392,13 @@ export class HazardsAndVFX {
   private readonly sparkMatCache = new Map<string, THREE.MeshBasicMaterial>();
   private readonly sparkMatSet = new Set<THREE.Material>();
   private readonly reindeerHitCooldown = new Map<string, number>();
+  private readonly iceCarveGeo = (() => {
+    const g = new THREE.PlaneGeometry(0.11, 1.0);
+    g.rotateX(-Math.PI / 2);
+    return g;
+  })();
+  private readonly iceCarves: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; age: number; life: number }[] = [];
+  private iceCarveCursor = 0;
   private readonly tmpIceSample: IceModifierSample = {
     speedMult: 1.0,
     gripMult: 1.0,
@@ -420,6 +427,7 @@ export class HazardsAndVFX {
       this.ringGeo,
       this.discGeo,
       this.bellGeo,
+      this.iceCarveGeo,
     ]);
     this.sleighGroup = buildMiniSantaSleigh();
     this.sleighGroup.visible = false;
@@ -583,6 +591,10 @@ export class HazardsAndVFX {
     this.refCharmHalo.visible = false;
     for (const w of this.windStreaks) w.mesh.visible = false;
     for (const c of this.auroraCurtains) c.visible = false;
+    for (const sc of this.iceCarves) {
+      sc.age = sc.life;
+      sc.mesh.visible = false;
+    }
     if (this.decoy) {
       this.group.remove(this.decoy.group);
       this.disposeObjectTree(this.decoy.group);
@@ -1320,6 +1332,38 @@ export class HazardsAndVFX {
     }
   }
 
+  /**
+   * Stamps a thin fading white skate-cut mark onto the ice using a bounded 48-decal ring buffer.
+   */
+  public spawnIceCarve(x: number, z: number, yaw: number, length = 1.15): void {
+    const MAX_CARVES = 48;
+    const life = 3.2;
+    let slot: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; age: number; life: number };
+    if (this.iceCarves.length < MAX_CARVES) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#eef8ff',
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.iceCarveGeo, mat);
+      mesh.position.y = RINK_DIMENSIONS.iceY + 0.005;
+      this.group.add(mesh);
+      slot = { mesh, mat, age: 0, life };
+      this.iceCarves.push(slot);
+    } else {
+      slot = this.iceCarves[this.iceCarveCursor % MAX_CARVES];
+      this.iceCarveCursor = (this.iceCarveCursor + 1) % MAX_CARVES;
+      slot.age = 0;
+      slot.life = life;
+    }
+    slot.mesh.position.set(x, RINK_DIMENSIONS.iceY + 0.005, z);
+    slot.mesh.rotation.y = yaw;
+    slot.mesh.scale.set(1, 1, THREE.MathUtils.clamp(length, 0.5, 2.1));
+    slot.mat.opacity = 0.34;
+    slot.mesh.visible = true;
+  }
+
   public isPointInStinkCloud(x: number, z: number): boolean {
     for (const p of this.patches) {
       if (p.kind === 'stink_cloud' && Math.hypot(x - p.x, z - p.z) <= p.radius + 1.5) {
@@ -1672,6 +1716,16 @@ export class HazardsAndVFX {
     }
 
     // 4. Santa's Sleigh Flyby (rich golden stardust rain!)
+    for (let i = 0; i < this.iceCarves.length; i++) {
+      const sc = this.iceCarves[i];
+      if (!sc.mesh.visible) continue;
+      sc.age += delta;
+      if (sc.age >= sc.life) {
+        sc.mesh.visible = false;
+      } else {
+        sc.mat.opacity = 0.34 * (1 - sc.age / sc.life);
+      }
+    }
     if (this.sleighTimer > 0) {
       this.sleighTimer -= delta;
       this.sleighGroup.position.x += this.sleighDir * 22 * delta;

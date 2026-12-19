@@ -1483,6 +1483,7 @@ export interface ArticulatedRig {
   bladeTipLocal: THREE.Vector3;
   handRightBone: THREE.Object3D | null;
   headBone: THREE.Object3D | null;
+  chestBone: THREE.Object3D | null;
   stickMount: THREE.Group | null;
   getBladePocketWorld: (out: THREE.Vector3) => boolean;
   getAnimState: () => RigAnimState;
@@ -1709,11 +1710,35 @@ function createRigController(
 
     nextAction.setLoop(cfg.loop ? THREE.LoopRepeat : THREE.LoopOnce, cfg.loop ? Infinity : 1);
     nextAction.clampWhenFinished = !cfg.loop;
-    nextAction.reset();
+
+    const isStrideSwap =
+      (currentState === 'skate' && state === 'sprint') ||
+      (currentState === 'sprint' && state === 'skate');
+    if (isStrideSwap && currentAction) {
+      // Sync normalized stride phase between skate & sprint so hitting Sprint never hitches the legs!
+      const prevDur = currentAction.getClip().duration || 1;
+      const nextDur = nextAction.getClip().duration || 1;
+      const normPhase = (currentAction.time % prevDur) / prevDur;
+      nextAction.reset();
+      nextAction.time = normPhase * nextDur;
+    } else {
+      nextAction.reset();
+    }
     nextAction.play();
 
     if (currentAction && currentAction !== nextAction) {
-      currentAction.crossFadeTo(nextAction, 0.16, false);
+      const isSnappy =
+        state === 'poke' ||
+        state === 'sweep' ||
+        state === 'check' ||
+        state === 'shoot' ||
+        state === 'dodge_left' ||
+        state === 'dodge_right';
+      const isLocomotion =
+        (state === 'idle' || state === 'skate' || state === 'sprint') &&
+        (currentState === 'idle' || currentState === 'skate' || currentState === 'sprint');
+      const fadeDur = isSnappy ? 0.08 : isLocomotion ? 0.24 : 0.15;
+      currentAction.crossFadeTo(nextAction, fadeDur, false);
     }
     currentAction = nextAction;
     currentState = state;
@@ -2110,6 +2135,7 @@ function createRigController(
     bladeTipLocal,
     handRightBone,
     headBone,
+    chestBone,
     stickMount,
     getBladePocketWorld,
     getAnimState: () => currentState ?? initialAnim,

@@ -1185,6 +1185,8 @@ export class GameController {
         roleSpeedScale *= 0.96;
       }
 
+      const isDefender = s.spec.role === 'LD' || s.spec.role === 'RD';
+      const backSkateTarget = !activeHumanFrame && isDefender ? this.puck.pos : null;
       const { hardBrake, hitBoardHard, slipSpun } = s.update(
         delta,
         moveX,
@@ -1193,12 +1195,14 @@ export class GameController {
         this.puck.owner?.id === s.id,
         surface,
         roleSpeedScale,
-        this.stickObstacles
+        this.stickObstacles,
+        backSkateTarget
       );
       s.applyHeadLook(this.puck.pos.x, this.puck.pos.z, delta);
 
-      if (hardBrake && Math.random() < 0.35) {
+      if (hardBrake && Math.random() < 0.45) {
         this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.08, s.pos.z, '#e8f6ff', 3, 2.8);
+        this.hazards.spawnIceCarve(s.pos.x, s.pos.z, s.yaw + Math.PI * 0.5, 0.95);
         if (isHomeHuman || isAwayHuman) this.sound.playIceScrape();
       }
       if (slipSpun) {
@@ -1334,6 +1338,7 @@ export class GameController {
         this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.6, goalie.pos.z, '#8ce8ff', 10, 5.2);
       } else if (gOut.iceSpray) {
         this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.08, goalie.pos.z, '#e6f6ff', 3, 2.8, 6.5);
+        this.hazards.spawnIceCarve(goalie.pos.x, goalie.pos.z, goalie.yaw + Math.PI * 0.5, 1.05);
       }
       if (gOut.crackerHit) {
         this.sound.playFireworkPop();

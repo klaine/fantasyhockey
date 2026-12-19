@@ -362,7 +362,10 @@ export class Skater implements PuckOwnerRef {
   private idlePhase = 0;
   private leanRoll = 0;
   private leanPitch = 0;
+  private boardBraceTilt = 0;
+  private chestLeadYaw = 0;
   private headLookYaw = 0;
+  private isBackSkating = false;
   private cutSprayCooldown = 0;
   public reachTarget: THREE.Vector3 | null = null;
   private reachCatchHoldTimer = 0;
@@ -450,7 +453,10 @@ export class Skater implements PuckOwnerRef {
     this.lastInputMag = 0;
     this.leanRoll = 0;
     this.leanPitch = 0;
+    this.boardBraceTilt = 0;
+    this.chestLeadYaw = 0;
     this.headLookYaw = 0;
+    this.isBackSkating = false;
     this.cutSprayCooldown = 0;
     this.rig.modelRoot.rotation.set(0, 0, 0);
     this.rig.modelRoot.position.y = 0;
@@ -645,7 +651,8 @@ export class Skater implements PuckOwnerRef {
     hasPuck: boolean,
     surface: IceModifierSample,
     teamSpeedBonus = 1.0,
-    stickObstacles?: readonly StickObstacle[]
+    stickObstacles?: readonly StickObstacle[],
+    backSkateFaceTarget?: { x: number; z: number } | null
   ): { hardBrake: boolean; hitBoardHard: boolean; slipSpun: boolean } {
     let hardBrake = false;
     let hitBoardHard = false;
@@ -759,6 +766,9 @@ export class Skater implements PuckOwnerRef {
       (hasPuck ? 0.94 : 1.0) *
       (this.windupCharge > 0.05 ? 0.68 : 1.0);
 
+    this.isBackSkating = false;
+    const weightScale = THREE.MathUtils.clamp(this.weight, 0.78, 1.35);
+
     // Special ice movement modes!
     if (isBoulderRoll && this.canAct) {
       // Heavy rolling moss boulder: maintains strong forward bowling momentum on ice with wide carving steers!
@@ -812,29 +822,76 @@ export class Skater implements PuckOwnerRef {
         this.vel.z = dirZ * nextSpeed;
       } else {
         const grip = this.slipSpinTimer > 0 ? 0.2 : effSurfaceGrip;
-        const brakeBoost = hardBrake ? 1.48 : 1.0;
-        const rate = (this.accelRate / Math.max(this.maxSpeed, 1)) * 1.45 * grip * brakeBoost;
+        // Two-stage stride acceleration: explosive first 3 strides, tapering toward top speed!
+        const speedFrac = Math.min(1, curSpeed / Math.max(1, this.maxSpeed));
+        const burstFactor = THREE.MathUtils.lerp(1.36, 0.88, speedFrac);
+        const brakeBoost = hardBrake ? 1.52 : 1.0;
+        const rate = ((this.accelRate / Math.max(this.maxSpeed, 1)) * 1.42 * grip * brakeBoost * burstFactor) / Math.sqrt(weightScale);
         const steerFactor = 1 - Math.exp(-delta * rate);
         this.vel.x += (targetVx - this.vel.x) * steerFactor;
         this.vel.z += (targetVz - this.vel.z) * steerFactor;
+
+        // Anisotropic edge bite: bleed excess velocity sideways relative to skate blades for true carving arcs!
+        if (!isAirborneOwl && this.slipSpinTimer <= 0 && curSpeed > 1.2) {
+          const fx = Math.sin(this.yaw);
+          const fz = Math.cos(this.yaw);
+          const rx = -fz;
+          const rz = fx;
+          const vLat = this.vel.x * rx + this.vel.z * rz;
+          const edgeBite = (4.8 * grip) / Math.sqrt(weightScale);
+          const latKeep = Math.exp(-delta * edgeBite);
+          const latRemoved = vLat * (1 - latKeep);
+          this.vel.x -= rx * latRemoved;
+          this.vel.z -= rz * latRemoved;
+        }
       }
 
-      // Only turn facing toward movement input when NOT spinning out uncontrollably on ice!
+      // Check backward-skating ("defenseman transition"): keep hips open toward puck while gliding backward!
       if (this.slipSpinTimer <= 0) {
-        const desiredYaw = Math.atan2(moveX, moveZ);
+        let desiredYaw = Math.atan2(moveX, moveZ);
+        if (backSkateFaceTarget && !hasPuck && !isSprinting && curSpeed < this.maxSpeed * 0.88) {
+          const toPx = backSkateFaceTarget.x - this.pos.x;
+          const toPz = backSkateFaceTarget.z - this.pos.z;
+          const pDist = Math.hypot(toPx, toPz);
+          if (pDist > 1.5 && pDist < 22) {
+            const pDirX = toPx / pDist;
+            const pDirZ = toPz / pDist;
+            const moveDotPuck = dirX * pDirX + dirZ * pDirZ;
+            if (moveDotPuck < -0.35) {
+              desiredYaw = Math.atan2(pDirX, pDirZ);
+              this.isBackSkating = true;
+            }
+          }
+        }
         let diff = desiredYaw - this.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         const speedNorm = Math.min(1, curSpeed / 10.5);
-        const turnRate = isSleighWarp ? 26.0 : THREE.MathUtils.lerp(15.5, 11.2, speedNorm);
+        const turnBase = isSleighWarp ? 26.0 : THREE.MathUtils.lerp(15.5, 11.0, speedNorm);
+        const turnRate = turnBase / Math.sqrt(weightScale);
         this.yaw += diff * (1 - Math.exp(-delta * turnRate));
       }
     } else {
-      // Natural ice glide damping (airborne owl glides smoothly with low drag)
-      const dampRate = this.knockdownTimer > 0 ? 2.4 : isAirborneOwl ? 0.7 : 1.85;
-      const glideDamp = Math.exp(-dampRate * delta);
-      this.vel.x *= glideDamp;
-      this.vel.z *= glideDamp;
+      // Anisotropic ice-blade coasting: low forward glide drag, higher sideways edge drag!
+      if (isAirborneOwl || this.knockdownTimer > 0) {
+        const dampRate = this.knockdownTimer > 0 ? 2.4 : 0.65;
+        const glideDamp = Math.exp(-dampRate * delta);
+        this.vel.x *= glideDamp;
+        this.vel.z *= glideDamp;
+      } else {
+        const fx = Math.sin(this.yaw);
+        const fz = Math.cos(this.yaw);
+        const rx = -fz;
+        const rz = fx;
+        const vFwd = this.vel.x * fx + this.vel.z * fz;
+        const vLat = this.vel.x * rx + this.vel.z * rz;
+        const fwdDamp = Math.exp((-0.82 / Math.sqrt(weightScale)) * delta);
+        const latDamp = Math.exp((-5.2 * effSurfaceGrip) * delta);
+        const nf = vFwd * fwdDamp;
+        const nl = vLat * latDamp;
+        this.vel.x = fx * nf + rx * nl;
+        this.vel.z = fz * nf + rz * nl;
+      }
     }
 
     // Apply external wind (Coach Arctic Tailwind)
@@ -847,8 +904,8 @@ export class Skater implements PuckOwnerRef {
     this.pos.z += this.vel.z * delta;
     this.pos.y = RINK_DIMENSIONS.iceY;
 
-    // Collide with rounded rink boards & solid goal cages
-    const boardRestitution = isBoulderRoll ? 0.82 : 0.32;
+    // Collide with rounded rink boards & solid goal cages (soft glancing slide instead of rubber bounce!)
+    const boardRestitution = isBoulderRoll ? 0.82 : 0.12;
     const bRes = resolveRinkBounds(this.pos, this.vel, MATCH_CONFIG.skaterRadius, boardRestitution, false);
     if (bRes.hitBoard) {
       if (isBoulderRoll && Math.hypot(this.vel.x, this.vel.z) > 1.5) {
@@ -857,6 +914,9 @@ export class Skater implements PuckOwnerRef {
         hitBoardHard = true;
       } else if (bRes.impactSpeed > 7.5) {
         hitBoardHard = true;
+        this.boardBraceTilt = -Math.min(0.22, bRes.impactSpeed * 0.022);
+      } else if (bRes.impactSpeed > 2.8) {
+        this.boardBraceTilt = -0.09;
       }
     }
     resolveSkaterGoalCageCollision(this.pos, this.vel, MATCH_CONFIG.skaterRadius);
@@ -884,21 +944,30 @@ export class Skater implements PuckOwnerRef {
       this.cutSprayCooldown = 0.22;
     }
 
-    // Smooth carving bank (roll into turn) + forward acceleration / braking pitch
+    // Smooth carving bank (weight-scaled roll into turn) + acceleration/braking pitch + board-brace tilt + chest lead
     const speedNormLean = Math.min(1, speed / 9.0);
+    const weightLean = THREE.MathUtils.clamp(1.0 / Math.sqrt(weightScale), 0.78, 1.24);
     const targetRoll =
       this.canAct && !isBoulderRoll && !isRibbonSpin && this.slipSpinTimer <= 0
-        ? THREE.MathUtils.clamp(-yawRate * speedNormLean * 0.048, -0.26, 0.26)
+        ? THREE.MathUtils.clamp(-yawRate * speedNormLean * 0.048 * weightLean, -0.28, 0.28)
         : 0;
     const targetPitch =
       this.canAct && !isBoulderRoll && !isRibbonSpin
-        ? hardBrake
-          ? -0.14
-          : THREE.MathUtils.clamp(accelFwd * 0.018 + (speedNormLean * 0.085), -0.14, 0.19)
+        ? (hardBrake
+            ? -0.14
+            : this.isBackSkating
+              ? -0.05
+              : THREE.MathUtils.clamp(accelFwd * 0.018 + speedNormLean * 0.085, -0.14, 0.19)) + this.boardBraceTilt
+        : 0;
+    const targetChestLead =
+      this.canAct && !isBoulderRoll && !isRibbonSpin
+        ? THREE.MathUtils.clamp(yawRate * 0.036, -0.22, 0.22)
         : 0;
     const leanAlpha = 1 - Math.exp(-delta * 10.5);
     this.leanRoll = THREE.MathUtils.lerp(this.leanRoll, targetRoll, leanAlpha);
     this.leanPitch = THREE.MathUtils.lerp(this.leanPitch, targetPitch, leanAlpha);
+    this.chestLeadYaw = THREE.MathUtils.lerp(this.chestLeadYaw, targetChestLead, 1 - Math.exp(-delta * 11.5));
+    this.boardBraceTilt *= Math.exp(-delta * 8.0);
 
     // Sync world transform BEFORE stick collision solver so root.matrixWorld reflects this frame's exact pos/yaw!
     this.syncTransform();
@@ -1118,12 +1187,13 @@ export class Skater implements PuckOwnerRef {
       speedScale = THREE.MathUtils.clamp((speed / 6.4) * tireScale, 0.75, 1.35);
       alignStickToIce = true;
     } else if (speed > 0.45) {
-      // Smooth low-cadence glide when coasting with no input instead of frantically pumping legs
+      // Smooth low-cadence glide when coasting, or reversed stride when skating backward defending!
       const isCoasting = this.lastInputMag < 0.1 && speed > 1.2;
       anim = 'skate';
-      speedScale = isCoasting
+      const mag = isCoasting
         ? 0.28
         : THREE.MathUtils.clamp(speed / 5.0, 0.5, 1.25) * (this.stamina < 0.25 ? 0.88 : 1.0);
+      speedScale = this.isBackSkating ? -Math.max(0.55, mag * 0.82) : mag;
       alignStickToIce = true;
     } else {
       anim = 'idle';
@@ -1282,9 +1352,12 @@ export class Skater implements PuckOwnerRef {
   }
 
   /**
-   * Gently turns the skater's head bone (±35°) to track the puck after skeletal animation updates.
+   * Gently turns the skater's head bone (±35°) to track the puck and twists chest into hard turns after animation updates.
    */
   public applyHeadLook(targetX: number, targetZ: number, delta: number): void {
+    if (this.rig.chestBone && Math.abs(this.chestLeadYaw) > 0.002) {
+      this.rig.chestBone.rotation.y += this.chestLeadYaw;
+    }
     const head = this.rig.headBone;
     if (!head) return;
     let desired = 0;
