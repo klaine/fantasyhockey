@@ -929,7 +929,7 @@ export const TEAMS: Record<TeamId, TeamSpec> = {
           eyeColor: '#ffdf38',
           headgear: 'iron_pot',
         },
-        stats: { speed: 5, accel: 5, shotPower: 7, passing: 5, checking: 10, balance: 10, trickiness: 4 },
+        stats: { speed: 6, accel: 6, shotPower: 7, passing: 5, checking: 10, balance: 10, trickiness: 4 },
         skill: {
           id: 'tundra_belch',
           name: 'Tundra Belch Gust',

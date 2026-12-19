@@ -71,6 +71,14 @@ export interface SkaterHUDSnapshot {
   skillColor: string;
 }
 
+export interface TeamBoxscore {
+  shots: number;
+  saves: number;
+  hits: number;
+  faceoffsWon: number;
+  ppGoals: number;
+}
+
 export interface MatchHUDSnapshot {
   phase: MatchPhase;
   canResumeMatch: boolean;
@@ -98,6 +106,7 @@ export interface MatchHUDSnapshot {
   delayedPenaltySide: 'home' | 'away' | null;
   delayedOffsideSide: 'home' | 'away' | null;
   refStatusText: string;
+  stats: { home: TeamBoxscore; away: TeamBoxscore };
   replay: ReplayHUDSnapshot;
 }
 
@@ -149,6 +158,10 @@ export class GameController {
   private replayReturnCamMode: 'broadcast' | 'action' | 'off' = 'broadcast';
   private homeScore = 0;
   private awayScore = 0;
+  private readonly boxscore: { home: TeamBoxscore; away: TeamBoxscore } = {
+    home: { shots: 0, saves: 0, hits: 0, faceoffsWon: 0, ppGoals: 0 },
+    away: { shots: 0, saves: 0, hits: 0, faceoffsWon: 0, ppGoals: 0 },
+  };
   private period = 1;
   private clockSec = MATCH_CONFIG.periodDurationSec;
   private phaseTimer = 0;
@@ -227,6 +240,8 @@ export class GameController {
     this.settings = { ...newSettings };
     this.homeScore = 0;
     this.awayScore = 0;
+    this.boxscore.home = { shots: 0, saves: 0, hits: 0, faceoffsWon: 0, ppGoals: 0 };
+    this.boxscore.away = { shots: 0, saves: 0, hits: 0, faceoffsWon: 0, ppGoals: 0 };
     this.period = 1;
     this.clockSec = this.settings.periodDurationSec;
     this.aiCoachThinkTimer = 4;
@@ -871,8 +886,10 @@ export class GameController {
           : Math.random() < aiDrawChance;
         if (homeDraw && !awayDraw) {
           this.puck.vel.set(-5.5, 0, (Math.random() - 0.5) * 3.0);
+          this.boxscore.home.faceoffsWon++;
         } else if (awayDraw && !homeDraw) {
           this.puck.vel.set(5.5, 0, (Math.random() - 0.5) * 3.0);
+          this.boxscore.away.faceoffsWon++;
         } else {
           this.puck.vel.set((Math.random() - 0.5) * 4.0, 0, (Math.random() - 0.5) * 3.5);
         }
@@ -1335,6 +1352,7 @@ export class GameController {
       const gOut = goalie.update(delta, this.puck, decoyPos, gDiff, puckFrameStart, this.stickObstacles);
       if (gOut.saved) {
         shotSavedByGoalie = true;
+        this.boxscore[goalie.side].saves++;
         this.sound.playGoalieSave(goalie.pos.x / 30);
         if (Math.hypot(this.puck.vel.x, this.puck.vel.z) > 10) {
           this.sound.playCrowdCheer(0.65);
@@ -1762,6 +1780,7 @@ export class GameController {
     skater.windupCharge = 0;
 
     this.puck.releaseWithImpulse(dirX * speed, liftY, dirZ * speed, skater.side, skater.id, 0.26);
+    this.boxscore[skater.side].shots++;
     this.sound.playShot(isSlapShot, skater.pos.x / 30);
     this.coachManager.addMeter(skater.side, isSlapShot ? 6 : 4);
     if (isSlapShot && charge > 0.65) {
@@ -2630,7 +2649,10 @@ export class GameController {
       if (knocked) {
         // Brief anti-stunlock protection so you never get chain-checked right after getting up
         victim.knockdownImmuneTimer = Math.max(victim.knockdownImmuneTimer, 2.5);
-        this.sound.playBodyCheck();
+        this.boxscore[attacker.side].hits++;
+        this.sound.playBodyCheck(victim.pos.x / 30);
+        this.sound.playCrowdCheer(0.5);
+        this.onHapticEvent?.('hit');
         this.cameraRig.addShake(attacker.shockCheckReady || isBoulder ? 0.42 : 0.28);
         this.crowd.boostExcitement(0.68);
         this.coachManager.addMeter(attacker.side, 6);
@@ -3055,6 +3077,7 @@ export class GameController {
     const scoringActive = scorers.filter((s) => !s.inPenaltyBox).length;
     const concedingActive = concedingSkaters.filter((s) => !s.inPenaltyBox).length;
     if (scoringActive > concedingActive) {
+      this.boxscore[scoringSide].ppGoals++;
       let earliestPen: Skater | null = null;
       for (const cs of concedingSkaters) {
         if (cs.inPenaltyBox && (!earliestPen || cs.penaltyTimer < earliestPen.penaltyTimer)) {
@@ -3358,6 +3381,7 @@ export class GameController {
       delayedPenaltySide: this.referee.delayedPenaltySide,
       delayedOffsideSide: this.delayedOffsideSide,
       refStatusText,
+      stats: { home: this.boxscore.home, away: this.boxscore.away },
       replay: this.replay.getHUDSnapshot(),
     };
   }

@@ -1380,14 +1380,13 @@ export class HazardsAndVFX {
     x: number,
     z: number,
     skaterSide: 'home' | 'away',
-    isTroll: boolean,
+    _isTroll: boolean,
     out: THREE.Vector2
   ): void {
     out.set(0, 0);
     for (const p of this.patches) {
       if (p.ownerSide === skaterSide) continue;
       if (p.kind === 'stink_cloud') continue;
-      if (isTroll && (p.kind === 'mucus' || p.kind === 'snot_slush')) continue;
       const avoidR = p.radius + 1.35;
       const dx = x - p.x;
       const dz = z - p.z;
@@ -1416,7 +1415,7 @@ export class HazardsAndVFX {
     x: number,
     z: number,
     skaterSide: 'home' | 'away',
-    isTroll: boolean,
+    _isTroll: boolean,
     windX: number,
     windZ: number
   ): IceModifierSample {
@@ -1432,10 +1431,10 @@ export class HazardsAndVFX {
       if (p.kind === 'molasses' && p.ownerSide !== skaterSide) {
         out.speedMult = Math.min(out.speedMult, 0.65);
         out.gripMult = Math.min(out.gripMult, 0.85);
-      } else if (p.kind === 'snot_slush' && !isTroll && p.ownerSide !== skaterSide) {
+      } else if (p.kind === 'snot_slush' && p.ownerSide !== skaterSide) {
         out.speedMult = Math.min(out.speedMult, 0.72);
         out.gripMult = Math.min(out.gripMult, 0.68);
-      } else if (p.kind === 'mucus' && !isTroll && p.ownerSide !== skaterSide) {
+      } else if (p.kind === 'mucus' && p.ownerSide !== skaterSide) {
         out.slipSpin = true;
         out.gripMult = Math.min(out.gripMult, 0.25);
       } else if (p.kind === 'frost_ribbon') {

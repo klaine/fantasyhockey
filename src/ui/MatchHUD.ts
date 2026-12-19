@@ -334,6 +334,7 @@ export class MatchHUD {
           <div class="goal-replay-actions hidden" id="goal-replay-actions">
             <button class="btn-secondary btn-sm btn-goal-replay" id="btn-goal-replay">🎬 Watch Goal Replay [R]</button>
           </div>
+          <div class="finish-boxscore hidden" id="finish-boxscore"></div>
           <div class="finish-actions hidden" id="finish-actions">
             <button class="btn-primary btn-sm" id="btn-rematch">Play Rematch</button>
             <button class="btn-secondary btn-sm" id="btn-finish-replay">🎬 Replay Highlights</button>
@@ -1428,6 +1429,42 @@ export class MatchHUD {
         snap.phase !== 'goal' || !snap.replay.available
       );
       this.finishActionsEl.classList.toggle('hidden', snap.phase !== 'finished');
+      const boxEl = document.getElementById('finish-boxscore');
+      if (boxEl) {
+        boxEl.classList.toggle('hidden', snap.phase !== 'finished');
+        if (snap.phase === 'finished') {
+          const hs = snap.stats.home;
+          const as = snap.stats.away;
+          const rows: [string, number, number][] = [
+            ['SOG', hs.shots, as.shots],
+            ['Saves', hs.saves, as.saves],
+            ['Hits', hs.hits, as.hits],
+            ['FO Won', hs.faceoffsWon, as.faceoffsWon],
+            ['PP Goals', hs.ppGoals, as.ppGoals],
+          ];
+          boxEl.innerHTML = '';
+          const hdr = document.createElement('div');
+          hdr.className = 'bs-row bs-head';
+          for (const txt of [snap.homeTeam.shortName, 'STAT', snap.awayTeam.shortName]) {
+            const sp = document.createElement('span');
+            sp.textContent = txt;
+            hdr.appendChild(sp);
+          }
+          boxEl.appendChild(hdr);
+          for (const [label, hv, av] of rows) {
+            const row = document.createElement('div');
+            row.className = 'bs-row';
+            const l = document.createElement('b');
+            l.textContent = String(hv);
+            const m = document.createElement('span');
+            m.textContent = label;
+            const r = document.createElement('b');
+            r.textContent = String(av);
+            row.append(l, m, r);
+            boxEl.appendChild(row);
+          }
+        }
+      }
       this.btnFinishReplay.classList.toggle('hidden', !snap.replay.available);
     }
 
