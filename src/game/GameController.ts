@@ -1285,6 +1285,8 @@ export class GameController {
         this.crowd.boostExcitement(0.65);
         this.coachManager.addMeter(goalie.side, 8);
         this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.6, goalie.pos.z, '#8ce8ff', 10, 5.2);
+      } else if (gOut.iceSpray) {
+        this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.08, goalie.pos.z, '#e6f6ff', 3, 2.8, 6.5);
       }
       if (gOut.crackerHit) {
         this.sound.playFireworkPop();
