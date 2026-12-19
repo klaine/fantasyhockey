@@ -55,7 +55,6 @@ export class Puck {
 
   private readonly tmpBlade = new THREE.Vector3();
   private readonly baseMat: THREE.MeshStandardMaterial;
-  private dribblePhase = 0;
   private wobbleAmt = 0;
   private wobblePhase = 0;
 
@@ -168,7 +167,6 @@ export class Puck {
     this.lastShooterId = null;
     this.lastCarrierId = null;
     this.lastTouchSide = null;
-    this.dribblePhase = 0;
     this.wobbleAmt = 0;
     this.mesh.rotation.set(0, 0, 0);
     this.pos.set(x, RINK_DIMENSIONS.iceY + dropHeight, z);
@@ -242,33 +240,20 @@ export class Puck {
     if (this.owner) {
       this.owner.getBladeWorldPosition(this.tmpBlade);
 
-      // Velocity feedforward removes high-speed skating lag so the puck stays right on the stick blade
-      // while retaining a subtle forehand/backhand stickhandling sway when skating with possession!
-      let carryVx = 0;
-      let carryVz = 0;
+      // Velocity feedforward removes high-speed skating lag so the puck stays right on the 3D stick blade!
+      // Single source of truth: the rendered stick blade drives the forehand/backhand stickhandling sway.
       if (this.owner.vel) {
-        carryVx = this.owner.vel.x;
-        carryVz = this.owner.vel.z;
-        this.pos.x += carryVx * delta;
-        this.pos.z += carryVz * delta;
+        this.pos.x += this.owner.vel.x * delta;
+        this.pos.z += this.owner.vel.z * delta;
       }
 
-      const carrySpd = Math.hypot(carryVx, carryVz);
-      this.dribblePhase += delta * (4.2 + Math.min(6.0, carrySpd * 0.55));
-      const swayMag = carrySpd > 0.6 ? Math.min(0.085, carrySpd * 0.012) : 0.02;
-      const rightX = carrySpd > 0.6 ? -carryVz / carrySpd : 0;
-      const rightZ = carrySpd > 0.6 ? carryVx / carrySpd : 1;
-      const sway = Math.sin(this.dribblePhase) * swayMag;
-      const targetBladeX = this.tmpBlade.x + rightX * sway;
-      const targetBladeZ = this.tmpBlade.z + rightZ * sway;
-
-      const followAlpha = 1 - Math.exp(-delta * 26);
-      this.pos.x = THREE.MathUtils.lerp(this.pos.x, targetBladeX, followAlpha);
-      this.pos.z = THREE.MathUtils.lerp(this.pos.z, targetBladeZ, followAlpha);
+      const followAlpha = 1 - Math.exp(-delta * 30);
+      this.pos.x = THREE.MathUtils.lerp(this.pos.x, this.tmpBlade.x, followAlpha);
+      this.pos.z = THREE.MathUtils.lerp(this.pos.z, this.tmpBlade.z, followAlpha);
       this.pos.y = THREE.MathUtils.lerp(
         this.pos.y,
         Math.max(RINK_DIMENSIONS.iceY + 0.025, this.tmpBlade.y),
-        1 - Math.exp(-delta * 32)
+        1 - Math.exp(-delta * 34)
       );
 
       // Smoothly settle carried puck flat on the ice blade pocket
@@ -681,9 +666,13 @@ export class Puck {
     this.magicCore.position.set(x, y, z);
     this.glowHalo.position.set(x, RINK_DIMENSIONS.iceY + 0.012, z);
     const heightAboveIce = Math.max(0, y - RINK_DIMENSIONS.iceY);
-    const shadowScale = Math.max(0.45, 1 - heightAboveIce * 0.28);
-    this.shadowMesh.position.set(x, RINK_DIMENSIONS.iceY + 0.004, z);
+    const shadowScale = Math.min(1.75, 1.0 + heightAboveIce * 0.45);
+    this.shadowMesh.position.set(x, RINK_DIMENSIONS.iceY + 0.008, z);
     this.shadowMesh.scale.setScalar(shadowScale);
+    (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(
+      0.14,
+      0.42 - heightAboveIce * 0.2
+    );
   }
 
   public restoreLivePose(): void {
@@ -699,8 +688,12 @@ export class Puck {
     this.magicCore.position.copy(this.pos);
     this.glowHalo.position.set(this.pos.x, RINK_DIMENSIONS.iceY + 0.012, this.pos.z);
     const heightAboveIce = Math.max(0, this.pos.y - RINK_DIMENSIONS.iceY);
-    const shadowScale = Math.max(0.45, 1 - heightAboveIce * 0.28);
-    this.shadowMesh.position.set(this.pos.x, RINK_DIMENSIONS.iceY + 0.004, this.pos.z);
+    const shadowScale = Math.min(1.75, 1.0 + heightAboveIce * 0.45);
+    this.shadowMesh.position.set(this.pos.x, RINK_DIMENSIONS.iceY + 0.008, this.pos.z);
     this.shadowMesh.scale.setScalar(shadowScale);
+    (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(
+      0.14,
+      0.42 - heightAboveIce * 0.2
+    );
   }
 }

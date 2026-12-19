@@ -609,9 +609,13 @@ export class Skater implements PuckOwnerRef {
 
     // Track the ACTUAL 3D rendered hockey stick blade pocket so the puck visibly stays cradled on the blade!
     if (this.rig.getBladePocketWorld(out)) {
-      // Nudge just ~0.07m forward along the skater's facing direction so the puck rests snugly against the blade tape
-      out.x += sinY * 0.07;
-      out.z += cosY * 0.07;
+      // Soft-hands catch cushion briefly pulls blade inward along incoming pass,
+      // and slight inner-curve nudge keeps puck cradled on the taped side during tight carves!
+      const catchPull = this.reachCatchHoldTimer > 0 ? (this.reachCatchHoldTimer / 0.22) * -0.075 : 0;
+      const fwdNudge = 0.07 + catchPull;
+      const innerSign = this.rig.bladeTipLocal.x >= 0 ? -1 : 1;
+      out.x += sinY * fwdNudge + rightX * innerSign * 0.025;
+      out.z += cosY * fwdNudge + rightZ * innerSign * 0.025;
       out.y = RINK_DIMENSIONS.iceY + 0.025;
       this.tmpVec.set(0, 0, 0);
       resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);

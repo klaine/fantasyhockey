@@ -1549,6 +1549,7 @@ function createRigController(
   );
   let smoothedGripBlend = hasTwoHandChains ? 0.92 : 0;
   let strideSwayTime = 0;
+  let shootAnimTime = 0;
 
   const tmpHandWorld = new THREE.Vector3();
   const tmpHandScale = new THREE.Vector3();
@@ -1740,10 +1741,16 @@ function createRigController(
       root.updateMatrixWorld(true);
       strideSwayTime += delta;
 
+      // Track elapsed shot follow-through time for a dynamic down-and-up strike arc!
+      if (currentState === 'shoot') {
+        shootAnimTime = Math.min(0.28, shootAnimTime + delta);
+      } else {
+        shootAnimTime = 0;
+      }
+
       // Determine desired two-handed hockey stick grip strength:
       // - 1.0 locked grip whenever carrying the puck, winding up, shooting, or deking
-      // - Strong athletic two-handed ready grip during normal skating / idle / checking
-      // - Releases bottom hand naturally for one-handed pokes, celebrations, knockdowns, penalty bench
+      // - Releases bottom hand naturally on pokes, sweeps, off-puck sprints, celebrations & knockdowns
       const hasPuck = ignorePuckCollision;
       let targetGripBlend = 0;
       if (hasTwoHandChains) {
@@ -1764,12 +1771,13 @@ function createRigController(
         } else if (currentState === 'check') {
           targetGripBlend = 0.72;
         } else if (currentState === 'sprint') {
-          targetGripBlend = 0.82;
+          // Authentic one-handed top-knob sprint when chasing off-puck!
+          targetGripBlend = 0.25;
         } else {
           targetGripBlend = 0.94;
         }
       }
-      const gripAlpha = delta > 0 ? Math.min(1, delta * 14) : 1;
+      const gripAlpha = delta > 0 ? 1 - Math.exp(-delta * 14) : 1;
       smoothedGripBlend = THREE.MathUtils.lerp(smoothedGripBlend, targetGripBlend, gripAlpha);
 
       // Phase 1: Position the top hand via 2-bone IK into an athletic hockey grip in front of the hip/torso
@@ -1864,24 +1872,28 @@ function createRigController(
             .normalize()
             .applyQuaternion(tmpRootQuat);
           computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
-          stickMount.quaternion.slerp(tmpTargetQuat, Math.min(1, delta * 24));
+          stickMount.quaternion.slerp(tmpTargetQuat, delta > 0 ? 1 - Math.exp(-delta * 24) : 1);
         }
-        stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, Math.min(1, delta * 16));
+        stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, delta > 0 ? 1 - Math.exp(-delta * 16) : 1);
       } else if (currentState === 'shoot' || currentState === 'poke') {
-        // Crisp hockey follow-through (forward & up across body) or low forward poke check
+        // Dynamic down-and-up hockey strike arc (zero launch delay!) or extended one-handed poke check
         if (currentState === 'shoot') {
-          const shootTheta = 0.52;
+          const arcT = THREE.MathUtils.clamp(shootAnimTime / 0.24, 0, 1);
+          const easedArc = 1 - Math.pow(1 - arcT, 3);
+          const shootTheta = THREE.MathUtils.lerp(-0.42, 0.72, easedArc);
+          const acrossSide = THREE.MathUtils.lerp(bladeSideSign * 0.22, -bladeSideSign * 0.42, easedArc);
           tmpWorldDir
-            .set(-bladeSideSign * 0.34, Math.sin(shootTheta) * 0.94, Math.cos(shootTheta) * 0.94)
+            .set(acrossSide, Math.sin(shootTheta) * 0.92, Math.cos(shootTheta) * 0.92)
             .normalize()
             .applyQuaternion(tmpRootQuat);
           tmpTargetWorld.copy(tmpHandWorld).addScaledVector(tmpWorldDir, worldStickLen);
+          // Open blade face slightly backward through the shot follow-through
           tmpBladeHintWorld
-            .set(0, Math.cos(shootTheta), -Math.sin(shootTheta))
+            .set(0, Math.cos(shootTheta), -Math.sin(shootTheta) - 0.26 * easedArc)
             .normalize()
             .applyQuaternion(tmpRootQuat);
         } else {
-          tmpTargetWorld.set(bladeSideSign * 0.14, 0.14, 1.42).applyMatrix4(root.matrixWorld);
+          tmpTargetWorld.set(bladeSideSign * 0.14, 0.14, 1.48).applyMatrix4(root.matrixWorld);
         }
 
         constrainStickTipWorld(
@@ -1898,18 +1910,26 @@ function createRigController(
         if (tmpWorldDir.lengthSq() > 1e-4) {
           tmpWorldDir.normalize();
           computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
-          stickMount.quaternion.slerp(tmpTargetQuat, Math.min(1, delta * 26));
+          stickMount.quaternion.slerp(tmpTargetQuat, delta > 0 ? 1 - Math.exp(-delta * 26) : 1);
         }
-        stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, Math.min(1, delta * 16));
+        stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, delta > 0 ? 1 - Math.exp(-delta * 16) : 1);
       } else if (alignStickToIce || reachTargetWorld) {
         if (reachTargetWorld) {
           tmpTargetWorld.copy(reachTargetWorld);
+          // Softly cup blade forward when reaching to catch an incoming pass
+          tmpBladeHintWorld.set(0, 1, 0.26).normalize().applyQuaternion(tmpRootQuat);
         } else {
-          // Subtle, organic stickhandling cradle when carrying the puck so the blade visibly works the puck!
+          // Single-source-of-truth stickhandling cradle when carrying the puck (puck rides this blade!)
           tmpTargetWorld.copy(bladeTipLocal);
           if (hasPuck && twoHandedStick) {
             tmpTargetWorld.x += Math.sin(strideSwayTime * 4.4) * 0.14;
             tmpTargetWorld.z += Math.cos(strideSwayTime * 4.4) * 0.04;
+            // Subtle forward blade cupping keeps puck trapped on the ice
+            tmpBladeHintWorld.set(0, 1, 0.22).normalize().applyQuaternion(tmpRootQuat);
+          } else if (currentState === 'sprint' && !hasPuck) {
+            // Trail blade slightly behind/side when sprinting off-puck with one hand on the knob
+            tmpTargetWorld.x += bladeSideSign * 0.34;
+            tmpTargetWorld.z -= 0.26;
           }
           tmpTargetWorld.applyMatrix4(root.matrixWorld);
         }
@@ -1954,7 +1974,7 @@ function createRigController(
         if (reachDist > 0.01) {
           tmpWorldDir.divideScalar(reachDist);
           computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
-          stickMount.quaternion.slerp(tmpTargetQuat, Math.min(1, delta * 26));
+          stickMount.quaternion.slerp(tmpTargetQuat, delta > 0 ? 1 - Math.exp(-delta * 26) : 1);
 
           const desiredLenScale =
             reachTargetWorld && reachDist > worldStickLen
@@ -1963,13 +1983,13 @@ function createRigController(
           stickMount.scale.y = THREE.MathUtils.lerp(
             stickMount.scale.y,
             desiredLenScale,
-            Math.min(1, delta * 18)
+            delta > 0 ? 1 - Math.exp(-delta * 18) : 1
           );
         }
       } else {
         // Free swing poses (sweeps, spins, knockdowns, celebrations)
-        stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, Math.min(1, delta * 14));
-        stickMount.quaternion.slerp(tmpSwingQuat, Math.min(1, delta * 12));
+        stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, delta > 0 ? 1 - Math.exp(-delta * 14) : 1);
+        stickMount.quaternion.slerp(tmpSwingQuat, delta > 0 ? 1 - Math.exp(-delta * 12) : 1);
       }
 
       // Final hard non-penetration pass on the actual post-slerp world stick tip:
@@ -2023,7 +2043,8 @@ function createRigController(
 
           const minGrip = 0.2 * boneScale;
           const maxGrip = 0.46 * boneScale;
-          let prefGrip = (windupCharge > 0.02 ? 0.36 : hasPuck ? 0.33 : 0.31) * boneScale;
+          // Slide bottom hand lower down the shaft for slap-shot leverage!
+          let prefGrip = (windupCharge > 0.02 ? THREE.MathUtils.lerp(0.33, 0.43, windupCharge) : hasPuck ? 0.33 : 0.31) * boneScale;
 
           // Keep grip point within bottom arm's physical reach by sliding cleanly along the shaft if needed
           tmpShoulderRel.subVectors(tmpOffShoulder, tmpHandWorld);
