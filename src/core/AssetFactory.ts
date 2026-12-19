@@ -828,15 +828,24 @@ export class AssetFactory {
     hCtx.fillStyle = 'rgb(128, 128, 128)';
     hCtx.fillRect(0, 0, size, size);
 
+    // Wrap-drawn frost clouds eliminate tiling grid seams across the ice sheet
     for (let i = 0; i < 95; i++) {
       const x = rand() * size;
       const y = rand() * size;
       const r = 30 + rand() * 95;
-      const g = rCtx.createRadialGradient(x, y, 4, x, y, r);
-      g.addColorStop(0, 'rgba(145, 145, 145, 0.36)');
-      g.addColorStop(1, 'rgba(26, 26, 26, 0)');
-      rCtx.fillStyle = g;
-      rCtx.fillRect(x - r, y - r, r * 2, r * 2);
+      for (const ox of [-size, 0, size]) {
+        const px = x + ox;
+        if (px + r < 0 || px - r > size) continue;
+        for (const oy of [-size, 0, size]) {
+          const py = y + oy;
+          if (py + r < 0 || py - r > size) continue;
+          const g = rCtx.createRadialGradient(px, py, 4, px, py, r);
+          g.addColorStop(0, 'rgba(145, 145, 145, 0.36)');
+          g.addColorStop(1, 'rgba(64, 64, 64, 0)');
+          rCtx.fillStyle = g;
+          rCtx.fillRect(px - r, py - r, r * 2, r * 2);
+        }
+      }
     }
 
     for (let i = 0; i < 1200; i++) {

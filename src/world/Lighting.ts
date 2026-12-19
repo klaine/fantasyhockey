@@ -118,6 +118,8 @@ export function createLightingSystem(): LightingSystem {
       // Primary directional light (low Arctic dusk sun -> crisp moonlight)
       moonLight.color.copy(duskDirColor).lerp(blueDirColor, t1).lerp(nightDirColor, t2);
       moonLight.intensity = THREE.MathUtils.lerp(2.05, 1.35, THREE.MathUtils.smoothstep(nightFactor, 0, 0.85));
+      // Soften cool polar-night IBL reflections slightly during warm Kaamos dusk
+      scene.environmentIntensity = THREE.MathUtils.lerp(0.55, 0.88, THREE.MathUtils.smoothstep(nightFactor, 0.1, 0.85));
 
       // Fog & scene background tint match the horizon seamlessly
       if (scene.fog instanceof THREE.FogExp2) {

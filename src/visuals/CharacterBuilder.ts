@@ -111,6 +111,71 @@ const sharedGeo = {
 const materialCache = new Map<string, THREE.MeshStandardMaterial>();
 const badgeTextureCache = new Map<string, THREE.CanvasTexture>();
 
+let cachedShadowMat: THREE.MeshBasicMaterial | null = null;
+function getSoftShadowMat(): THREE.MeshBasicMaterial {
+  if (cachedShadowMat) return cachedShadowMat;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+  g.addColorStop(0, 'rgba(7, 18, 38, 0.56)');
+  g.addColorStop(0.55, 'rgba(7, 18, 38, 0.30)');
+  g.addColorStop(1, 'rgba(7, 18, 38, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  cachedShadowMat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+  });
+  return cachedShadowMat;
+}
+
+let cachedClothBumpTex: THREE.CanvasTexture | null = null;
+function getClothBumpTexture(): THREE.CanvasTexture {
+  if (cachedClothBumpTex) return cachedClothBumpTex;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 2) {
+    ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.14)';
+    ctx.fillRect(0, y, 64, 1);
+  }
+  for (let x = 0; x < 64; x += 2) {
+    ctx.fillStyle = x % 4 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)';
+    ctx.fillRect(x, 0, 1, 64);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.needsUpdate = true;
+  cachedClothBumpTex = tex;
+  return tex;
+}
+
+const jerseyMatCache = new Map<string, THREE.MeshStandardMaterial>();
+function getJerseyMat(color: string, roughness = 0.74, metalness = 0.05): THREE.MeshStandardMaterial {
+  const key = `${color}|${roughness}|${metalness}`;
+  const existing = jerseyMatCache.get(key);
+  if (existing) return existing;
+  const mat = new THREE.MeshStandardMaterial({
+    color,
+    roughness,
+    metalness,
+    bumpMap: getClothBumpTexture(),
+    bumpScale: 0.015,
+  });
+  jerseyMatCache.set(key, mat);
+  return mat;
+}
+
 function makeMat(
   color: string,
   roughness = 0.72,
@@ -2178,8 +2243,8 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     }
   }
 
-  // Dress body parts in crisp faction hockey jerseys and unique per-character skin tone on sculpted KayKit head!
-  const jerseyMat = makeMat(team.primaryColor, 0.72, 0.06);
+  // Dress body parts in crisp woven-fabric faction hockey jerseys and unique per-character skin tone!
+  const jerseyMat = getJerseyMat(team.primaryColor, 0.74, 0.05);
   const pantsColor =
     team.factionType === 'troll'
       ? '#363228'
@@ -2340,16 +2405,8 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     stickHandBone.add(stickMount);
   }
 
-  // Ground contact shadow + skill aura ring
-  const shadowMesh = new THREE.Mesh(
-    sharedGeo.shadowDisc,
-    new THREE.MeshBasicMaterial({
-      color: '#071226',
-      transparent: true,
-      opacity: 0.44,
-      depthWrite: false,
-    })
-  );
+  // Soft radial contact shadow + skill aura ring
+  const shadowMesh = new THREE.Mesh(sharedGeo.shadowDisc, getSoftShadowMat());
   shadowMesh.position.y = 0.008;
   shadowMesh.scale.setScalar(char.widthScale * (isGoalie ? 1.25 : 1.0));
   root.add(shadowMesh);
@@ -2665,10 +2722,7 @@ export function buildCoachRig(coach: CoachSpec, team: TeamSpec): ArticulatedRig 
     root.add(bucket);
   }
 
-  const shadowMesh = new THREE.Mesh(
-    sharedGeo.shadowDisc,
-    new THREE.MeshBasicMaterial({ color: '#071226', transparent: true, opacity: 0.4, depthWrite: false })
-  );
+  const shadowMesh = new THREE.Mesh(sharedGeo.shadowDisc, getSoftShadowMat());
   shadowMesh.position.y = 0.008;
   root.add(shadowMesh);
 

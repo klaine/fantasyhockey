@@ -12,10 +12,10 @@ export class RinkMarkers {
   private readonly chargeArcMat: THREE.MeshBasicMaterial;
   private readonly aimChevron: THREE.Mesh;
 
-  // Mouse ice cursor reticle & subtle aim line
+  // Mouse ice cursor reticle & crisp ribbon aim guideline
   private readonly mouseReticle: THREE.Group;
-  private readonly aimLine: THREE.Line;
-  private readonly aimLinePos: Float32Array;
+  private readonly aimLine: THREE.Mesh;
+  private readonly aimLineMat: THREE.MeshBasicMaterial;
 
   constructor(theme: 'home' | 'away' = 'home') {
     this.theme = theme;
@@ -136,20 +136,16 @@ export class RinkMarkers {
     this.mouseReticle.renderOrder = 6;
     this.mouseReticle.visible = false;
 
-    // 6. Subtle aim guideline from player toward mouse cursor
-    this.aimLinePos = new Float32Array(6);
-    const aimLineGeo = new THREE.BufferGeometry();
-    aimLineGeo.setAttribute('position', new THREE.BufferAttribute(this.aimLinePos, 3));
-    this.aimLine = new THREE.Line(
-      aimLineGeo,
-      new THREE.LineBasicMaterial({
-        color: '#7efce0',
-        transparent: true,
-        opacity: 0.32,
-        depthWrite: false,
-      })
-    );
-    this.aimLine.frustumCulled = false;
+    // 6. Crisp translucent ground ribbon guideline from player toward mouse cursor (reads on every GPU!)
+    const aimGeo = new THREE.PlaneGeometry(0.1, 1.0);
+    aimGeo.rotateX(-Math.PI / 2);
+    this.aimLineMat = new THREE.MeshBasicMaterial({
+      color: '#7efce0',
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    this.aimLine = new THREE.Mesh(aimGeo, this.aimLineMat);
     this.aimLine.visible = false;
 
     this.group.add(
@@ -261,24 +257,23 @@ export class RinkMarkers {
       );
 
       const dist = Math.hypot(mouseAimPoint.x - playerX, mouseAimPoint.z - playerZ);
-      this.aimLine.visible = dist > 1.1;
+      this.aimLine.visible = dist > 1.2;
       if (this.aimLine.visible) {
-        const lineMat = this.aimLine.material as THREE.LineBasicMaterial;
-        lineMat.color.set(
+        this.aimLineMat.color.set(
           hasPuck && passCharge > 0.05 ? '#66fff0' : hasPuck ? '#ffd866' : '#7efce0'
         );
-        lineMat.opacity =
-          hasPuck && passCharge > 0.05 ? 0.55 + passCharge * 0.35 : hasPuck ? 0.45 : 0.24;
-        // Start slightly outside player ring, end at cursor
+        this.aimLineMat.opacity =
+          hasPuck && passCharge > 0.05 ? 0.48 + passCharge * 0.32 : hasPuck ? 0.38 : 0.22;
+        const startOff = 0.9;
+        const endOff = 0.38;
+        const segLen = Math.max(0.1, dist - startOff - endOff);
         const ux = (mouseAimPoint.x - playerX) / dist;
         const uz = (mouseAimPoint.z - playerZ) / dist;
-        this.aimLinePos[0] = playerX + ux * 0.9;
-        this.aimLinePos[1] = y;
-        this.aimLinePos[2] = playerZ + uz * 0.9;
-        this.aimLinePos[3] = mouseAimPoint.x;
-        this.aimLinePos[4] = y;
-        this.aimLinePos[5] = mouseAimPoint.z;
-        (this.aimLine.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        const midX = playerX + ux * (startOff + segLen * 0.5);
+        const midZ = playerZ + uz * (startOff + segLen * 0.5);
+        this.aimLine.position.set(midX, y, midZ);
+        this.aimLine.rotation.y = Math.atan2(ux, uz);
+        this.aimLine.scale.set(hasPuck && passCharge > 0.05 ? 1.45 : 1.0, 1, segLen);
       }
     } else {
       this.mouseReticle.visible = false;
