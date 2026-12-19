@@ -362,6 +362,7 @@ export class Skater implements PuckOwnerRef {
   private idlePhase = 0;
   private leanRoll = 0;
   private leanPitch = 0;
+  private headLookYaw = 0;
   private cutSprayCooldown = 0;
   public reachTarget: THREE.Vector3 | null = null;
   private reachCatchHoldTimer = 0;
@@ -449,6 +450,7 @@ export class Skater implements PuckOwnerRef {
     this.lastInputMag = 0;
     this.leanRoll = 0;
     this.leanPitch = 0;
+    this.headLookYaw = 0;
     this.cutSprayCooldown = 0;
     this.rig.modelRoot.rotation.set(0, 0, 0);
     this.rig.modelRoot.position.y = 0;
@@ -1273,6 +1275,28 @@ export class Skater implements PuckOwnerRef {
       anim === 'dodge_right';
     this.rig.setAnimState(anim, 1.0);
     this.rig.updateAnimation(animDelta, alignStick, null, stickObstacles, this.id, hasPuck, windup);
+  }
+
+  /**
+   * Gently turns the skater's head bone (±35°) to track the puck after skeletal animation updates.
+   */
+  public applyHeadLook(targetX: number, targetZ: number, delta: number): void {
+    const head = this.rig.headBone;
+    if (!head) return;
+    let desired = 0;
+    if (this.canAct && !this.inPenaltyBox && !this.isBoulderRolling && !this.isRibbonSpinActive) {
+      const dx = targetX - this.pos.x;
+      const dz = targetZ - this.pos.z;
+      if (dx * dx + dz * dz > 0.36) {
+        const toTargetYaw = Math.atan2(dx, dz);
+        let diff = toTargetYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        desired = THREE.MathUtils.clamp(diff * 0.72, -0.62, 0.62);
+      }
+    }
+    this.headLookYaw = THREE.MathUtils.lerp(this.headLookYaw, desired, 1 - Math.exp(-delta * 9.0));
+    head.rotation.y += this.headLookYaw;
   }
 
   public restoreLivePose(stickObstacles?: readonly StickObstacle[]): void {

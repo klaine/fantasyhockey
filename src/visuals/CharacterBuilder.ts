@@ -1482,6 +1482,7 @@ export interface ArticulatedRig {
   auraMesh: THREE.Mesh;
   bladeTipLocal: THREE.Vector3;
   handRightBone: THREE.Object3D | null;
+  headBone: THREE.Object3D | null;
   stickMount: THREE.Group | null;
   getBladePocketWorld: (out: THREE.Vector3) => boolean;
   getAnimState: () => RigAnimState;
@@ -1528,6 +1529,7 @@ function createRigController(
   // Left-shot (isRightHanded=false): top hand = Right (-X), bottom hand = Left (+X)
   // Right-shot (isRightHanded=true): top hand = Left (+X), bottom hand = Right (-X)
   const chestBone = getBone(bones, 'chest') ?? null;
+  const headBone = getBone(bones, 'head') ?? null;
   const topSideSuffix = isRightHanded ? 'l' : 'r';
   const offSideSuffix = isRightHanded ? 'r' : 'l';
   const topUpperArm = getBone(bones, `upperarm.${topSideSuffix}`) ?? null;
@@ -2086,6 +2088,7 @@ function createRigController(
     auraMesh,
     bladeTipLocal,
     handRightBone,
+    headBone,
     stickMount,
     getBladePocketWorld,
     getAnimState: () => currentState ?? initialAnim,

@@ -55,6 +55,9 @@ export class Puck {
 
   private readonly tmpBlade = new THREE.Vector3();
   private readonly baseMat: THREE.MeshStandardMaterial;
+  private dribblePhase = 0;
+  private wobbleAmt = 0;
+  private wobblePhase = 0;
 
   constructor() {
     this.group = new THREE.Group();
@@ -165,6 +168,9 @@ export class Puck {
     this.lastShooterId = null;
     this.lastCarrierId = null;
     this.lastTouchSide = null;
+    this.dribblePhase = 0;
+    this.wobbleAmt = 0;
+    this.mesh.rotation.set(0, 0, 0);
     this.pos.set(x, RINK_DIMENSIONS.iceY + dropHeight, z);
     this.prevPos.copy(this.pos);
     this.vel.set(0, 0, 0);
@@ -188,6 +194,8 @@ export class Puck {
     this.lastTouchSide = side;
     this.lastShooterId = shooterId;
     this.pickupCooldown = cooldown;
+    const speed = Math.hypot(vx, vy, vz);
+    this.wobbleAmt = Math.min(0.65, this.wobbleAmt + speed * 0.018);
   }
 
   public update(
@@ -235,20 +243,38 @@ export class Puck {
       this.owner.getBladeWorldPosition(this.tmpBlade);
 
       // Velocity feedforward removes high-speed skating lag so the puck stays right on the stick blade
-      // while retaining a subtle, believable ice-glide cushion on sharp turns and stickhandling cuts!
+      // while retaining a subtle forehand/backhand stickhandling sway when skating with possession!
+      let carryVx = 0;
+      let carryVz = 0;
       if (this.owner.vel) {
-        this.pos.x += this.owner.vel.x * delta;
-        this.pos.z += this.owner.vel.z * delta;
+        carryVx = this.owner.vel.x;
+        carryVz = this.owner.vel.z;
+        this.pos.x += carryVx * delta;
+        this.pos.z += carryVz * delta;
       }
 
+      const carrySpd = Math.hypot(carryVx, carryVz);
+      this.dribblePhase += delta * (4.2 + Math.min(6.0, carrySpd * 0.55));
+      const swayMag = carrySpd > 0.6 ? Math.min(0.085, carrySpd * 0.012) : 0.02;
+      const rightX = carrySpd > 0.6 ? -carryVz / carrySpd : 0;
+      const rightZ = carrySpd > 0.6 ? carryVx / carrySpd : 1;
+      const sway = Math.sin(this.dribblePhase) * swayMag;
+      const targetBladeX = this.tmpBlade.x + rightX * sway;
+      const targetBladeZ = this.tmpBlade.z + rightZ * sway;
+
       const followAlpha = 1 - Math.exp(-delta * 26);
-      this.pos.x = THREE.MathUtils.lerp(this.pos.x, this.tmpBlade.x, followAlpha);
-      this.pos.z = THREE.MathUtils.lerp(this.pos.z, this.tmpBlade.z, followAlpha);
+      this.pos.x = THREE.MathUtils.lerp(this.pos.x, targetBladeX, followAlpha);
+      this.pos.z = THREE.MathUtils.lerp(this.pos.z, targetBladeZ, followAlpha);
       this.pos.y = THREE.MathUtils.lerp(
         this.pos.y,
         Math.max(RINK_DIMENSIONS.iceY + 0.025, this.tmpBlade.y),
         1 - Math.exp(-delta * 32)
       );
+
+      // Smoothly settle carried puck flat on the ice blade pocket
+      this.wobbleAmt *= Math.exp(-delta * 14);
+      this.mesh.rotation.x = THREE.MathUtils.lerp(this.mesh.rotation.x, 0, 1 - Math.exp(-delta * 18));
+      this.mesh.rotation.z = THREE.MathUtils.lerp(this.mesh.rotation.z, 0, 1 - Math.exp(-delta * 18));
 
       // Smooth exponential leash: allow brief natural catch-in from pickup, then keep puck believably near the blade pocket
       const dxB = this.pos.x - this.tmpBlade.x;
@@ -396,6 +422,7 @@ export class Puck {
           combinedBounce.normalX = bRes.normalX;
           combinedBounce.normalZ = bRes.normalZ;
         }
+        this.wobbleAmt = Math.min(0.75, Math.max(this.wobbleAmt, bRes.impactSpeed * 0.032));
         // Chaotic deflection if coated in Troll Ricochet Muck
         if (this.ricochetTimer > 0) {
           this.vel.z += (Math.random() - 0.5) * 4.5;
@@ -405,9 +432,23 @@ export class Puck {
 
     // Restore frame-start prevPos so post-step swept pass catches cover the full frame!
     this.prevPos.set(frameStartX, frameStartY, frameStartZ);
-    // Subtle visual puck spin proportional to speed
+    // Subtle visual puck spin proportional to speed + settling edge wobble after shots/bounces!
+    if (combinedBounce.hitPost) {
+      this.wobbleAmt = 0.85;
+    }
     if (hSpeed > 0.5) {
       this.mesh.rotation.y += (hSpeed * 0.9 + 2.0) * delta;
+    }
+    if (this.wobbleAmt > 0.01) {
+      this.wobblePhase += delta * (14.0 + hSpeed * 0.6);
+      this.mesh.rotation.x = Math.sin(this.wobblePhase) * this.wobbleAmt;
+      this.mesh.rotation.z = Math.cos(this.wobblePhase * 1.3) * this.wobbleAmt * 0.8;
+      const wobbleDecay = onIce ? 3.8 : 0.9;
+      this.wobbleAmt *= Math.exp(-delta * wobbleDecay);
+    } else {
+      this.wobbleAmt = 0;
+      this.mesh.rotation.x = 0;
+      this.mesh.rotation.z = 0;
     }
 
     this.updateTrailAndVisuals();

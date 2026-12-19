@@ -1195,6 +1195,7 @@ export class GameController {
         roleSpeedScale,
         this.stickObstacles
       );
+      s.applyHeadLook(this.puck.pos.x, this.puck.pos.z, delta);
 
       if (hardBrake && Math.random() < 0.35) {
         this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.08, s.pos.z, '#e8f6ff', 3, 2.8);
