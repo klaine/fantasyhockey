@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RINK_DIMENSIONS, type QualityLevel } from '../config/settings';
 import type { AssetFactory } from '../core/AssetFactory';
 import { getTerrainHeight } from '../world/Terrain';
@@ -109,36 +110,49 @@ export class CrowdSystem {
       roughness: 0.74,
     });
 
-    const buildBleacher = (centerX: number) => {
-      const b = new THREE.Group();
+    // Merge all static bleacher timber & snow frost geometries into 2 draw calls total (down from ~30!)
+    const timberParts: THREE.BufferGeometry[] = [];
+    const snowParts: THREE.BufferGeometry[] = [];
+    const pushBox = (
+      arr: THREE.BufferGeometry[],
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number
+    ) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(x, y, z);
+      arr.push(g);
+    };
+    for (const centerX of [-11.2, 11.2]) {
       const width = 14.5;
       const baseZ = 16.0;
       for (let tier = 0; tier < 3; tier++) {
         const y = 0.45 + tier * 0.68;
         const z = baseZ + tier * 0.92;
-        const plank = new THREE.Mesh(new THREE.BoxGeometry(width, 0.14, 0.68), timberMat);
-        plank.position.set(centerX, y, z);
-        plank.castShadow = true;
-        plank.receiveShadow = true;
-        b.add(plank);
-
-        const frostEdge = new THREE.Mesh(new THREE.BoxGeometry(width, 0.05, 0.14), snowMat);
-        frostEdge.position.set(centerX, y + 0.08, z + 0.28);
-        b.add(frostEdge);
-
+        pushBox(timberParts, width, 0.14, 0.68, centerX, y, z);
+        pushBox(snowParts, width, 0.05, 0.14, centerX, y + 0.08, z + 0.28);
         for (const px of [-width * 0.44, 0, width * 0.44]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, y, 0.16), timberMat);
-          leg.position.set(centerX + px, y * 0.5, z);
-          b.add(leg);
+          pushBox(timberParts, 0.16, y, 0.16, centerX + px, y * 0.5, z);
         }
       }
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(width, 0.12, 0.12), timberMat);
-      rail.position.set(centerX, 2.7, baseZ + 2.32);
-      b.add(rail);
-      return b;
-    };
-
-    this.group.add(buildBleacher(-11.2), buildBleacher(11.2));
+      pushBox(timberParts, width, 0.12, 0.12, centerX, 2.7, baseZ + 2.32);
+    }
+    const mergedTimberGeo = mergeGeometries(timberParts, false);
+    if (mergedTimberGeo) {
+      const timberMesh = new THREE.Mesh(mergedTimberGeo, timberMat);
+      timberMesh.castShadow = true;
+      timberMesh.receiveShadow = true;
+      this.group.add(timberMesh);
+    }
+    const mergedSnowGeo = mergeGeometries(snowParts, false);
+    if (mergedSnowGeo) {
+      this.group.add(new THREE.Mesh(mergedSnowGeo, snowMat));
+    }
+    timberParts.forEach((g) => g.dispose());
+    snowParts.forEach((g) => g.dispose());
 
     // 2. Populate spectator slots strictly outside the regulation rounded rink boards!
     const skinTones = ['#f2cab0', '#e8bc9c', '#f5d2ba', '#dfb090', '#7c9658'];

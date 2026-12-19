@@ -116,6 +116,7 @@ function buildChalet(
     wreath: THREE.MeshStandardMaterial;
     redAccent: THREE.MeshStandardMaterial;
     glowSprite: THREE.SpriteMaterial;
+    groundSpill: THREE.MeshBasicMaterial;
   }
 ): { mesh: THREE.Group; chimneyLocalTop?: THREE.Vector3; eaveLocalAnchor: THREE.Vector3 } {
   const g = new THREE.Group();
@@ -463,14 +464,7 @@ function buildChalet(
 
   const groundSpill = new THREE.Mesh(
     new THREE.CircleGeometry(w * 0.62, 18),
-    new THREE.MeshBasicMaterial({
-      map: assets.textures.softGlowSprite,
-      color: '#ffaa44',
-      transparent: true,
-      opacity: 0.24,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
+    sharedMats.groundSpill
   );
   groundSpill.rotation.x = -Math.PI / 2;
   groundSpill.position.set(0, 0.04, frontZ + 1.9);
@@ -853,6 +847,14 @@ export function createVillage(assets: AssetFactory): VillageBuildResult {
       color: '#ffba5c',
       transparent: true,
       opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+    groundSpill: new THREE.MeshBasicMaterial({
+      map: assets.textures.softGlowSprite,
+      color: '#ffaa44',
+      transparent: true,
+      opacity: 0.24,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
