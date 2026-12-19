@@ -62,6 +62,7 @@ export async function bootstrapDesktop(): Promise<void> {
   const phoneBridge = new PhoneHostBridge((side, remoteState) => {
     game.setPhoneInput(side, remoteState);
   });
+  game.onHapticEvent = (kind) => phoneBridge.sendHaptic(kind);
 
   engine.scene.add(
     sky.group,

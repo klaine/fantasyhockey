@@ -76,8 +76,15 @@ export class SoundEngine {
     return this.ctx;
   }
 
-  private outputNode(ctx: AudioContext): AudioNode {
-    return this.masterGain ?? ctx.destination;
+  private outputNode(ctx: AudioContext, pan = 0): AudioNode {
+    const dest = this.masterGain ?? ctx.destination;
+    if (Math.abs(pan) > 0.02 && typeof ctx.createStereoPanner === 'function') {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-0.85, Math.min(0.85, pan));
+      p.connect(dest);
+      return p;
+    }
+    return dest;
   }
 
   private allowPlay(key: string, cooldownMs: number): boolean {
@@ -88,7 +95,7 @@ export class SoundEngine {
     return true;
   }
 
-  public playGoalieSave(): void {
+  public playGoalieSave(pan = 0): void {
     if (!this.allowPlay('save', 90)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -101,7 +108,7 @@ export class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(68 * jitter, now + 0.11);
     gain.gain.setValueAtTime(0.28, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    osc.connect(gain).connect(this.outputNode(ctx));
+    osc.connect(gain).connect(this.outputNode(ctx, pan));
     osc.start(now);
     osc.stop(now + 0.13);
   }
@@ -121,11 +128,12 @@ export class SoundEngine {
     this.noiseBuffer = buffer;
   }
 
-  public playPass(charge = 0): void {
+  public playPass(charge = 0, pan = 0): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const c = Math.max(0, Math.min(1, charge));
+    const out = this.outputNode(ctx, pan);
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = c > 0.45 ? 'sawtooth' : 'triangle';
@@ -133,7 +141,7 @@ export class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(110 + c * 35, now + 0.065 + c * 0.02);
     gain.gain.setValueAtTime(0.18 + c * 0.11, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07 + c * 0.025);
-    osc.connect(gain).connect(this.outputNode(ctx));
+    osc.connect(gain).connect(out);
     osc.start(now);
     osc.stop(now + 0.1);
 
@@ -148,16 +156,17 @@ export class SoundEngine {
       const ng = ctx.createGain();
       ng.gain.setValueAtTime(0.12 * c, now);
       ng.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
-      noise.connect(filter).connect(ng).connect(this.outputNode(ctx));
+      noise.connect(filter).connect(ng).connect(out);
       noise.start(now);
       noise.stop(now + 0.075);
     }
   }
 
-  public playShot(isSlapShot: boolean): void {
+  public playShot(isSlapShot: boolean, pan = 0): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
+    const out = this.outputNode(ctx, pan);
 
     // Punchy wood slap + low boom
     const osc = ctx.createOscillator();
@@ -167,7 +176,7 @@ export class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(52, now + (isSlapShot ? 0.16 : 0.09));
     g.gain.setValueAtTime(isSlapShot ? 0.28 : 0.18, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + (isSlapShot ? 0.18 : 0.1));
-    osc.connect(g).connect(this.outputNode(ctx));
+    osc.connect(g).connect(out);
     osc.start(now);
     osc.stop(now + 0.19);
 
@@ -185,11 +194,12 @@ export class SoundEngine {
     noise.stop(now + 0.1);
   }
 
-  public playPostPing(): void {
+  public playPostPing(pan = 0): void {
     if (!this.allowPlay('post', 90)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const out = this.outputNode(ctx, pan);
     const jitter = 0.97 + Math.random() * 0.06;
     for (const freq of [1320 * jitter, 2180 * jitter]) {
       const osc = ctx.createOscillator();
@@ -198,13 +208,13 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(freq, now);
       g.gain.setValueAtTime(0.16, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
-      osc.connect(g).connect(this.outputNode(ctx));
+      osc.connect(g).connect(out);
       osc.start(now);
       osc.stop(now + 0.44);
     }
   }
 
-  public playBoardHit(intensity = 0.7): void {
+  public playBoardHit(intensity = 0.7, pan = 0): void {
     if (!this.allowPlay('board', 70)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -216,16 +226,17 @@ export class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
     g.gain.setValueAtTime(Math.min(0.32, 0.12 + intensity * 0.2), now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    osc.connect(g).connect(this.outputNode(ctx));
+    osc.connect(g).connect(this.outputNode(ctx, pan));
     osc.start(now);
     osc.stop(now + 0.16);
   }
 
-  public playBodyCheck(): void {
+  public playBodyCheck(pan = 0): void {
     if (!this.allowPlay('check', 80)) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
+    const out = this.outputNode(ctx, pan);
     const thump = ctx.createOscillator();
     const tg = ctx.createGain();
     thump.type = 'sine';
@@ -233,7 +244,7 @@ export class SoundEngine {
     thump.frequency.exponentialRampToValueAtTime(36, now + 0.14);
     tg.gain.setValueAtTime(0.3, now);
     tg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    thump.connect(tg).connect(this.outputNode(ctx));
+    thump.connect(tg).connect(out);
     thump.start(now);
     thump.stop(now + 0.17);
 
@@ -245,7 +256,7 @@ export class SoundEngine {
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.24, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    noise.connect(filter).connect(g).connect(this.outputNode(ctx));
+    noise.connect(filter).connect(g).connect(out);
     noise.start(now);
     noise.stop(now + 0.2);
   }
@@ -299,28 +310,44 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Deep stadium brass foghorn chord
+    // Deep detuned outdoor Lapland stadium brass chord with soft arena echo tail!
+    const delay = ctx.createDelay(0.6);
+    delay.delayTime.value = 0.24;
+    const fb = ctx.createGain();
+    fb.gain.value = 0.28;
+    const echoGain = ctx.createGain();
+    echoGain.gain.value = 0.34;
+    const dryOut = this.outputNode(ctx);
+    delay.connect(fb).connect(delay);
+    delay.connect(echoGain).connect(dryOut);
+
     const freqs = [110, 138.6, 164.8];
     for (const f of freqs) {
-      const osc = ctx.createOscillator();
-      const filter = ctx.createBiquadFilter();
-      const g = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(f, now);
-      filter.type = 'lowpass';
-      filter.frequency.value = 540;
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.11, now + 0.08);
-      g.gain.setValueAtTime(0.11, now + 1.15);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 1.55);
-      osc.connect(filter).connect(g).connect(this.outputNode(ctx));
-      osc.start(now);
-      osc.stop(now + 1.6);
+      for (const detune of [-7, 7]) {
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f, now);
+        osc.detune.value = detune;
+        filter.type = 'lowpass';
+        filter.frequency.value = 560;
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.062, now + 0.08);
+        g.gain.setValueAtTime(0.062, now + 1.15);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 1.55);
+        osc.connect(filter).connect(g);
+        g.connect(dryOut);
+        g.connect(delay);
+        osc.start(now);
+        osc.stop(now + 1.6);
+      }
     }
-    this.playCrowdCheer(1.8);
+    this.playCrowdCheer(2.0);
   }
 
   public playCrowdCheer(duration = 1.2): void {
+    if (!this.allowPlay('crowd', 650)) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;

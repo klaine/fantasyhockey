@@ -142,6 +142,7 @@ export class GameController {
   private readonly actorsGroup = new THREE.Group();
 
   public phase: MatchPhase = 'menu';
+  public onHapticEvent: ((kind: 'goal' | 'hit' | 'whistle') => void) | null = null;
   private pausedPhase: ResumableMatchPhase | null = null;
   private pausedCameraMode: 'broadcast' | 'action' = 'broadcast';
   private replayReturnPhase: MatchPhase = 'playing';
@@ -859,6 +860,7 @@ export class GameController {
 
       if (this.phaseTimer <= 0) {
         this.sound.playWhistle();
+        this.onHapticEvent?.('whistle');
         this.puck.resetTo(this.faceoffDot.x, this.faceoffDot.y, 0.12);
         // Quick faceoff draw win nudge (contested by difficulty-scaled AI draw in 1P mode!)
         const homeDraw = inputFrame.shootHeld || inputFrame.passHeld;
@@ -1296,12 +1298,13 @@ export class GameController {
     }
 
     if (bounce.hitPost) {
-      this.sound.playPostPing();
+      this.sound.playPostPing(this.puck.pos.x / 30);
+      this.onHapticEvent?.('hit');
       this.hazards.spawnSparks(this.puck.pos.x, this.puck.pos.y, this.puck.pos.z, '#ffd975', 12, 5.8);
       this.hazards.spawnRingBurst(this.puck.pos.x, this.puck.pos.z, '#ffd975', 2.4, 0.38);
       this.crowd.boostExcitement(0.55);
     } else if (bounce.hitBoard && bounce.impactSpeed > 6) {
-      this.sound.playBoardHit(Math.min(1, bounce.impactSpeed / 20));
+      this.sound.playBoardHit(Math.min(1, bounce.impactSpeed / 20), this.puck.pos.x / 30);
     }
 
     if (bounce.hitBoard || bounce.hitPost) {
@@ -1332,7 +1335,10 @@ export class GameController {
       const gOut = goalie.update(delta, this.puck, decoyPos, gDiff, puckFrameStart, this.stickObstacles);
       if (gOut.saved) {
         shotSavedByGoalie = true;
-        this.sound.playGoalieSave();
+        this.sound.playGoalieSave(goalie.pos.x / 30);
+        if (Math.hypot(this.puck.vel.x, this.puck.vel.z) > 10) {
+          this.sound.playCrowdCheer(0.65);
+        }
         this.crowd.boostExcitement(0.65);
         this.coachManager.addMeter(goalie.side, 8);
         this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.6, goalie.pos.z, '#8ce8ff', 10, 5.2);
@@ -1756,7 +1762,7 @@ export class GameController {
     skater.windupCharge = 0;
 
     this.puck.releaseWithImpulse(dirX * speed, liftY, dirZ * speed, skater.side, skater.id, 0.26);
-    this.sound.playShot(isSlapShot);
+    this.sound.playShot(isSlapShot, skater.pos.x / 30);
     this.coachManager.addMeter(skater.side, isSlapShot ? 6 : 4);
     if (isSlapShot && charge > 0.65) {
       this.cameraRig.addShake(0.2);
