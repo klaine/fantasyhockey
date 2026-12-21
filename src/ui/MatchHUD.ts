@@ -1677,8 +1677,11 @@ export class MatchHUD {
       })),
     });
 
-    // Banner
+    // Banner (use sleek slim top toast during live play so center ice & goalie stay unobstructed!)
     this.bannerEl.classList.toggle('hidden', !snap.bannerVisible);
+    const isMajorBanner =
+      snap.phase === 'goal' || snap.phase === 'finished' || snap.phase === 'period_break';
+    this.bannerEl.classList.toggle('banner-compact', !isMajorBanner);
     if (snap.bannerVisible) {
       this.bannerTitleEl.textContent = snap.bannerTitle;
       this.bannerTitleEl.style.color = snap.bannerColor;

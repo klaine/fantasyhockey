@@ -1636,6 +1636,50 @@ body.is-touch-device .menu-controls-btn {
   margin-top: 3px;
 }
 
+/* Compact live-play callout pill (coach spells, trick shots, icing, catches) — never blocks center ice! */
+.event-banner.banner-compact {
+  top: max(56px, calc(env(safe-area-inset-top) + 50px));
+  padding: 6px 14px;
+  border-radius: 12px;
+  max-width: min(460px, calc(100vw - 24px));
+  pointer-events: none;
+  background: rgba(7, 15, 32, 0.78);
+  border: 1px solid rgba(255, 216, 120, 0.28);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.event-banner.banner-compact .banner-title {
+  font-size: clamp(0.8rem, 3.2vw, 1.05rem);
+  letter-spacing: 0.05em;
+  line-height: 1.15;
+}
+
+.event-banner.banner-compact .banner-sub {
+  font-size: clamp(0.64rem, 2.5vw, 0.74rem);
+  margin-top: 1px;
+  line-height: 1.25;
+  color: #c8def8;
+}
+
+body.is-touch-device .event-banner.banner-compact {
+  top: max(52px, calc(env(safe-area-inset-top) + 46px));
+}
+
+/* Never stack rotate hint underneath FPS toast, active event banner, or alert pills */
+#app:has(.perf-toast) .mtc-rotate-hint,
+#app:has(.event-banner:not(.hidden)) .mtc-rotate-hint,
+#app:has(.sb-meta.has-alert) .mtc-rotate-hint {
+  display: none !important;
+}
+
+#app:has(.perf-toast) .event-banner.banner-compact {
+  top: max(90px, calc(env(safe-area-inset-top) + 84px));
+}
+
+#app:has(.event-banner:not(.hidden)) .sb-meta.has-alert {
+  display: none !important;
+}
+
 .goal-replay-actions {
   display: flex;
   justify-content: center;
@@ -3559,16 +3603,16 @@ body.is-touch-device #btn-mouse-toggle {
 }
 
 .mtc-skater-chip {
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(7, 15, 32, 0.68);
-  border: 1px solid rgba(164, 212, 255, 0.28);
+  background: rgba(7, 15, 32, 0.5);
+  border: 1px solid rgba(164, 212, 255, 0.22);
   color: #eef6ff;
-  font-size: 0.68rem;
+  font-size: 0.65rem;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   white-space: nowrap;
-  max-width: 150px;
+  max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
@@ -3579,10 +3623,10 @@ body.is-touch-device #btn-mouse-toggle {
   width: 184px;
   height: 158px;
   border-radius: 24px;
-  background: radial-gradient(circle at 50% 50%, rgba(28, 56, 104, 0.2) 0%, rgba(7, 15, 32, 0.34) 100%);
-  border: 1px dashed rgba(145, 205, 255, 0.2);
+  background: transparent;
+  border: none;
   touch-action: none;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .mtc-stick-base {
@@ -3593,11 +3637,11 @@ body.is-touch-device #btn-mouse-toggle {
   height: 112px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: rgba(8, 18, 36, 0.44);
-  border: 2px solid rgba(140, 212, 255, 0.34);
-  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.45);
+  background: rgba(8, 18, 36, 0.28);
+  border: 1.5px solid rgba(140, 212, 255, 0.36);
+  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.28);
   pointer-events: none;
-  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
 }
 
 .mtc-stick-base.active {
@@ -4329,8 +4373,15 @@ body.is-touch-device .rp-key {
     height: 40px;
   }
   .mtc-coach-cluster {
-    width: 192px;
-    padding: 4px;
+    width: 184px;
+    padding: 3px 4px;
+    background: rgba(7, 15, 32, 0.5);
+  }
+  .mtc-right {
+    gap: 4px;
+  }
+  .mtc-trick .mtc-btn-sub {
+    display: none;
   }
   .mtc-spell-btn {
     padding: 3px 4px;
@@ -4373,15 +4424,21 @@ body.is-touch-device .rp-key {
   body.is-touch-device .scorebug {
     gap: 4px;
     padding: 3px 6px;
-    transform: translateX(-50%) scale(0.96);
+    max-width: calc(100vw - 16px);
+    transform: translateX(-50%) scale(0.92);
   }
   body.is-touch-device .sb-name {
-    font-size: 0.66rem;
+    font-size: 0.62rem;
+  }
+  body.is-touch-device .sb-score {
+    font-size: 1.05rem;
+    min-width: 15px;
   }
   body.is-touch-device .hud-icon-btn {
-    min-width: 34px;
-    min-height: 34px;
-    padding: 4px 6px;
+    min-width: 30px;
+    min-height: 30px;
+    padding: 3px 5px;
+    font-size: 0.66rem;
   }
 }
 
@@ -4485,22 +4542,22 @@ input:focus-visible,
 /* Sustained Low-FPS Suggestion Toast */
 .perf-toast {
   position: fixed;
-  top: max(54px, calc(env(safe-area-inset-top) + 48px));
+  top: max(50px, calc(env(safe-area-inset-top) + 44px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 45;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   max-width: calc(100vw - 24px);
-  padding: 6px 10px 6px 12px;
+  padding: 4px 8px 4px 12px;
   border-radius: 999px;
-  background: rgba(8, 18, 36, 0.92);
-  border: 1px solid rgba(255, 204, 102, 0.48);
+  background: rgba(8, 18, 36, 0.88);
+  border: 1px solid rgba(255, 204, 102, 0.45);
   color: #f0f6ff;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   white-space: nowrap;
 }
 

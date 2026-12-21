@@ -133,7 +133,7 @@ export class Overlay {
     toast.className = 'perf-toast';
     toast.setAttribute('role', 'status');
     const msg = document.createElement('span');
-    msg.textContent = 'Low FPS detected — switch to Low quality?';
+    msg.textContent = 'Slow FPS?';
     const act = document.createElement('button');
     act.type = 'button';
     act.className = 'perf-toast-btn';
