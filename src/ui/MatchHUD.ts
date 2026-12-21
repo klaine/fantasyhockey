@@ -80,6 +80,10 @@ export class MatchHUD {
   private lastReplayPlayhead = 0;
   private rpTrimRowEl!: HTMLElement;
   private btnRpTrimToggle!: HTMLButtonElement;
+  private dossierModalEl!: HTMLElement;
+  private dossierContentEl!: HTMLElement;
+  private controlsModalEl!: HTMLElement;
+  private h2hStatsEl!: HTMLElement;
 
   // Scorebug refs
   private sbHomeName!: HTMLElement;
@@ -182,51 +186,53 @@ export class MatchHUD {
       <div class="menu-overlay" id="menu-overlay">
         <div class="menu-card">
           <div class="menu-header">
-            <span class="menu-eyebrow">LAPLAND FANTASY ICE HOCKEY</span>
+            <span class="menu-eyebrow">LAPLAND FANTASY HOCKEY</span>
             <h1 class="menu-title">Korvatunturi Clash</h1>
-            <p class="menu-subtitle">6 Unique Characters + Rinkside Coach Spells · Passing · Wrist &amp; Slap Shots · Tricks · Checking &amp; Tripping</p>
           </div>
 
           <div class="resume-bar hidden" id="resume-bar">
             <div class="resume-bar-info">
-              <span class="resume-pill">MATCH PAUSED</span>
+              <span class="resume-pill">PAUSED</span>
               <span class="resume-meta" id="resume-meta">SANTA 0 – 0 TROLLS · 1ST 02:00</span>
               <span class="resume-hint">
-                <span class="hint-desktop">Press Esc to jump back onto the ice</span>
-                <span class="hint-touch">Tap Resume to jump back onto the ice</span>
+                <span class="hint-desktop">Esc to resume</span>
+                <span class="hint-touch">Tap Resume to continue</span>
               </span>
             </div>
             <div class="resume-bar-actions">
               <button class="btn-secondary btn-sm hidden" id="btn-resume-replay-goal">🎬 Last Goal</button>
               <button class="btn-secondary btn-sm hidden" id="btn-resume-replay-30">🎬 Replay 30s</button>
-              <button class="btn-primary btn-resume" id="btn-resume-match">▶ RESUME MATCH</button>
+              <button class="btn-primary btn-resume" id="btn-resume-match">▶ RESUME</button>
             </div>
           </div>
 
-          <div class="team-pickers">
-            <div class="picker-col" id="home-picker-col">
-              <div class="picker-header-band">
-                <div class="picker-side-block">
-                  <span class="picker-side-badge home">HOME · P1</span>
-                  <div class="team-grid" id="home-team-grid"></div>
-                </div>
-                <div class="picker-team-summary" id="home-team-summary"></div>
+          <div class="matchup-stage">
+            <section class="team-card" id="home-picker-col">
+              <div class="team-card-top">
+                <span class="picker-side-badge home">HOME · P1</span>
+                <div class="team-grid" id="home-team-grid"></div>
               </div>
-              <button type="button" class="tp-dossier-toggle" data-target="home-team-preview" aria-expanded="false">Roster &amp; Spells ▾</button>
-              <div class="team-preview" id="home-team-preview"></div>
+              <div class="team-card-body" id="home-team-summary"></div>
+              <button type="button" class="team-dossier-btn" data-dossier="home">
+                Roster &amp; Spells <span aria-hidden="true">↗</span>
+              </button>
+            </section>
+
+            <div class="matchup-center">
+              <span class="matchup-vs">VS</span>
+              <div class="h2h-stats" id="h2h-stats"></div>
             </div>
-            <div class="picker-vs"><span>VS</span></div>
-            <div class="picker-col" id="away-picker-col">
-              <div class="picker-header-band">
-                <div class="picker-side-block">
-                  <span class="picker-side-badge away" id="away-picker-label">AWAY · AI</span>
-                  <div class="team-grid" id="away-team-grid"></div>
-                </div>
-                <div class="picker-team-summary" id="away-team-summary"></div>
+
+            <section class="team-card" id="away-picker-col">
+              <div class="team-card-top">
+                <span class="picker-side-badge away" id="away-picker-label">AWAY · AI</span>
+                <div class="team-grid" id="away-team-grid"></div>
               </div>
-              <button type="button" class="tp-dossier-toggle" data-target="away-team-preview" aria-expanded="false">Roster &amp; Spells ▾</button>
-              <div class="team-preview" id="away-team-preview"></div>
-            </div>
+              <div class="team-card-body" id="away-team-summary"></div>
+              <button type="button" class="team-dossier-btn" data-dossier="away">
+                Roster &amp; Spells <span aria-hidden="true">↗</span>
+              </button>
+            </section>
           </div>
 
           <div class="menu-options">
@@ -239,10 +245,10 @@ export class MatchHUD {
               </div>
             </div>
             <div class="opt-group">
-              <span>Referee Rules</span>
+              <span>Rules</span>
               <div class="opt-pills" id="rules-pills">
-                <button data-rules="league" class="active">Lapland League</button>
-                <button data-rules="chaos">No-Ref Chaos</button>
+                <button data-rules="league" class="active" title="Lapland League rules (ref calls penalties)">League</button>
+                <button data-rules="chaos" title="No-Ref Chaos (no penalties)">No-Ref</button>
               </div>
             </div>
             <div class="opt-group">
@@ -263,22 +269,42 @@ export class MatchHUD {
           </div>
 
           <div class="menu-actions">
-            <button class="btn-primary" id="btn-play-match">DROP THE PUCK</button>
-            <button class="btn-secondary btn-phone" id="btn-phone-menu">📱 Phone Controller</button>
-            <button class="btn-secondary" id="btn-inspect-lineup">Inspect All 24 Models</button>
-            <button class="btn-secondary" id="btn-explore-village">Explore Village</button>
+            <button class="btn-primary btn-drop-puck" id="btn-play-match">DROP THE PUCK</button>
+            <div class="menu-secondary-row">
+              <button class="btn-ghost btn-phone" id="btn-phone-menu">📱 Phone Controllers</button>
+              <button class="btn-ghost" id="btn-inspect-lineup">Inspect Models</button>
+              <button class="btn-ghost" id="btn-explore-village">Explore Village</button>
+              <button class="btn-ghost menu-controls-btn" id="btn-controls-help">Controls</button>
+            </div>
           </div>
+        </div>
+      </div>
 
-          <div class="menu-controls-summary">
-            <span><b>Mouse / WASD</b> Steer &amp; Aim</span>
-            <span><b>Shift</b> Sprint</span>
-            <span><b>Left-Click / Space</b> Wrist (tap) · Slap (hold) · Check</span>
-            <span><b>Right-Click / K</b> Pass (tap) · Charged Pass (hold) · Poke / Trip</span>
-            <span><b>Middle-Click / L</b> Trick/Deke</span>
-            <span><b>Q</b> Skill</span>
-            <span><b>1 2 3</b> Coach Spells</span>
-            <span><b>Wheel / Tab</b> Switch</span>
-            <span><b>R</b> Instant Replay</span>
+      <!-- TEAM ROSTER & SPELLS DOSSIER MODAL -->
+      <div class="sub-modal hidden" id="dossier-modal" role="dialog" aria-modal="true" aria-label="Team Roster and Spells">
+        <div class="sub-modal-card dossier-modal-card">
+          <button type="button" class="phone-modal-close" id="btn-dossier-close" aria-label="Close">✕</button>
+          <div id="dossier-modal-content"></div>
+        </div>
+      </div>
+
+      <!-- CONTROLS HELP MODAL -->
+      <div class="sub-modal hidden" id="controls-modal" role="dialog" aria-modal="true" aria-label="Game Controls">
+        <div class="sub-modal-card controls-modal-card">
+          <button type="button" class="phone-modal-close" id="btn-controls-close" aria-label="Close">✕</button>
+          <span class="menu-eyebrow">DESKTOP CONTROLS</span>
+          <h2 class="sub-modal-title">How to Play</h2>
+          <div class="controls-grid">
+            <div><b>Mouse / WASD</b><span>Steer &amp; Aim</span></div>
+            <div><b>Shift</b><span>Sprint</span></div>
+            <div><b>Left-Click / Space</b><span>Wrist (tap) · Slap (hold) · Check</span></div>
+            <div><b>Right-Click / K</b><span>Pass (tap) · Saucer (hold) · Poke/Trip</span></div>
+            <div><b>Middle-Click / L</b><span>Trick / Deke</span></div>
+            <div><b>Q</b><span>Character Skill</span></div>
+            <div><b>1 · 2 · 3</b><span>Coach Spells</span></div>
+            <div><b>Wheel / Tab</b><span>Switch Skater</span></div>
+            <div><b>R</b><span>Instant Replay</span></div>
+            <div><b>Esc</b><span>Pause / Menu</span></div>
           </div>
         </div>
       </div>
@@ -648,6 +674,10 @@ export class MatchHUD {
     this.rpSpeedBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#rp-speed-pills button'));
     this.rpTrimRowEl = document.getElementById('rp-trim-row')!;
     this.btnRpTrimToggle = document.getElementById('btn-rp-trim-toggle') as HTMLButtonElement;
+    this.dossierModalEl = document.getElementById('dossier-modal')!;
+    this.dossierContentEl = document.getElementById('dossier-modal-content')!;
+    this.controlsModalEl = document.getElementById('controls-modal')!;
+    this.h2hStatsEl = document.getElementById('h2h-stats')!;
 
     this.sbHomeName = document.getElementById('sb-home-name')!;
     this.sbAwayName = document.getElementById('sb-away-name')!;
@@ -713,16 +743,29 @@ export class MatchHUD {
     this.coachMeterPct = document.getElementById('coach-pct')!;
     this.spellBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.spell-btn'));
 
-    // Collapsible roster/spell dossiers on compact screens
-    document.querySelectorAll<HTMLButtonElement>('.tp-dossier-toggle').forEach((btn) => {
+    // Team Roster & Spells modal (keeps main menu clean on desktop, tablet, and phone)
+    document.querySelectorAll<HTMLButtonElement>('.team-dossier-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const targetId = btn.dataset.target;
-        const preview = targetId ? document.getElementById(targetId) : null;
-        if (!preview) return;
-        const open = preview.classList.toggle('dossier-open');
-        btn.setAttribute('aria-expanded', String(open));
-        btn.textContent = open ? 'Hide Roster & Spells ▴' : 'Roster & Spells ▾';
+        const side = btn.dataset.dossier === 'away' ? 'away' : 'home';
+        this.openTeamDossier(side);
       });
+    });
+    document.getElementById('btn-dossier-close')!.addEventListener('click', () => {
+      this.dossierModalEl.classList.add('hidden');
+    });
+    this.dossierModalEl.addEventListener('click', (e) => {
+      if (e.target === this.dossierModalEl) this.dossierModalEl.classList.add('hidden');
+    });
+
+    // Desktop controls popover modal
+    document.getElementById('btn-controls-help')!.addEventListener('click', () => {
+      this.controlsModalEl.classList.remove('hidden');
+    });
+    document.getElementById('btn-controls-close')!.addEventListener('click', () => {
+      this.controlsModalEl.classList.add('hidden');
+    });
+    this.controlsModalEl.addEventListener('click', (e) => {
+      if (e.target === this.controlsModalEl) this.controlsModalEl.classList.add('hidden');
     });
 
     // Collapsible trim/export drawer in compact replay view
@@ -999,6 +1042,14 @@ export class MatchHUD {
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
       if (e.code === 'Escape' && !e.repeat) {
+        if (!this.dossierModalEl.classList.contains('hidden')) {
+          this.dossierModalEl.classList.add('hidden');
+          return;
+        }
+        if (!this.controlsModalEl.classList.contains('hidden')) {
+          this.controlsModalEl.classList.add('hidden');
+          return;
+        }
         if (!this.phoneModalEl.classList.contains('hidden')) {
           this.closePhoneModal();
           return;
@@ -1269,14 +1320,94 @@ export class MatchHUD {
     });
   }
 
+  private openTeamDossier(side: 'home' | 'away'): void {
+    const teamId = side === 'home' ? this.selectedHome : this.selectedAway;
+    const t = TEAMS[teamId];
+
+    const spellsHtml = t.coach.spells
+      .map(
+        (sp) => `
+        <div class="tp-spell-item" style="--skill-accent:${sp.color}">
+          <div class="tp-spell-head">
+            <span class="tp-tier-badge" style="border-color:${sp.color};color:${sp.color}">${sp.tier}</span>
+            <span class="tp-spell-name">${sp.name}</span>
+            <span class="tp-skill-meta">${sp.cost}% · ${sp.durationSec}s</span>
+          </div>
+          <div class="tp-skill-desc">${sp.shortDesc}</div>
+        </div>
+      `
+      )
+      .join('');
+
+    const rosterHtml = t.roster
+      .map((c) => {
+        const isGoalie = c.role === 'G';
+        const triggerLabel = isGoalie ? 'AUTO' : 'Q';
+        const statItems = [
+          { k: 'SPD', v: c.stats.speed },
+          { k: 'SHT', v: c.stats.shotPower },
+          { k: 'PAS', v: c.stats.passing },
+          { k: 'CHK', v: c.stats.checking },
+          { k: 'TRK', v: c.stats.trickiness },
+        ]
+          .map((st) => `<span class="tp-stat-item${st.v >= 9 ? ' high' : ''}">${st.k} <b>${st.v}</b></span>`)
+          .join('');
+
+        return `
+          <div class="tp-player-card" style="--skill-accent:${c.skill.color}">
+            <div class="tp-player-top">
+              <span class="tp-role-pill${isGoalie ? ' goalie' : ''}">${c.role}</span>
+              <span class="tp-player-num">#${c.number}</span>
+              <span class="tp-player-name">${c.name}</span>
+              <span class="tp-player-arch">${c.archetype} · ${c.handedness}</span>
+            </div>
+            <div class="tp-player-stats">${statItems}</div>
+            <div class="tp-player-skill">
+              <div class="tp-player-skill-head">
+                <span class="tp-trigger-tag${isGoalie ? ' auto' : ''}">${triggerLabel}</span>
+                <span class="tp-player-skill-name" style="color:${c.skill.color}">${c.skill.name}</span>
+                <span class="tp-skill-meta">CD ${c.skill.cooldownSec}s · ${c.skill.durationSec}s</span>
+              </div>
+              <div class="tp-skill-desc">${c.skill.shortDesc}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.dossierContentEl.innerHTML = `
+      <div class="dossier-head" style="--team-accent:${t.accentColor}">
+        <span class="menu-eyebrow">${side === 'home' ? 'HOME · P1' : 'AWAY'}</span>
+        <h2 class="sub-modal-title" style="color:${t.accentColor}">${t.name}</h2>
+        <p class="dossier-tag">${t.tagline}</p>
+      </div>
+      <div class="dossier-body">
+        <div class="tp-section">
+          <div class="tp-section-title">
+            <span>COACH SPELLS</span>
+            <span class="tp-coach-id">${t.coach.name} · <em>${t.coach.title}</em></span>
+          </div>
+          <div class="tp-spells-list">${spellsHtml}</div>
+        </div>
+        <div class="tp-section">
+          <div class="tp-section-title">
+            <span>ROSTER &amp; SKILLS</span>
+            <span class="tp-roster-count">6 Players</span>
+          </div>
+          <div class="tp-roster-list dossier-roster-grid">${rosterHtml}</div>
+        </div>
+      </div>
+    `;
+    this.dossierModalEl.classList.remove('hidden');
+  }
+
   private renderTeamPreview(): void {
-    const syncCol = (
-      colId: string,
-      gridId: string,
-      summaryId: string,
-      previewId: string,
-      chosenId: TeamId
-    ) => {
+    const avg = (t: (typeof TEAMS)[TeamId], pick: (s: (typeof t.roster)[number]['stats']) => number): number => {
+      const total = t.roster.reduce((sum, c) => sum + pick(c.stats), 0);
+      return Math.round((total / t.roster.length) * 10) / 10;
+    };
+
+    const syncCol = (colId: string, gridId: string, summaryId: string, chosenId: TeamId) => {
       document.querySelectorAll<HTMLButtonElement>(`#${gridId} .team-chip`).forEach((b) => {
         b.classList.toggle('active', b.dataset.team === chosenId);
       });
@@ -1285,118 +1416,60 @@ export class MatchHUD {
       col.style.setProperty('--team-primary', t.primaryColor);
       col.style.setProperty('--team-accent', t.accentColor);
 
+      const overall =
+        Math.round(
+          ((avg(t, (s) => s.speed) +
+            avg(t, (s) => s.shotPower) +
+            avg(t, (s) => s.passing) +
+            avg(t, (s) => s.checking) +
+            avg(t, (s) => s.trickiness)) /
+            5) *
+            10
+        );
+
       const summary = document.getElementById(summaryId)!;
-      const preview = document.getElementById(previewId)!;
-
-      const avg = (pick: (s: (typeof t.roster)[number]['stats']) => number): number => {
-        const total = t.roster.reduce((sum, c) => sum + pick(c.stats), 0);
-        return Math.round((total / t.roster.length) * 10) / 10;
-      };
-
-      const teamRatings = [
-        { label: 'SPD', val: avg((s) => s.speed) },
-        { label: 'SHT', val: avg((s) => s.shotPower) },
-        { label: 'PAS', val: avg((s) => s.passing) },
-        { label: 'CHK', val: avg((s) => s.checking) },
-        { label: 'TRK', val: avg((s) => s.trickiness) },
-      ];
-
       summary.innerHTML = `
-        <div class="tp-identity">
-          <div class="tp-name" style="color:${t.accentColor}">${t.name}</div>
-          <div class="tp-tag">${t.tagline}</div>
+        <div class="tc-identity">
+          <div class="tc-name-row">
+            <h2 class="tc-name" style="color:${t.accentColor}">${t.name}</h2>
+            <span class="tc-ovr" title="Team overall rating">${overall}</span>
+          </div>
+          <p class="tc-tag">${t.tagline}</p>
         </div>
-        <div class="tp-team-ratings">
-          ${teamRatings
-            .map(
-              (r) => `
-            <div class="tp-rating-pill">
-              <span class="tp-rating-k">${r.label}</span>
-              <span class="tp-rating-bar"><span style="width:${Math.min(100, r.val * 10)}%;background:${t.accentColor}"></span></span>
-              <span class="tp-rating-v">${r.val.toFixed(1)}</span>
-            </div>
-          `
-            )
-            .join('')}
-        </div>
-      `;
-
-      const spellsHtml = t.coach.spells
-        .map(
-          (sp) => `
-          <div class="tp-spell-item" style="--skill-accent:${sp.color}">
-            <div class="tp-spell-head">
-              <span class="tp-tier-badge" style="border-color:${sp.color};color:${sp.color}">${sp.tier}</span>
-              <span class="tp-spell-name">${sp.name}</span>
-              <span class="tp-skill-meta">${sp.cost}% · ${sp.durationSec}s</span>
-            </div>
-            <div class="tp-skill-desc">${sp.shortDesc}</div>
-          </div>
-        `
-        )
-        .join('');
-
-      const rosterHtml = t.roster
-        .map((c) => {
-          const isGoalie = c.role === 'G';
-          const triggerLabel = isGoalie ? 'AUTO' : 'Q';
-          const statItems = [
-            { k: 'SPD', v: c.stats.speed },
-            { k: 'SHT', v: c.stats.shotPower },
-            { k: 'PAS', v: c.stats.passing },
-            { k: 'CHK', v: c.stats.checking },
-            { k: 'TRK', v: c.stats.trickiness },
-          ]
-            .map(
-              (st) =>
-                `<span class="tp-stat-item${st.v >= 9 ? ' high' : ''}">${st.k} <b>${st.v}</b></span>`
-            )
-            .join('');
-
-          return `
-            <div class="tp-player-card" style="--skill-accent:${c.skill.color}">
-              <div class="tp-player-top">
-                <span class="tp-role-pill${isGoalie ? ' goalie' : ''}">${c.role}</span>
-                <span class="tp-player-num">#${c.number}</span>
-                <span class="tp-player-name">${c.name}</span>
-                <span class="tp-player-arch">${c.archetype} · ${c.handedness}</span>
-              </div>
-              <div class="tp-player-stats">${statItems}</div>
-              <div class="tp-player-skill">
-                <div class="tp-player-skill-head">
-                  <span class="tp-trigger-tag${isGoalie ? ' auto' : ''}">${triggerLabel}</span>
-                  <span class="tp-player-skill-name" style="color:${c.skill.color}">${c.skill.name}</span>
-                  <span class="tp-skill-meta">CD ${c.skill.cooldownSec}s · ${c.skill.durationSec}s</span>
-                </div>
-                <div class="tp-skill-desc">${c.skill.shortDesc}</div>
-              </div>
-            </div>
-          `;
-        })
-        .join('');
-
-      preview.innerHTML = `
-        <div class="tp-dossier">
-          <div class="tp-section tp-coach-section">
-            <div class="tp-section-title">
-              <span>COACH SPELLS</span>
-              <span class="tp-coach-id">${t.coach.name} · <em>${t.coach.title}</em></span>
-            </div>
-            <div class="tp-spells-list">${spellsHtml}</div>
-          </div>
-
-          <div class="tp-section tp-roster-section">
-            <div class="tp-section-title">
-              <span>ROSTER &amp; PLAYER SKILLS</span>
-              <span class="tp-roster-count">6 Players</span>
-            </div>
-            <div class="tp-roster-list">${rosterHtml}</div>
-          </div>
+        <div class="tc-coach-chip">
+          <span class="tc-coach-label">COACH</span>
+          <span class="tc-coach-name">${t.coach.name}</span>
+          <span class="tc-coach-spells">3 Spells</span>
         </div>
       `;
     };
-    syncCol('home-picker-col', 'home-team-grid', 'home-team-summary', 'home-team-preview', this.selectedHome);
-    syncCol('away-picker-col', 'away-team-grid', 'away-team-summary', 'away-team-preview', this.selectedAway);
+
+    syncCol('home-picker-col', 'home-team-grid', 'home-team-summary', this.selectedHome);
+    syncCol('away-picker-col', 'away-team-grid', 'away-team-summary', this.selectedAway);
+
+    // Center Head-to-Head comparison bars
+    const ht = TEAMS[this.selectedHome];
+    const at = TEAMS[this.selectedAway];
+    const metrics: { label: string; h: number; a: number }[] = [
+      { label: 'SPD', h: avg(ht, (s) => s.speed), a: avg(at, (s) => s.speed) },
+      { label: 'SHT', h: avg(ht, (s) => s.shotPower), a: avg(at, (s) => s.shotPower) },
+      { label: 'PAS', h: avg(ht, (s) => s.passing), a: avg(at, (s) => s.passing) },
+      { label: 'CHK', h: avg(ht, (s) => s.checking), a: avg(at, (s) => s.checking) },
+      { label: 'TRK', h: avg(ht, (s) => s.trickiness), a: avg(at, (s) => s.trickiness) },
+    ];
+    this.h2hStatsEl.innerHTML = metrics
+      .map(
+        (m) => `
+        <div class="h2h-row">
+          <span class="h2h-val left${m.h > m.a ? ' lead' : ''}">${m.h.toFixed(1)}</span>
+          <div class="h2h-track left"><span style="width:${Math.min(100, m.h * 10)}%;background:${ht.accentColor}"></span></div>
+          <span class="h2h-label">${m.label}</span>
+          <div class="h2h-track right"><span style="width:${Math.min(100, m.a * 10)}%;background:${at.accentColor}"></span></div>
+          <span class="h2h-val right${m.a > m.h ? ' lead' : ''}">${m.a.toFixed(1)}</span>
+        </div>
+      `
+      )
+      .join('');
   }
 
   public sync(snap: MatchHUDSnapshot): void {

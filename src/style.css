@@ -423,24 +423,24 @@ body.in-match-mouse #scene-canvas:active {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 10px 14px;
-  background: radial-gradient(circle at 50% 40%, rgba(7, 16, 36, 0.56) 0%, rgba(3, 8, 20, 0.84) 100%);
-  backdrop-filter: blur(5px);
+  padding: 16px;
+  background: radial-gradient(circle at 50% 42%, rgba(7, 16, 36, 0.38) 0%, rgba(3, 8, 20, 0.72) 100%);
+  backdrop-filter: blur(4px);
 }
 
 .menu-card {
-  width: min(1560px, 100%);
-  max-height: calc(100vh - 20px);
-  max-height: calc(100dvh - 20px);
+  width: min(1090px, 100%);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
-  padding: 16px 22px;
-  border-radius: 20px;
-  background: rgba(7, 15, 32, 0.92);
+  padding: 22px 26px 18px;
+  border-radius: 22px;
+  background: rgba(7, 15, 32, 0.84);
   border: 1px solid rgba(154, 214, 255, 0.24);
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.68);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.62);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
 }
 
 .menu-header {
@@ -1022,9 +1022,400 @@ body.in-match-mouse #scene-canvas:active {
 
 .menu-actions {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
   gap: 10px;
+}
+
+.btn-drop-puck {
+  padding: 12px 42px;
+  font-size: 0.98rem;
+  letter-spacing: 0.1em;
+}
+
+.menu-secondary-row {
+  display: flex;
   flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn-ghost {
+  border: 1px solid transparent;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #a9c5e6;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(164, 212, 255, 0.26);
+  color: #f0f7ff;
+}
+
+body.is-touch-device .menu-controls-btn {
+  display: none;
+}
+
+/* Clean Head-to-Head Matchup Stage */
+.matchup-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 236px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.team-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--team-primary, #1f355c) 28%, rgba(12, 23, 46, 0.84)) 0%,
+    rgba(9, 18, 36, 0.82) 72%
+  );
+  border: 1px solid color-mix(in srgb, var(--team-accent, #91cdff) 32%, rgba(145, 205, 255, 0.16));
+  border-top: 3px solid var(--team-accent, #ffd175);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
+  transition: border-color 0.2s ease, background 0.22s ease;
+}
+
+.team-card-top {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.team-card-top .picker-side-badge {
+  align-self: flex-start;
+}
+
+.team-card .team-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.team-card .team-chip {
+  justify-content: center;
+  padding: 6px 5px;
+  font-size: 0.65rem;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.team-card .chip-dot {
+  width: 8px;
+  height: 8px;
+  border-width: 1.5px;
+}
+
+.team-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  justify-content: center;
+}
+
+.tc-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tc-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tc-name {
+  font-family: 'Cinzel', serif;
+  font-size: clamp(1.05rem, 1.8vw, 1.32rem);
+  font-weight: 700;
+  line-height: 1.15;
+  margin: 0;
+}
+
+.tc-ovr {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(6, 13, 28, 0.6);
+  border: 1px solid color-mix(in srgb, var(--team-accent, #ffd175) 55%, transparent);
+  color: #fff5db;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.94rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.tc-tag {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: #b4cde9;
+  margin: 0;
+}
+
+.tc-coach-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(6, 13, 28, 0.48);
+  border: 1px solid rgba(145, 205, 255, 0.14);
+  font-size: 0.74rem;
+}
+
+.tc-coach-label {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #7eeec8;
+}
+
+.tc-coach-name {
+  font-weight: 700;
+  color: #eef5ff;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tc-coach-spells {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: #ffd875;
+  white-space: nowrap;
+}
+
+.team-dossier-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--team-accent, #91cdff) 42%, rgba(164, 212, 255, 0.22));
+  background: rgba(255, 255, 255, 0.06);
+  color: #e6f2ff;
+  font-family: inherit;
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.team-dossier-btn:hover {
+  background: color-mix(in srgb, var(--team-accent, #91cdff) 20%, rgba(255, 255, 255, 0.08));
+  transform: translateY(-1px);
+}
+
+/* Center VS & Head-to-Head Comparison Bars */
+.matchup-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 4px;
+}
+
+.matchup-vs {
+  font-family: 'Cinzel', serif;
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #ffd478;
+  text-shadow: 0 0 22px rgba(255, 200, 96, 0.42);
+}
+
+.h2h-stats {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.h2h-row {
+  display: grid;
+  grid-template-columns: 28px 1fr 30px 1fr 28px;
+  align-items: center;
+  gap: 5px;
+}
+
+.h2h-label {
+  text-align: center;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #8fb2d8;
+}
+
+.h2h-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: #89a9cb;
+  font-variant-numeric: tabular-nums;
+}
+
+.h2h-val.left {
+  text-align: right;
+}
+
+.h2h-val.right {
+  text-align: left;
+}
+
+.h2h-val.lead {
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.h2h-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  display: flex;
+}
+
+.h2h-track.left {
+  justify-content: flex-end;
+}
+
+.h2h-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.24s ease;
+}
+
+/* Sub-modals (Team Dossier & Desktop Controls Help) */
+.sub-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(3, 8, 20, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+.sub-modal-card {
+  position: relative;
+  width: min(860px, 100%);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: 22px 24px;
+  border-radius: 20px;
+  background: rgba(8, 17, 36, 0.96);
+  border: 1px solid rgba(154, 214, 255, 0.28);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.controls-modal-card {
+  width: min(500px, 100%);
+}
+
+.sub-modal-title {
+  font-family: 'Cinzel', serif;
+  font-size: 1.4rem;
+  color: #fff6e2;
+  margin: 0;
+}
+
+.dossier-head {
+  padding-right: 40px;
+  margin-bottom: 14px;
+}
+
+.dossier-tag {
+  font-size: 0.82rem;
+  color: #a9c5e6;
+  margin-top: 3px;
+}
+
+.dossier-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dossier-roster-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto;
+}
+
+.controls-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 0.82rem;
+}
+
+.controls-grid > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(164, 212, 255, 0.12);
+}
+
+.controls-grid b {
+  color: #ffe299;
+  white-space: nowrap;
+}
+
+.controls-grid span {
+  color: #cfe3f8;
+  text-align: right;
+}
+
+@media (max-width: 860px) {
+  .matchup-stage {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .matchup-center {
+    padding: 4px 8px;
+    gap: 6px;
+  }
+  .matchup-vs {
+    font-size: 1.05rem;
+  }
+  .h2h-stats {
+    gap: 5px;
+  }
+  .dossier-roster-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .btn-primary {
@@ -3076,6 +3467,7 @@ body.quality-low .replay-badge-card,
 body.quality-low .replay-clips-bar,
 body.quality-low .replay-dock,
 body.quality-low .phone-modal,
+body.quality-low .sub-modal,
 body.quality-low .pc-secure-warning {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
@@ -3727,6 +4119,14 @@ body.is-touch-device .rp-key {
     overflow: hidden;
   }
 
+  .menu-actions {
+    position: sticky;
+    bottom: -14px;
+    padding: 10px 0 6px;
+    background: linear-gradient(180deg, rgba(7, 15, 32, 0) 0%, rgba(7, 15, 32, 0.92) 30%);
+    z-index: 4;
+  }
+
   .menu-card {
     max-height: calc(100vh - 16px);
     max-height: calc(100dvh - 16px);
@@ -4020,15 +4420,7 @@ input:focus-visible,
   }
 }
 
-/* ================= STICKY MENU ACTIONS, COOLDOWN BAR & TIER TICKS ================= */
-.menu-actions {
-  position: sticky;
-  bottom: -14px;
-  padding: 10px 0 6px;
-  background: linear-gradient(180deg, rgba(7, 15, 32, 0) 0%, rgba(7, 15, 32, 0.92) 30%);
-  z-index: 4;
-}
-
+/* ================= COOLDOWN BAR, TIER TICKS & BOXSCORE ================= */
 .coach-meter {
   position: relative;
 }
