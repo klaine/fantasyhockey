@@ -114,13 +114,13 @@ export function mountPhoneController(initialRoomCode: string): void {
             </button>
 
             <button class="pc-action-btn pc-btn-pass" id="pc-btn-pass" type="button" data-btn="${CTRL_BTN.PASS}">
-              <span class="pc-btn-main">PASS</span>
-              <span class="pc-btn-sub">Hold: Saucer · Poke/Trip</span>
+              <span class="pc-btn-main" id="pc-pass-main">PASS</span>
+              <span class="pc-btn-sub" id="pc-pass-sub">Saucer / Poke</span>
             </button>
 
             <button class="pc-action-btn pc-btn-shoot" id="pc-btn-shoot" type="button" data-btn="${CTRL_BTN.SHOOT}">
-              <span class="pc-btn-main">SHOOT</span>
-              <span class="pc-btn-sub">Hold: Slap · Check</span>
+              <span class="pc-btn-main" id="pc-shoot-main">SHOOT</span>
+              <span class="pc-btn-sub" id="pc-shoot-sub">Slap / Check</span>
             </button>
           </div>
         </section>
@@ -155,6 +155,12 @@ export function mountPhoneController(initialRoomCode: string): void {
   const skillBtnEl = document.getElementById('pc-btn-skill')!;
   const skillLabelEl = document.getElementById('pc-skill-label')!;
   const skillSubEl = document.getElementById('pc-skill-sub')!;
+  const passMainEl = document.getElementById('pc-pass-main')!;
+  const passSubEl = document.getElementById('pc-pass-sub')!;
+  const shootMainEl = document.getElementById('pc-shoot-main')!;
+  const shootSubEl = document.getElementById('pc-shoot-sub')!;
+  let lastSkillMaxCd = 1;
+  let lastHasPuck: boolean | null = null;
   const spellEls = [
     document.getElementById('pc-spell-1')!,
     document.getElementById('pc-spell-2')!,
@@ -231,6 +237,9 @@ export function mountPhoneController(initialRoomCode: string): void {
   };
 
   const fsBtn = document.getElementById('pc-btn-fs') as HTMLButtonElement;
+  if (typeof document.documentElement.requestFullscreen !== 'function') {
+    fsBtn.style.display = 'none';
+  }
   const syncFsLabel = () => {
     fsBtn.textContent = document.fullscreenElement ? '✕ Exit' : '⛶ Full';
   };
@@ -301,6 +310,7 @@ export function mountPhoneController(initialRoomCode: string): void {
   const setStatus = (state: 'connecting' | 'connected' | 'error', text: string) => {
     dotEl.className = `pc-dot ${state}`;
     statusTextEl.textContent = text;
+    rootEl.classList.toggle('connected', state === 'connected');
   };
 
   const sendInputNow = () => {
@@ -342,17 +352,31 @@ export function mountPhoneController(initialRoomCode: string): void {
 
     staminaFillEl.style.width = `${Math.max(0, Math.min(100, t.stamina))}%`;
 
-    // Update Skill button
+    if (typeof t.hasPuck === 'boolean' && t.hasPuck !== lastHasPuck) {
+      lastHasPuck = t.hasPuck;
+      shootMainEl.textContent = t.hasPuck ? 'SHOOT' : 'CHECK';
+      shootSubEl.textContent = t.hasPuck ? 'Hold: Slap' : 'Body Check';
+      passMainEl.textContent = t.hasPuck ? 'PASS' : 'POKE';
+      passSubEl.textContent = t.hasPuck ? 'Hold: Saucer' : 'Hold: Trip';
+    }
+
+    // Update Skill button with cooldown progress fill
+    if (t.skillCooldown > lastSkillMaxCd) lastSkillMaxCd = t.skillCooldown;
     skillLabelEl.textContent = t.skillName.length > 14 ? `${t.skillName.slice(0, 13)}…` : t.skillName;
     if (t.skillActive) {
       skillSubEl.textContent = 'ACTIVE!';
       skillBtnEl.classList.add('ready');
+      skillBtnEl.style.setProperty('--skill-fill', '100%');
     } else if (t.skillReady) {
       skillSubEl.textContent = 'READY';
       skillBtnEl.classList.add('ready');
+      skillBtnEl.style.setProperty('--skill-fill', '100%');
+      lastSkillMaxCd = Math.max(1, lastSkillMaxCd);
     } else {
       skillSubEl.textContent = `${t.skillCooldown.toFixed(1)}s`;
       skillBtnEl.classList.remove('ready');
+      const pct = Math.max(0, Math.min(100, (1 - t.skillCooldown / Math.max(1, lastSkillMaxCd)) * 100));
+      skillBtnEl.style.setProperty('--skill-fill', `${Math.round(pct)}%`);
     }
     skillBtnEl.style.setProperty('--skill-color', safeHexColor(t.skillColor, '#6ef7c8'));
 
@@ -458,7 +482,7 @@ export function mountPhoneController(initialRoomCode: string): void {
   let stickPointerId: number | null = null;
   let stickOriginX = 0;
   let stickOriginY = 0;
-  const maxRadius = 56;
+  let maxRadius = 56;
   const deadzone = 0.08;
 
   const resetStickVisual = () => {
@@ -501,7 +525,8 @@ export function mountPhoneController(initialRoomCode: string): void {
     stickZone.setPointerCapture(e.pointerId);
 
     const rect = stickZone.getBoundingClientRect();
-    const pad = Math.min(64, rect.width * 0.5, rect.height * 0.5);
+    maxRadius = Math.max(32, Math.min(58, Math.min(rect.width, rect.height) * 0.32));
+    const pad = Math.min(Math.max(48, maxRadius + 8), rect.width * 0.5, rect.height * 0.5);
     const localX = Math.max(pad, Math.min(rect.width - pad, e.clientX - rect.left));
     const localY = Math.max(pad, Math.min(rect.height - pad, e.clientY - rect.top));
     stickOriginX = rect.left + localX;

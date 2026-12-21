@@ -78,6 +78,8 @@ export class MatchHUD {
   private lastReplayControlsSig = '';
   private lastReplayDuration = 0;
   private lastReplayPlayhead = 0;
+  private rpTrimRowEl!: HTMLElement;
+  private btnRpTrimToggle!: HTMLButtonElement;
 
   // Scorebug refs
   private sbHomeName!: HTMLElement;
@@ -210,6 +212,7 @@ export class MatchHUD {
                 </div>
                 <div class="picker-team-summary" id="home-team-summary"></div>
               </div>
+              <button type="button" class="tp-dossier-toggle" data-target="home-team-preview" aria-expanded="false">Roster &amp; Spells ▾</button>
               <div class="team-preview" id="home-team-preview"></div>
             </div>
             <div class="picker-vs"><span>VS</span></div>
@@ -221,6 +224,7 @@ export class MatchHUD {
                 </div>
                 <div class="picker-team-summary" id="away-team-summary"></div>
               </div>
+              <button type="button" class="tp-dossier-toggle" data-target="away-team-preview" aria-expanded="false">Roster &amp; Spells ▾</button>
               <div class="team-preview" id="away-team-preview"></div>
             </div>
           </div>
@@ -491,7 +495,7 @@ export class MatchHUD {
             <span class="replay-time" id="rp-time-dur">00:30.0</span>
           </div>
 
-          <div class="replay-trim-row">
+          <div class="replay-trim-row" id="rp-trim-row">
             <div class="replay-trim-tools">
               <span class="replay-row-label">TRIM</span>
               <button class="rp-mini-btn" id="btn-rp-set-in" title="Set Trim In at current playhead ([)">Set In [</button>
@@ -528,6 +532,8 @@ export class MatchHUD {
                 <button data-rspeed="2">2×</button>
               </div>
             </div>
+
+            <button class="rp-btn rp-trim-toggle" id="btn-rp-trim-toggle" type="button" aria-expanded="false">✂ Trim / Save ▾</button>
 
             <button class="btn-primary btn-sm" id="btn-rp-exit" title="Exit Replay [Esc / R]">✕ Exit Replay</button>
           </div>
@@ -640,6 +646,8 @@ export class MatchHUD {
     this.rpFreeOrbitHintEl = document.getElementById('rp-orbit-hint')!;
     this.rpCamBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#rp-cam-pills button'));
     this.rpSpeedBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#rp-speed-pills button'));
+    this.rpTrimRowEl = document.getElementById('rp-trim-row')!;
+    this.btnRpTrimToggle = document.getElementById('btn-rp-trim-toggle') as HTMLButtonElement;
 
     this.sbHomeName = document.getElementById('sb-home-name')!;
     this.sbAwayName = document.getElementById('sb-away-name')!;
@@ -704,6 +712,25 @@ export class MatchHUD {
     this.coachMeterFill = document.getElementById('coach-meter-fill')!;
     this.coachMeterPct = document.getElementById('coach-pct')!;
     this.spellBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.spell-btn'));
+
+    // Collapsible roster/spell dossiers on compact screens
+    document.querySelectorAll<HTMLButtonElement>('.tp-dossier-toggle').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.target;
+        const preview = targetId ? document.getElementById(targetId) : null;
+        if (!preview) return;
+        const open = preview.classList.toggle('dossier-open');
+        btn.setAttribute('aria-expanded', String(open));
+        btn.textContent = open ? 'Hide Roster & Spells ▴' : 'Roster & Spells ▾';
+      });
+    });
+
+    // Collapsible trim/export drawer in compact replay view
+    this.btnRpTrimToggle.addEventListener('click', () => {
+      const open = this.rpTrimRowEl.classList.toggle('trim-open');
+      this.btnRpTrimToggle.setAttribute('aria-expanded', String(open));
+      this.btnRpTrimToggle.textContent = open ? '✂ Hide Trim ▴' : '✂ Trim / Save ▾';
+    });
 
     // Build team selector grids
     const buildGrid = (containerId: string, side: 'home' | 'away') => {
@@ -1427,6 +1454,7 @@ export class MatchHUD {
     const hideChrome = inMatch || isMenu || isLineup || isReplay;
     this.cameraBarEl?.classList.toggle('hidden-in-match', hideChrome);
     this.titleBadgeEl?.classList.toggle('hidden-in-match', hideChrome);
+    document.body.classList.toggle('hide-atmosphere-compact', hideChrome);
 
     if (isReplay) {
       this.syncReplayHUD(snap);

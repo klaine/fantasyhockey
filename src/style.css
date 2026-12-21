@@ -1563,6 +1563,13 @@ body.in-match-mouse #scene-canvas:active {
   background: rgba(255, 255, 255, 0.06);
   padding: 3px;
   border-radius: 999px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.lineup-pills::-webkit-scrollbar {
+  display: none;
 }
 
 .lineup-pills button {
@@ -1575,6 +1582,8 @@ body.in-match-mouse #scene-canvas:active {
   padding: 5px 11px;
   border-radius: 999px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .lineup-pills button:hover {
@@ -1921,6 +1930,12 @@ body.in-match-mouse #scene-canvas:active {
   z-index: 5;
   touch-action: none;
   transition: transform 0.1s ease, box-shadow 0.12s ease;
+}
+
+.rp-trim-handle::before {
+  content: '';
+  position: absolute;
+  inset: -9px -11px;
 }
 
 .rp-trim-handle.in {
@@ -2820,8 +2835,13 @@ body.phone-controller-mode #app {
 
 .pc-btn-skill {
   --skill-color: #6ef7c8;
+  --skill-fill: 100%;
   border-color: rgba(110, 247, 200, 0.35);
-  background: linear-gradient(145deg, rgba(36, 130, 108, 0.22), rgba(16, 46, 54, 0.45));
+  background: linear-gradient(
+    0deg,
+    color-mix(in srgb, var(--skill-color) 32%, rgba(20, 62, 64, 0.7)) var(--skill-fill),
+    rgba(16, 46, 54, 0.5) var(--skill-fill)
+  );
 }
 
 .pc-btn-skill.ready {
@@ -2877,17 +2897,30 @@ body.phone-controller-mode #app {
   border-radius: 4px;
 }
 
+.pc-root.connected .pc-status-text,
+.pc-root.connected .pc-room-pill {
+  display: none;
+}
+
 @media (orientation: portrait) {
   .pc-deck {
     grid-template-columns: 1fr;
-    grid-template-rows: 1fr 1fr;
+    grid-template-rows: 1.05fr 1fr;
+    gap: 10px;
   }
   .pc-coach-strip {
     flex-direction: column;
     align-items: stretch;
+    gap: 5px;
   }
   .pc-match-info {
     display: none;
+  }
+  .pc-stick-zone {
+    min-height: 150px;
+  }
+  .pc-buttons-diamond {
+    grid-template-rows: 1fr 1.2fr;
   }
 }
 
@@ -3653,7 +3686,22 @@ body.is-touch-device .p2-skater-card {
 }
 
 /* ================= MOBILE & COMPACT VIEWPORT RESPONSIVE LAYOUT ================= */
+/* Phase 3: Collapsible roster dossiers & replay trim drawer (hidden on wide desktop) */
+.tp-dossier-toggle,
+.rp-trim-toggle {
+  display: none;
+}
+
+body.is-touch-device .rp-key {
+  display: none;
+}
+
 @media (max-width: 960px), (max-height: 520px) {
+  /* Hide top-right Atmosphere button during menu, replay, and live match on compact screens */
+  body.hide-atmosphere-compact .controls-panel {
+    display: none !important;
+  }
+
   .menu-options {
     border-radius: 16px;
     padding: 8px 12px;
@@ -3662,15 +3710,82 @@ body.is-touch-device .p2-skater-card {
   .menu-overlay {
     padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
       max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-    align-items: flex-start;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
+    align-items: center;
+    overflow: hidden;
   }
 
   .menu-card {
-    max-height: none;
-    padding: 14px;
-    gap: 10px;
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 14px 14px;
+    gap: 9px;
+  }
+
+  /* Compact team dossier accordion */
+  .tp-dossier-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    align-self: flex-start;
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(164, 212, 255, 0.28);
+    background: rgba(255, 255, 255, 0.06);
+    color: #cbe2fc;
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .team-preview {
+    display: none;
+  }
+
+  .team-preview.dossier-open {
+    display: flex;
+  }
+
+  /* Keep Replay dock slim on phones & landscape tablets */
+  .rp-trim-toggle {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 11px;
+    font-size: 0.72rem;
+  }
+
+  .replay-trim-row {
+    display: none;
+  }
+
+  .replay-trim-row.trim-open {
+    display: flex;
+  }
+
+  .replay-clips-bar,
+  .replay-cam-row .replay-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    scrollbar-width: none;
+  }
+
+  .replay-clips-bar::-webkit-scrollbar,
+  .replay-cam-row .replay-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .replay-cam-row {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+  }
+
+  .rp-clip-pill,
+  .replay-pills button {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .scorebug {
@@ -3830,6 +3945,16 @@ body.is-touch-device .p2-skater-card {
   .mtc-btn.mtc-trick {
     width: 48px;
     height: 48px;
+  }
+  .tp-player-top {
+    flex-wrap: wrap;
+  }
+  .menu-subtitle {
+    display: none;
+  }
+  .btn-phone.btn-secondary {
+    padding: 7px 12px;
+    font-size: 0.74rem;
   }
   body.is-touch-device .scorebug {
     gap: 4px;
