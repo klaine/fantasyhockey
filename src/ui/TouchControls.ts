@@ -44,6 +44,8 @@ export class TouchControls {
   private readonly stickBase: HTMLElement;
   private readonly stickKnob: HTMLElement;
   private readonly skaterTagEl: HTMLElement;
+  private readonly skaterNameEl: HTMLElement;
+  private readonly autoStaminaFillEl: HTMLElement;
   private readonly staminaFillEl: HTMLElement;
   private readonly skillBtnEl: HTMLButtonElement;
   private readonly skillMainEl: HTMLElement;
@@ -66,6 +68,7 @@ export class TouchControls {
   private stickOriginX = 0;
   private stickOriginY = 0;
   private activeRadius = 46;
+  private autoSprint = true;
   private active = false;
   private enabled = false;
   private lastVisibleRequested = false;
@@ -89,7 +92,10 @@ export class TouchControls {
       </div>
 
       <div class="mtc-left">
-        <div class="mtc-skater-chip" id="mtc-skater-chip">#10 Skater</div>
+        <div class="mtc-skater-chip" id="mtc-skater-chip">
+          <span id="mtc-skater-name">#10 Skater</span>
+          <span class="mtc-auto-stamina"><i id="mtc-auto-stamina-fill"></i></span>
+        </div>
         <div class="mtc-stick-zone" id="mtc-stick-zone">
           <div class="mtc-stick-base" id="mtc-stick-base">
             <div class="mtc-stick-ring"></div>
@@ -159,6 +165,8 @@ export class TouchControls {
     this.stickBase = this.el.querySelector('#mtc-stick-base')!;
     this.stickKnob = this.el.querySelector('#mtc-stick-knob')!;
     this.skaterTagEl = this.el.querySelector('#mtc-skater-chip')!;
+    this.skaterNameEl = this.el.querySelector('#mtc-skater-name')!;
+    this.autoStaminaFillEl = this.el.querySelector('#mtc-auto-stamina-fill')!;
     this.staminaFillEl = this.el.querySelector('#mtc-stamina-fill')!;
     this.skillBtnEl = this.el.querySelector('#mtc-btn-skill')!;
     this.skillMainEl = this.el.querySelector('#mtc-skill-main')!;
@@ -182,6 +190,7 @@ export class TouchControls {
 
     this.active = isTouchDevice();
     document.body.classList.toggle('is-touch-device', this.active);
+    this.el.classList.toggle('auto-sprint', this.autoSprint);
 
     const syncDeviceClass = () => {
       const next = isTouchDevice();
@@ -225,6 +234,18 @@ export class TouchControls {
     this.bindButtons();
   }
 
+  public setAutoSprint(enabled: boolean): void {
+    this.autoSprint = enabled;
+    this.el.classList.toggle('auto-sprint', enabled);
+    if (enabled) {
+      // Clear any lingering manual button press state
+      this.el.querySelector('.mtc-sprint-pill')?.classList.remove('pressed');
+      this.state.sprint = false;
+      this.stickBase.classList.remove('sprinting');
+      this.emit();
+    }
+  }
+
   public isActive(): boolean {
     return this.active;
   }
@@ -244,11 +265,12 @@ export class TouchControls {
     if (!this.active) return;
 
     const shortSkater = hud.skaterName.split(' ')[0] || hud.skaterName;
-    this.skaterTagEl.textContent = hud.skaterNum > 0 ? `#${hud.skaterNum} ${shortSkater}` : '';
+    this.skaterNameEl.textContent = hud.skaterNum > 0 ? `#${hud.skaterNum} ${shortSkater}` : '';
     this.skaterTagEl.classList.toggle('hidden', hud.skaterNum <= 0);
 
     const stam = Math.max(0, Math.min(100, Math.round(hud.stamina)));
     this.staminaFillEl.style.width = `${stam}%`;
+    this.autoStaminaFillEl.style.width = `${stam}%`;
 
     if (hud.hasPuck !== this.lastHasPuck) {
       this.lastHasPuck = hud.hasPuck;
@@ -300,7 +322,7 @@ export class TouchControls {
   private resetStickVisual(): void {
     this.stickBase.style.left = '';
     this.stickBase.style.top = '';
-    this.stickBase.classList.remove('active');
+    this.stickBase.classList.remove('active', 'sprinting');
     this.stickKnob.style.transform = 'translate3d(-50%, -50%, 0)';
   }
 
@@ -338,11 +360,20 @@ export class TouchControls {
     if (norm < deadzone) {
       this.state.moveX = 0;
       this.state.moveY = 0;
+      if (this.autoSprint) {
+        this.state.sprint = false;
+        this.stickBase.classList.remove('sprinting');
+      }
     } else {
       const scale = (norm - deadzone) / (1 - deadzone);
       const angle = Math.atan2(dy, dx);
       this.state.moveX = Math.cos(angle) * scale;
       this.state.moveY = Math.sin(angle) * scale;
+      if (this.autoSprint) {
+        const shouldSprint = norm >= 0.78;
+        this.state.sprint = shouldSprint;
+        this.stickBase.classList.toggle('sprinting', shouldSprint);
+      }
     }
     this.emit();
   }
@@ -384,6 +415,7 @@ export class TouchControls {
       this.stickPointerId = null;
       this.state.moveX = 0;
       this.state.moveY = 0;
+      if (this.autoSprint) this.state.sprint = false;
       this.resetStickVisual();
       this.emit();
     };

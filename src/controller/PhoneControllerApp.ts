@@ -45,6 +45,7 @@ export function mountPhoneController(initialRoomCode: string): void {
         </div>
 
         <div class="pc-top-actions">
+          <button class="pc-mini-btn" id="pc-btn-autosprint" type="button" title="Toggle Auto-Sprint (full stick = sprint)">⚡ Auto</button>
           <button class="pc-mini-btn" id="pc-btn-pause" type="button" data-btn="${CTRL_BTN.PAUSE}">Menu</button>
           <button class="pc-mini-btn" id="pc-btn-fs" type="button">⛶ Full</button>
         </div>
@@ -83,6 +84,10 @@ export function mountPhoneController(initialRoomCode: string): void {
               <span>⚡ SPRINT</span>
               <span class="pc-stamina-mini"><i id="pc-stamina-fill"></i></span>
             </button>
+            <div class="pc-auto-stamina-wrap" id="pc-auto-stamina-wrap">
+              <span>STAMINA</span>
+              <span class="pc-stamina-mini"><i id="pc-auto-stamina-fill"></i></span>
+            </div>
           </div>
           <div class="pc-stick-zone" id="pc-stick-zone">
             <div class="pc-stick-base" id="pc-stick-base">
@@ -169,6 +174,37 @@ export function mountPhoneController(initialRoomCode: string): void {
   const coachFillEl = document.getElementById('pc-coach-fill')!;
   const coachPctEl = document.getElementById('pc-coach-pct')!;
   const staminaFillEl = document.getElementById('pc-stamina-fill')!;
+  const autoStaminaFillEl = document.getElementById('pc-auto-stamina-fill')!;
+  const autoSprintBtnEl = document.getElementById('pc-btn-autosprint') as HTMLButtonElement;
+  let autoSprint = (() => {
+    try {
+      const stored = window.localStorage.getItem('kc_pc_autosprint');
+      return stored === null ? true : stored === '1';
+    } catch {
+      return true;
+    }
+  })();
+  let stickAutoSprinting = false;
+  const syncAutoSprintUI = () => {
+    rootEl.classList.toggle('auto-sprint', autoSprint);
+    autoSprintBtnEl.textContent = autoSprint ? '⚡ Auto' : '⚡ Manual';
+    autoSprintBtnEl.classList.toggle('active', autoSprint);
+  };
+  syncAutoSprintUI();
+  autoSprintBtnEl.addEventListener('click', () => {
+    autoSprint = !autoSprint;
+    try {
+      window.localStorage.setItem('kc_pc_autosprint', autoSprint ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+    if (!autoSprint) {
+      stickAutoSprinting = false;
+      stickBase.classList.remove('sprinting');
+    }
+    syncAutoSprintUI();
+    sendInputNow();
+  });
   const skillBtnEl = document.getElementById('pc-btn-skill')!;
   const skillLabelEl = document.getElementById('pc-skill-label')!;
   const skillSubEl = document.getElementById('pc-skill-sub')!;
@@ -334,13 +370,14 @@ export function mountPhoneController(initialRoomCode: string): void {
     if (!inputAction || !hostConnected || !hostPeerId || roomFull) return;
     const qx = Math.round(stickX * 1000) / 1000;
     const qy = Math.round(stickY * 1000) / 1000;
+    const effMask = buttonMask | (autoSprint && stickAutoSprinting ? CTRL_BTN.SPRINT : 0);
     packetSeq += 1;
     lastSentX = qx;
     lastSentY = qy;
-    lastSentMask = buttonMask;
+    lastSentMask = effMask;
     lastSendMs = performance.now();
     void inputAction
-      .send({ x: qx, y: qy, b: buttonMask, s: packetSeq }, { target: hostPeerId })
+      .send({ x: qx, y: qy, b: effMask, s: packetSeq }, { target: hostPeerId })
       .catch(() => {});
   };
 
@@ -367,7 +404,9 @@ export function mountPhoneController(initialRoomCode: string): void {
       skaterLineEl.textContent = t.phase === 'menu' ? 'In Main Menu' : 'Korvatunturi Clash';
     }
 
-    staminaFillEl.style.width = `${Math.max(0, Math.min(100, t.stamina))}%`;
+    const stamPct = `${Math.max(0, Math.min(100, t.stamina))}%`;
+    staminaFillEl.style.width = stamPct;
+    autoStaminaFillEl.style.width = stamPct;
 
     if (typeof t.hasPuck === 'boolean' && t.hasPuck !== lastHasPuck) {
       lastHasPuck = t.hasPuck;
@@ -505,10 +544,11 @@ export function mountPhoneController(initialRoomCode: string): void {
   const resetStickVisual = () => {
     stickBase.style.left = '';
     stickBase.style.top = '';
-    stickBase.classList.remove('active');
+    stickBase.classList.remove('active', 'sprinting');
     stickKnob.style.transform = 'translate(-50%, -50%)';
     stickX = 0;
     stickY = 0;
+    stickAutoSprinting = false;
     sendInputNow();
   };
 
@@ -527,10 +567,14 @@ export function mountPhoneController(initialRoomCode: string): void {
     if (norm < deadzone) {
       stickX = 0;
       stickY = 0;
+      stickAutoSprinting = false;
+      stickBase.classList.remove('sprinting');
     } else {
       const scaled = (norm - deadzone) / (1 - deadzone);
       stickX = Math.cos(angle) * scaled;
       stickY = Math.sin(angle) * scaled;
+      stickAutoSprinting = autoSprint && norm >= 0.78;
+      stickBase.classList.toggle('sprinting', stickAutoSprinting);
     }
   };
 
@@ -637,8 +681,9 @@ export function mountPhoneController(initialRoomCode: string): void {
     const now = performance.now();
     const dx = Math.abs(stickX - lastSentX);
     const dy = Math.abs(stickY - lastSentY);
-    const anyInput = Math.abs(stickX) > 0.01 || Math.abs(stickY) > 0.01 || buttonMask !== 0;
-    const changed = dx > 0.008 || dy > 0.008 || buttonMask !== lastSentMask;
+    const effMask = buttonMask | (autoSprint && stickAutoSprinting ? CTRL_BTN.SPRINT : 0);
+    const anyInput = Math.abs(stickX) > 0.01 || Math.abs(stickY) > 0.01 || effMask !== 0;
+    const changed = dx > 0.008 || dy > 0.008 || effMask !== lastSentMask;
     const heartbeatDue = anyInput && now - lastSendMs >= 300;
 
     if ((changed && now - lastSendMs >= 12) || heartbeatDue) {

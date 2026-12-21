@@ -1063,6 +1063,14 @@ body.is-touch-device .menu-controls-btn {
   display: none;
 }
 
+.opt-touch-only {
+  display: none;
+}
+
+body.is-touch-device .opt-touch-only {
+  display: flex;
+}
+
 /* Clean Head-to-Head Matchup Stage */
 .matchup-stage {
   display: grid;
@@ -3340,6 +3348,39 @@ body.phone-controller-mode #app {
   border-radius: 4px;
 }
 
+.pc-root.auto-sprint .pc-sprint-btn {
+  display: none;
+}
+
+.pc-auto-stamina-wrap {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(164, 212, 255, 0.22);
+  background: rgba(10, 22, 46, 0.65);
+  color: #9ec8eb;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.pc-root.auto-sprint .pc-auto-stamina-wrap {
+  display: inline-flex;
+}
+
+.pc-mini-btn.active {
+  border-color: rgba(110, 247, 200, 0.6);
+  background: rgba(78, 245, 184, 0.18);
+  color: #9effdd;
+}
+
+.pc-stick-base.sprinting {
+  border-color: #ffe08a;
+  box-shadow: 0 0 28px rgba(255, 212, 102, 0.45), inset 0 0 22px rgba(0, 0, 0, 0.55);
+}
+
 .pc-root.connected .pc-status-text,
 .pc-root.connected .pc-room-pill {
   display: none;
@@ -3603,8 +3644,11 @@ body.is-touch-device #btn-mouse-toggle {
 }
 
 .mtc-skater-chip {
-  padding: 2px 8px;
-  border-radius: 999px;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 8px;
+  border-radius: 10px;
   background: rgba(7, 15, 32, 0.5);
   border: 1px solid rgba(164, 212, 255, 0.22);
   color: #eef6ff;
@@ -3616,6 +3660,37 @@ body.is-touch-device #btn-mouse-toggle {
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
+}
+
+.mtc-auto-stamina {
+  display: none;
+  width: 100%;
+  min-width: 62px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.mtc-auto-stamina i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #45f2b5, #6ccfff);
+  transition: width 0.08s linear;
+}
+
+.mobile-touch-controls.auto-sprint .mtc-sprint-pill {
+  display: none;
+}
+
+.mobile-touch-controls.auto-sprint .mtc-auto-stamina {
+  display: block;
+}
+
+.mtc-stick-base.sprinting {
+  border-color: #ffe08a;
+  box-shadow: 0 0 24px rgba(255, 212, 102, 0.42), inset 0 0 14px rgba(0, 0, 0, 0.4);
 }
 
 .mtc-stick-zone {

@@ -21,6 +21,14 @@ export class MatchHUD {
   private rulesEnabled = true;
   private offsidesEnabled = true;
   private icingEnabled = true;
+  private autoSprintEnabled = (() => {
+    try {
+      const stored = window.localStorage.getItem('kc_auto_sprint');
+      return stored === null ? true : stored === '1';
+    } catch {
+      return true;
+    }
+  })();
   private selectedPeriodSec = 120;
   private lastModalOpener: HTMLElement | null = null;
 
@@ -112,6 +120,7 @@ export class MatchHUD {
   private btnTmCam!: HTMLButtonElement;
   private btnTmOffsides!: HTMLButtonElement;
   private btnTmIcing!: HTMLButtonElement;
+  private btnTmAutoSprint!: HTMLButtonElement;
   private btnTmPhone!: HTMLButtonElement;
 
   // Phone pairing modal refs
@@ -178,6 +187,8 @@ export class MatchHUD {
       (state) => this.controller.setTouchInput(state),
       (active) => this.controller.setTouchMode(active)
     );
+    this.touchControls.setAutoSprint(this.autoSprintEnabled);
+    this.syncAutoSprintUI();
     this.controller.setTouchMode(this.touchControls.isActive());
     this.renderTeamPreview();
     this.phoneBridge.onStatusChange((status) => this.syncPhoneStatus(status));
@@ -266,6 +277,13 @@ export class MatchHUD {
               <div class="opt-pills" id="icing-pills">
                 <button data-icing="on" class="active">On</button>
                 <button data-icing="off">Off</button>
+              </div>
+            </div>
+            <div class="opt-group opt-touch-only">
+              <span>Auto-Sprint</span>
+              <div class="opt-pills" id="autosprint-pills">
+                <button data-autosprint="on" class="active">On</button>
+                <button data-autosprint="off">Off</button>
               </div>
             </div>
             <div class="opt-group">
@@ -391,6 +409,7 @@ export class MatchHUD {
           <button type="button" class="tm-item" id="tm-cam" role="menuitem">Cam: Side</button>
           <button type="button" class="tm-item" id="tm-offsides" role="menuitem">Offsides: On</button>
           <button type="button" class="tm-item" id="tm-icing" role="menuitem">Icing: On</button>
+          <button type="button" class="tm-item" id="tm-autosprint" role="menuitem">Auto-Sprint: On</button>
           <button type="button" class="tm-item" id="tm-phone" role="menuitem">📱 Phone (1P/2P)</button>
           <button type="button" class="tm-item tm-item-primary" id="tm-menu" role="menuitem">⏸ Pause / Menu</button>
         </div>
@@ -716,6 +735,7 @@ export class MatchHUD {
     this.btnTmCam = document.getElementById('tm-cam') as HTMLButtonElement;
     this.btnTmOffsides = document.getElementById('tm-offsides') as HTMLButtonElement;
     this.btnTmIcing = document.getElementById('tm-icing') as HTMLButtonElement;
+    this.btnTmAutoSprint = document.getElementById('tm-autosprint') as HTMLButtonElement;
     this.btnTmPhone = document.getElementById('tm-phone') as HTMLButtonElement;
 
     this.phoneModalEl = document.getElementById('phone-modal')!;
@@ -836,6 +856,11 @@ export class MatchHUD {
         this.controller.setIcingEnabled(enabled);
       });
     });
+    document.querySelectorAll<HTMLButtonElement>('#autosprint-pills button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setAutoSprintEnabled(btn.dataset.autosprint === 'on');
+      });
+    });
     document.querySelectorAll<HTMLButtonElement>('#period-pills button').forEach((btn) => {
       btn.addEventListener('click', () => {
         const sec = Number(btn.dataset.period);
@@ -952,6 +977,10 @@ export class MatchHUD {
     this.btnTmIcing.addEventListener('click', () => {
       this.controller.toggleIcing();
       this.syncIcingMenuPills(this.controller.getSettings().icingEnabled);
+      closeTouchMore();
+    });
+    this.btnTmAutoSprint.addEventListener('click', () => {
+      this.setAutoSprintEnabled(!this.autoSprintEnabled);
       closeTouchMore();
     });
     this.btnTmPhone.addEventListener('click', () => {
@@ -1344,6 +1373,25 @@ export class MatchHUD {
     document.querySelectorAll<HTMLButtonElement>('#icing-pills button').forEach((b) => {
       b.classList.toggle('active', (b.dataset.icing === 'on') === enabled);
     });
+  }
+
+  private setAutoSprintEnabled(enabled: boolean): void {
+    this.autoSprintEnabled = enabled;
+    try {
+      window.localStorage.setItem('kc_auto_sprint', enabled ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+    this.touchControls.setAutoSprint(enabled);
+    this.syncAutoSprintUI();
+  }
+
+  private syncAutoSprintUI(): void {
+    document.querySelectorAll<HTMLButtonElement>('#autosprint-pills button').forEach((b) => {
+      b.classList.toggle('active', (b.dataset.autosprint === 'on') === this.autoSprintEnabled);
+    });
+    this.btnTmAutoSprint.textContent = this.autoSprintEnabled ? 'Auto-Sprint: On' : 'Auto-Sprint: Off';
+    this.btnTmAutoSprint.classList.toggle('is-active', this.autoSprintEnabled);
   }
 
   private startConfiguredMatch(): void {
