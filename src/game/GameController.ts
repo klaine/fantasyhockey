@@ -1399,6 +1399,18 @@ export class GameController {
         this.crowd.boostExcitement(0.65);
         this.coachManager.addMeter(goalie.side, 8);
         this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.6, goalie.pos.z, '#8ce8ff', 10, 5.2);
+        if (gOut.caught) {
+          this.hazards.spawnRingBurst(goalie.pos.x, goalie.pos.z, '#6ef7c8', 2.4, 0.4, 1);
+          const isHumanGoalie = goalie.side === 'home' || this.awayInput.isConnected();
+          if (isHumanGoalie) {
+            this.showBanner(
+              'GLOVE CATCH!',
+              'PASS/SHOOT: Open Play · SKILL/Wait: Freeze for Faceoff',
+              '#6ef7c8',
+              1.9
+            );
+          }
+        }
       } else if (gOut.iceSpray) {
         this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.08, goalie.pos.z, '#e6f6ff', 3, 2.8, 6.5);
         this.hazards.spawnIceCarve(goalie.pos.x, goalie.pos.z, goalie.yaw + Math.PI * 0.5, 1.05);
@@ -1454,7 +1466,16 @@ export class GameController {
       }
     }
 
-    // 6a. Re-enforce skater-vs-goalie solid separation after goalies slide laterally in their crease
+    // 6a. Handle Goalie holding the puck: open the game (pass/clear) OR cover/freeze for defensive-zone faceoff!
+    for (const goalie of [this.homeGoalie, this.awayGoalie]) {
+      if (goalie.holdingPuck && this.puck.owner?.id === goalie.id) {
+        if (this.handleGoaliePossession(goalie, goalie.side === 'home' ? inputFrame : awayFrame)) {
+          return;
+        }
+      }
+    }
+
+    // 6b. Re-enforce skater-vs-goalie solid separation after goalies slide laterally in their crease
     this.resolveSkaterGoalieCollisions(allSkaters, false);
     for (const s of allSkaters) {
       if (!s.inPenaltyBox) s.syncTransform();
@@ -3329,6 +3350,132 @@ export class GameController {
       }
     }
 
+    return false;
+  }
+
+  private handleGoaliePossession(goalie: Goalie, humanFrame: PlayerInputFrame | null): boolean {
+    const side = goalie.side;
+    const isHumanTeam = humanFrame !== null;
+    const fwd = goalie.forwardDirX;
+    const teammates = side === 'home' ? this.homeSkaters : this.awaySkaters;
+    const opps = side === 'home' ? this.awaySkaters : this.homeSkaters;
+    const aura = this.coachManager.getTeamAura(side);
+
+    // Helper: pick best open teammate in front of crease for an outlet pass
+    const pickOutletTarget = (): Skater | null => {
+      let best: Skater | null = null;
+      let bestScore = -Infinity;
+      for (const mate of teammates) {
+        if (!mate.canAct) continue;
+        const dx = (mate.pos.x - goalie.pos.x) * fwd;
+        if (dx < 1.2 || dx > 26) continue;
+        const dist = Math.hypot(mate.pos.x - goalie.pos.x, mate.pos.z - goalie.pos.z);
+        let minOppDist = 99;
+        for (const opp of opps) {
+          if (opp.inPenaltyBox) continue;
+          const od = Math.hypot(opp.pos.x - mate.pos.x, opp.pos.z - mate.pos.z);
+          if (od < minOppDist) minOppDist = od;
+        }
+        const score = minOppDist * 2.2 - dist * 0.25 + (mate.spec.role === 'LD' || mate.spec.role === 'RD' ? 2.5 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          best = mate;
+        }
+      }
+      return best;
+    };
+
+    const openPlayWithPass = () => {
+      const target = pickOutletTarget();
+      goalie.releaseHeldPuck(0.8);
+      if (target) {
+        const dx = target.pos.x - goalie.pos.x;
+        const dz = target.pos.z - goalie.pos.z;
+        const d = Math.hypot(dx, dz) || 1;
+        const speed = THREE.MathUtils.clamp(12.5 + d * 0.45, 13.5, 22.5) * aura.passSpeedBonus;
+        goalie.yaw = Math.atan2(dx, dz);
+        this.puck.pos.set(goalie.pos.x + fwd * 0.85, RINK_DIMENSIONS.iceY + 0.1, goalie.pos.z);
+        this.puck.prevPos.copy(this.puck.pos);
+        this.puck.releaseWithImpulse((dx / d) * speed, 0.55, (dz / d) * speed, side, goalie.id, 0.22);
+        this.puck.passTargetId = target.id;
+        this.puck.passSourceId = goalie.id;
+        this.puck.passSourceCooldown = 0.45;
+        this.puck.passGraceTimer = 0.35;
+        this.puck.passTimer = 1.6;
+        this.sound.playPass(goalie.pos.x / 30);
+      } else {
+        openPlayWithClear();
+      }
+    };
+
+    const openPlayWithClear = () => {
+      goalie.releaseHeldPuck(0.8);
+      const aimZ = humanFrame && Math.abs(humanFrame.moveZ) > 0.2 ? Math.sign(humanFrame.moveZ) : goalie.pos.z >= 0 ? 1 : -1;
+      const vx = fwd * 18.5;
+      const vz = aimZ * 8.5;
+      goalie.yaw = Math.atan2(vx, vz);
+      this.puck.pos.set(goalie.pos.x + fwd * 0.9, RINK_DIMENSIONS.iceY + 0.14, goalie.pos.z);
+      this.puck.prevPos.copy(this.puck.pos);
+      this.puck.releaseWithImpulse(vx, 3.2, vz, side, goalie.id, 0.22);
+      this.sound.playShot(false, goalie.pos.x / 30);
+    };
+
+    const freezeForFaceoff = () => {
+      goalie.startCoverFreeze();
+      goalie.releaseHeldPuck(0.4);
+      this.sound.playWhistle();
+      this.crowd.boostExcitement(0.45);
+      const team = side === 'home' ? this.homeTeam : this.awayTeam;
+      const zoneDotX = side === 'home' ? -20 : 20;
+      const zoneDotZ = this.puck.pos.z >= 0 ? 7 : -7;
+      this.startFaceoff(
+        zoneDotX,
+        zoneDotZ,
+        'PUCK FROZEN!',
+        `${goalie.spec.name} (${team.shortName}) covers the puck · Defensive Zone Faceoff`
+      );
+    };
+
+    if (isHumanTeam) {
+      // Brief grace window so inputs pressed right as the shot landed don't accidentally auto-pass on frame 1
+      if (goalie.holdTimer >= 0.22) {
+        if (humanFrame.passReleased || humanFrame.pokePressed) {
+          openPlayWithPass();
+          return false;
+        }
+        if (humanFrame.shootReleased || humanFrame.checkPressed) {
+          openPlayWithClear();
+          return false;
+        }
+        if (humanFrame.skillPressed || humanFrame.trickPressed) {
+          freezeForFaceoff();
+          return true;
+        }
+      }
+      if (goalie.holdTimer >= 2.6) {
+        freezeForFaceoff();
+        return true;
+      }
+      return false;
+    }
+
+    // AI Goalie realistic decision after brief glove-catch pause
+    if (goalie.holdTimer < goalie.holdDecisionTime) return false;
+
+    let pressureNear = 0;
+    let closeThreat = false;
+    for (const opp of opps) {
+      if (opp.inPenaltyBox || opp.knockdownTimer > 0) continue;
+      const d = Math.hypot(opp.pos.x - goalie.pos.x, opp.pos.z - goalie.pos.z);
+      if (d < 6.5) pressureNear++;
+      if (d < 3.6) closeThreat = true;
+    }
+    const target = pickOutletTarget();
+    if (!target || closeThreat || (pressureNear >= 2 && Math.random() < 0.65)) {
+      freezeForFaceoff();
+      return true;
+    }
+    openPlayWithPass();
     return false;
   }
 
