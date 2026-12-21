@@ -54,6 +54,7 @@ export interface MatchSettings {
   difficulty: DifficultyLevel;
   rulesEnabled: boolean; // true = Lapland League Rules (Ref calls tripping/boarding), false = No-Ref Chaos
   offsidesEnabled: boolean; // true = Blue-line offsides are ruled & AI stays onside
+  icingEnabled: boolean; // true = Icing whistle on untouched clears from behind center red line
   periodDurationSec: number;
 }
 
@@ -105,8 +106,10 @@ export interface MatchHUDSnapshot {
   mouseMode: MouseControlMode;
   muted: boolean;
   offsidesEnabled: boolean;
+  icingEnabled: boolean;
   delayedPenaltySide: 'home' | 'away' | null;
   delayedOffsideSide: 'home' | 'away' | null;
+  delayedIcingSide: 'home' | 'away' | null;
   refStatusText: string;
   stats: { home: TeamBoxscore; away: TeamBoxscore };
   replay: ReplayHUDSnapshot;
@@ -141,6 +144,7 @@ export class GameController {
     difficulty: 'pro',
     rulesEnabled: true,
     offsidesEnabled: true,
+    icingEnabled: true,
     periodDurationSec: MATCH_CONFIG.periodDurationSec,
   };
 
@@ -182,6 +186,7 @@ export class GameController {
   private puckInAttackZone: Record<'home' | 'away', boolean> = { home: false, away: false };
   private delayedOffsideSide: 'home' | 'away' | null = null;
   private ownerWasOffsideAtPickup = false;
+  private pendingIcing: { side: 'home' | 'away'; originZ: number } | null = null;
 
   // Brief one-timer shot-release buffer so slightly early releases execute on arrival
   private oneTimerBuffer: Record<'home' | 'away', { timer: number; aimX: number; aimZ: number; mouseX: number; mouseZ: number; useMouse: boolean }> = {
@@ -622,11 +627,21 @@ export class GameController {
     this.resetOffsideState(this.puck.pos.x);
   }
 
+  public toggleIcing(): void {
+    this.setIcingEnabled(!this.settings.icingEnabled);
+  }
+
+  public setIcingEnabled(enabled: boolean): void {
+    this.settings.icingEnabled = enabled;
+    if (!enabled) this.pendingIcing = null;
+  }
+
   private resetOffsideState(puckX: number): void {
     this.puckInAttackZone.home = isPuckEnteringAttackZone(puckX, 'home');
     this.puckInAttackZone.away = isPuckEnteringAttackZone(puckX, 'away');
     this.delayedOffsideSide = null;
     this.ownerWasOffsideAtPickup = false;
+    this.pendingIcing = null;
     this.referee.setDelayedOffside(null);
   }
 
@@ -1486,6 +1501,11 @@ export class GameController {
       return;
     }
 
+    // 6c. Evaluate Hybrid Icing (waves off on goal, goalie save/play, touch, or shorthanded clear)
+    if (this.evaluateIcing(shotSavedByGoalie, goal)) {
+      return;
+    }
+
     // 7. Handle Goal Scored IMMEDIATELY (unless goalie just robbed the shot!)
     if (goal.scored && goal.netSide && !shotSavedByGoalie) {
       this.handleGoalScored(goal.netSide);
@@ -1928,6 +1948,7 @@ export class GameController {
     skater.windupCharge = 0;
 
     this.puck.releaseWithImpulse(dirX * speed, liftY, dirZ * speed, skater.side, skater.id, 0.26);
+    this.armPotentialIcing(skater);
     this.boxscore[skater.side].shots++;
     this.sound.playShot(isSlapShot, skater.pos.x / 30);
     this.coachManager.addMeter(skater.side, isSlapShot ? 6 : 4);
@@ -2016,6 +2037,7 @@ export class GameController {
     // Sync prevPos at release and apply short grace timer so trailing teammates or adjacent bodies cannot snatch the pass backward on frame 0!
     this.puck.prevPos.copy(this.puck.pos);
     this.puck.releaseWithImpulse(dirX * speed, liftY, dirZ * speed, skater.side, skater.id, 0);
+    this.armPotentialIcing(skater);
     this.puck.passSourceId = skater.id;
     this.puck.passSourceCooldown = 0.36;
     this.puck.passGraceTimer = 0.11;
@@ -3479,6 +3501,101 @@ export class GameController {
     return false;
   }
 
+  private armPotentialIcing(skater: Skater): void {
+    if (!this.settings.icingEnabled) {
+      this.pendingIcing = null;
+      return;
+    }
+    const attackDir = skater.side === 'home' ? 1 : -1;
+    // Must be released from behind center red line (own half)
+    if (skater.pos.x * attackDir >= -0.2) {
+      this.pendingIcing = null;
+      return;
+    }
+    // Shorthanded / penalty-kill exemption (no icing while down a skater in the Naughty Box!)
+    const myActive = (skater.side === 'home' ? this.homeSkaters : this.awaySkaters).filter(
+      (s) => !s.inPenaltyBox
+    ).length;
+    const oppActive = (skater.side === 'home' ? this.awaySkaters : this.homeSkaters).filter(
+      (s) => !s.inPenaltyBox
+    ).length;
+    if (myActive < oppActive) {
+      this.pendingIcing = null;
+      return;
+    }
+    this.pendingIcing = { side: skater.side, originZ: skater.pos.z };
+  }
+
+  private evaluateIcing(shotSavedByGoalie: boolean, pendingGoal: GoalCheckResult): boolean {
+    if (!this.settings.icingEnabled) {
+      this.pendingIcing = null;
+      return false;
+    }
+    const ic = this.pendingIcing;
+    if (!ic) return false;
+
+    // Wave off immediately if puck goes straight into the net, goalie stops/touches it, or anyone takes possession
+    if (pendingGoal.scored || shotSavedByGoalie || this.puck.owner) {
+      this.pendingIcing = null;
+      return false;
+    }
+
+    const attackDir = ic.side === 'home' ? 1 : -1;
+    const puckXProg = this.puck.pos.x * attackDir;
+    // Wave off if deflected off the opposing team or stalls short of the goal line
+    if (this.puck.lastTouchSide && this.puck.lastTouchSide !== ic.side) {
+      this.pendingIcing = null;
+      return false;
+    }
+    if (Math.hypot(this.puck.vel.x, this.puck.vel.z) < 0.8 && puckXProg < getGoalLineX() - 0.5) {
+      this.pendingIcing = null;
+      return false;
+    }
+
+    // Trigger hybrid icing race check when untouched puck crosses the opposing goal line
+    if (puckXProg >= getGoalLineX()) {
+      const targetLineX = attackDir * getGoalLineX();
+      const attackers = ic.side === 'home' ? this.homeSkaters : this.awaySkaters;
+      const defenders = ic.side === 'home' ? this.awaySkaters : this.homeSkaters;
+
+      let bestAttDist = Infinity;
+      for (const a of attackers) {
+        if (a.inPenaltyBox || a.knockdownTimer > 0) continue;
+        const d = Math.abs(targetLineX - a.pos.x);
+        if (d < bestAttDist) bestAttDist = d;
+      }
+      let bestDefDist = Infinity;
+      for (const df of defenders) {
+        if (df.inPenaltyBox || df.knockdownTimer > 0) continue;
+        const d = Math.abs(targetLineX - df.pos.x);
+        if (d < bestDefDist) bestDefDist = d;
+      }
+
+      // If attacking skater clearly wins the race to the end-zone, wave off icing!
+      if (bestAttDist + 0.8 < bestDefDist) {
+        this.pendingIcing = null;
+        return false;
+      }
+
+      // Call Icing! Faceoff goes back to offending team's defensive zone dot on the originating side
+      const team = ic.side === 'home' ? this.homeTeam : this.awayTeam;
+      const zoneDotX = ic.side === 'home' ? -20 : 20;
+      const zoneDotZ = ic.originZ >= 0 ? RINK_DIMENSIONS.faceoffDotOffsetZ : -RINK_DIMENSIONS.faceoffDotOffsetZ;
+      this.pendingIcing = null;
+      this.sound.playWhistle();
+      this.crowd.boostExcitement(0.32);
+      this.startFaceoff(
+        zoneDotX,
+        zoneDotZ,
+        'ICING!',
+        `${team.shortName} iced the puck · Defensive Zone Faceoff`
+      );
+      return true;
+    }
+
+    return false;
+  }
+
   private enforceOffside(side: 'home' | 'away', offender: Skater | null, wavedOffGoal: boolean): void {
     // If a delayed penalty is already pending, call the penalty instead of silently dropping it
     if (this.referee.delayedPenaltySide && !wavedOffGoal) {
@@ -3611,6 +3728,7 @@ export class GameController {
     }
     else if (this.referee.delayedPenaltySide) refStatusText = 'Delayed Penalty!';
     else if (this.delayedOffsideSide) refStatusText = 'Delayed Offside!';
+    else if (this.pendingIcing) refStatusText = 'Icing!';
 
     const toSkaterSnapshot = (s: Skater | undefined): SkaterHUDSnapshot | null =>
       s
@@ -3655,8 +3773,10 @@ export class GameController {
       mouseMode: this.input.mouseMode,
       muted: this.sound.muted,
       offsidesEnabled: this.settings.offsidesEnabled,
+      icingEnabled: this.settings.icingEnabled,
       delayedPenaltySide: this.referee.delayedPenaltySide,
       delayedOffsideSide: this.delayedOffsideSide,
+      delayedIcingSide: this.pendingIcing?.side ?? null,
       refStatusText,
       stats: { home: this.boxscore.home, away: this.boxscore.away },
       replay: this.replay.getHUDSnapshot(),

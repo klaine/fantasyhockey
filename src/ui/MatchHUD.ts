@@ -20,6 +20,7 @@ export class MatchHUD {
   private selectedDifficulty: DifficultyLevel = 'pro';
   private rulesEnabled = true;
   private offsidesEnabled = true;
+  private icingEnabled = true;
   private selectedPeriodSec = 120;
   private lastModalOpener: HTMLElement | null = null;
 
@@ -98,6 +99,7 @@ export class MatchHUD {
   private sbOffside!: HTMLElement;
   private sbRefStatus!: HTMLElement;
   private btnOffsidesToggle!: HTMLButtonElement;
+  private btnIcingToggle!: HTMLButtonElement;
   private btnReplayHud!: HTMLButtonElement;
   private btnCamToggle!: HTMLButtonElement;
   private btnMouseToggle!: HTMLButtonElement;
@@ -109,6 +111,7 @@ export class MatchHUD {
   private touchMoreMenuEl!: HTMLElement;
   private btnTmCam!: HTMLButtonElement;
   private btnTmOffsides!: HTMLButtonElement;
+  private btnTmIcing!: HTMLButtonElement;
   private btnTmPhone!: HTMLButtonElement;
 
   // Phone pairing modal refs
@@ -259,6 +262,13 @@ export class MatchHUD {
               </div>
             </div>
             <div class="opt-group">
+              <span>Icing</span>
+              <div class="opt-pills" id="icing-pills">
+                <button data-icing="on" class="active">On</button>
+                <button data-icing="off">Off</button>
+              </div>
+            </div>
+            <div class="opt-group">
               <span>Period</span>
               <div class="opt-pills" id="period-pills">
                 <button data-period="60">1 min</button>
@@ -367,6 +377,7 @@ export class MatchHUD {
             <button class="hud-icon-btn btn-replay-hud" id="btn-replay-hud" title="Instant Replay (Past 30s & Goals) [R]" aria-label="Instant Replay">🎬 <span class="sb-btn-label">Replay</span></button>
             <button class="hud-icon-btn btn-phone-hud" id="btn-phone-hud" title="Connect Phone Controller (QR Code)">📱 Phone</button>
             <button class="hud-icon-btn" id="btn-offsides-toggle" title="Toggle Offsides Rule (On / Off)">Offsides: On</button>
+            <button class="hud-icon-btn" id="btn-icing-toggle" title="Toggle Icing Rule (On / Off)">Icing: On</button>
             <button class="hud-icon-btn" id="btn-mouse-toggle" title="Cycle Mouse Control: Steer+Aim / Aim Only / Keyboard Only">Mouse: Steer</button>
             <button class="hud-icon-btn" id="btn-cam-toggle" title="Toggle Broadcast / End Camera">Cam: Side</button>
             <button class="hud-icon-btn" id="btn-mute-toggle" title="Toggle Sound">🔊</button>
@@ -379,6 +390,7 @@ export class MatchHUD {
         <div class="touch-more-menu hidden" id="touch-more-menu" role="menu">
           <button type="button" class="tm-item" id="tm-cam" role="menuitem">Cam: Side</button>
           <button type="button" class="tm-item" id="tm-offsides" role="menuitem">Offsides: On</button>
+          <button type="button" class="tm-item" id="tm-icing" role="menuitem">Icing: On</button>
           <button type="button" class="tm-item" id="tm-phone" role="menuitem">📱 Phone (1P/2P)</button>
           <button type="button" class="tm-item tm-item-primary" id="tm-menu" role="menuitem">⏸ Pause / Menu</button>
         </div>
@@ -691,6 +703,7 @@ export class MatchHUD {
     this.sbOffside = document.getElementById('sb-offside')!;
     this.sbRefStatus = document.getElementById('sb-ref-status')!;
     this.btnOffsidesToggle = document.getElementById('btn-offsides-toggle') as HTMLButtonElement;
+    this.btnIcingToggle = document.getElementById('btn-icing-toggle') as HTMLButtonElement;
     this.btnReplayHud = document.getElementById('btn-replay-hud') as HTMLButtonElement;
     this.btnCamToggle = document.getElementById('btn-cam-toggle') as HTMLButtonElement;
     this.btnMouseToggle = document.getElementById('btn-mouse-toggle') as HTMLButtonElement;
@@ -702,6 +715,7 @@ export class MatchHUD {
     this.touchMoreMenuEl = document.getElementById('touch-more-menu')!;
     this.btnTmCam = document.getElementById('tm-cam') as HTMLButtonElement;
     this.btnTmOffsides = document.getElementById('tm-offsides') as HTMLButtonElement;
+    this.btnTmIcing = document.getElementById('tm-icing') as HTMLButtonElement;
     this.btnTmPhone = document.getElementById('tm-phone') as HTMLButtonElement;
 
     this.phoneModalEl = document.getElementById('phone-modal')!;
@@ -815,6 +829,13 @@ export class MatchHUD {
         this.controller.setOffsidesEnabled(enabled);
       });
     });
+    document.querySelectorAll<HTMLButtonElement>('#icing-pills button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const enabled = btn.dataset.icing === 'on';
+        this.syncIcingMenuPills(enabled);
+        this.controller.setIcingEnabled(enabled);
+      });
+    });
     document.querySelectorAll<HTMLButtonElement>('#period-pills button').forEach((btn) => {
       btn.addEventListener('click', () => {
         const sec = Number(btn.dataset.period);
@@ -891,6 +912,10 @@ export class MatchHUD {
       this.controller.toggleOffsides();
       this.syncOffsidesMenuPills(this.controller.getSettings().offsidesEnabled);
     });
+    this.btnIcingToggle.addEventListener('click', () => {
+      this.controller.toggleIcing();
+      this.syncIcingMenuPills(this.controller.getSettings().icingEnabled);
+    });
     this.btnMouseToggle.addEventListener('click', () => this.controller.cycleMouseMode());
     this.btnCamToggle.addEventListener('click', () => this.controller.toggleCameraMode());
     this.btnMute.addEventListener('click', () => this.controller.toggleMute());
@@ -922,6 +947,11 @@ export class MatchHUD {
     this.btnTmOffsides.addEventListener('click', () => {
       this.controller.toggleOffsides();
       this.syncOffsidesMenuPills(this.controller.getSettings().offsidesEnabled);
+      closeTouchMore();
+    });
+    this.btnTmIcing.addEventListener('click', () => {
+      this.controller.toggleIcing();
+      this.syncIcingMenuPills(this.controller.getSettings().icingEnabled);
       closeTouchMore();
     });
     this.btnTmPhone.addEventListener('click', () => {
@@ -1309,6 +1339,13 @@ export class MatchHUD {
     });
   }
 
+  private syncIcingMenuPills(enabled: boolean): void {
+    this.icingEnabled = enabled;
+    document.querySelectorAll<HTMLButtonElement>('#icing-pills button').forEach((b) => {
+      b.classList.toggle('active', (b.dataset.icing === 'on') === enabled);
+    });
+  }
+
   private startConfiguredMatch(): void {
     this.controller.startMatch({
       homeTeamId: this.selectedHome,
@@ -1316,6 +1353,7 @@ export class MatchHUD {
       difficulty: this.selectedDifficulty,
       rulesEnabled: this.rulesEnabled,
       offsidesEnabled: this.offsidesEnabled,
+      icingEnabled: this.icingEnabled,
       periodDurationSec: this.selectedPeriodSec,
     });
   }
@@ -1545,7 +1583,7 @@ export class MatchHUD {
     const p2Cd = p2 ? (p2.skillActive ? 'A' : p2.skillCooldown <= 0.05 ? 'R' : p2.skillCooldown.toFixed(1)) : '';
     const coachPct = Math.floor(snap.homeCoachMeter);
     const activePenCeil = Math.ceil(Math.max(snap.homePenaltySec, snap.awayPenaltySec));
-    const hudSig = `${snap.homeTeam.id}|${snap.awayTeam.id}|${snap.homeScore}|${snap.awayScore}|${clockStr}|${periodStr}|${snap.refStatusText}|${activePenCeil}|${snap.awayPenaltySec > snap.homePenaltySec ? 1 : 0}|${snap.delayedOffsideSide ?? ''}|${snap.delayedPenaltySide ?? ''}|${snap.replay.available ? 1 : 0}|${snap.offsidesEnabled ? 1 : 0}|${snap.mouseMode}|${snap.cameraMode}|${snap.muted ? 1 : 0}|${snap.bannerVisible ? `${snap.bannerTitle}|${snap.bannerSub}|${snap.bannerColor}|${snap.phase}` : ''}|${pl?.number ?? 0}|${plStam}|${plCd}|${pl?.hasPuck ? 1 : 0}|${snap.awayHumanActive ? 1 : 0}|${p2?.number ?? 0}|${p2Stam}|${p2Cd}|${Math.floor(snap.awayCoachMeter)}|${coachPct}|${homePhoneActive ? 1 : 0}`;
+    const hudSig = `${snap.homeTeam.id}|${snap.awayTeam.id}|${snap.homeScore}|${snap.awayScore}|${clockStr}|${periodStr}|${snap.refStatusText}|${activePenCeil}|${snap.awayPenaltySec > snap.homePenaltySec ? 1 : 0}|${snap.delayedOffsideSide ?? ''}|${snap.delayedIcingSide ?? ''}|${snap.delayedPenaltySide ?? ''}|${snap.replay.available ? 1 : 0}|${snap.offsidesEnabled ? 1 : 0}|${snap.icingEnabled ? 1 : 0}|${snap.mouseMode}|${snap.cameraMode}|${snap.muted ? 1 : 0}|${snap.bannerVisible ? `${snap.bannerTitle}|${snap.bannerSub}|${snap.bannerColor}|${snap.phase}` : ''}|${pl?.number ?? 0}|${plStam}|${plCd}|${pl?.hasPuck ? 1 : 0}|${snap.awayHumanActive ? 1 : 0}|${p2?.number ?? 0}|${p2Stam}|${p2Cd}|${Math.floor(snap.awayCoachMeter)}|${coachPct}|${homePhoneActive ? 1 : 0}`;
     if (hudSig === this.lastHudSig) return;
     this.lastHudSig = hudSig;
 
@@ -1575,6 +1613,11 @@ export class MatchHUD {
         snap.delayedOffsideSide === 'home' ? snap.homeTeam.shortName : snap.awayTeam.shortName;
       this.sbOffside.textContent = `DELAYED OFFSIDE · ${offSideName}`;
       this.sbOffside.classList.remove('hidden');
+    } else if (snap.delayedIcingSide) {
+      const icingSideName =
+        snap.delayedIcingSide === 'home' ? snap.homeTeam.shortName : snap.awayTeam.shortName;
+      this.sbOffside.textContent = `ICING · ${icingSideName}`;
+      this.sbOffside.classList.remove('hidden');
     } else if (snap.delayedPenaltySide) {
       const penSideName =
         snap.delayedPenaltySide === 'home' ? snap.homeTeam.shortName : snap.awayTeam.shortName;
@@ -1589,6 +1632,10 @@ export class MatchHUD {
     this.btnOffsidesToggle.classList.toggle('is-active', snap.offsidesEnabled);
     this.btnTmOffsides.textContent = this.btnOffsidesToggle.textContent;
     this.btnTmOffsides.classList.toggle('is-active', snap.offsidesEnabled);
+    this.btnIcingToggle.textContent = snap.icingEnabled ? 'Icing: On' : 'Icing: Off';
+    this.btnIcingToggle.classList.toggle('is-active', snap.icingEnabled);
+    this.btnTmIcing.textContent = this.btnIcingToggle.textContent;
+    this.btnTmIcing.classList.toggle('is-active', snap.icingEnabled);
     this.btnMouseToggle.textContent =
       snap.mouseMode === 'steer'
         ? 'Mouse: Steer'
@@ -1605,6 +1652,7 @@ export class MatchHUD {
     const hasMetaAlert =
       activePen > 0.1 ||
       Boolean(snap.delayedOffsideSide) ||
+      Boolean(snap.delayedIcingSide) ||
       Boolean(snap.delayedPenaltySide) ||
       (snap.refStatusText !== 'Watching Play' && snap.refStatusText !== 'No-Ref Chaos');
     this.sbMetaEl.classList.toggle('has-alert', hasMetaAlert);

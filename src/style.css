@@ -3995,6 +3995,7 @@ body.is-touch-device .sb-period {
 body.is-touch-device .sb-tools .sb-btn-label,
 body.is-touch-device #btn-phone-hud,
 body.is-touch-device #btn-offsides-toggle,
+body.is-touch-device #btn-icing-toggle,
 body.is-touch-device #btn-cam-toggle,
 body.is-touch-device #btn-menu-open {
   display: none;
