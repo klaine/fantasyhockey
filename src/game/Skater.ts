@@ -1435,6 +1435,25 @@ export class Skater implements PuckOwnerRef {
     this.group.rotation.y = this.yaw;
   }
 
+  /** Visually locks the stick blade & hands onto the actual carried puck position without changing puck physics. */
+  public alignStickToPuck(
+    puckWorld: THREE.Vector3,
+    stickObstacles?: readonly StickObstacle[]
+  ): void {
+    if (
+      this.inPenaltyBox ||
+      !this.canAct ||
+      this.windupCharge > 0.04 ||
+      this.shotFollowThrough > 0 ||
+      this.isBoulderRolling ||
+      this.sweepTripTimer > 0 ||
+      this.pokeTimer > 0
+    ) {
+      return;
+    }
+    this.rig.alignStickToPuck(puckWorld, stickObstacles, this.id);
+  }
+
   public getReplayVfxState(): { vfxFlags: number; auraColor: string; orbColor: string } {
     const vfx = this.vfx;
     let flags = 0;

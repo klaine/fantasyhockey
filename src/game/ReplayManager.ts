@@ -6,7 +6,7 @@ import type { ActiveCoachVfxContext, HazardsAndVFX, ReplayVfxEvent } from './Haz
 import type { StickObstacle } from './Physics';
 import type { Puck } from './Puck';
 import type { Referee } from './Referee';
-import type { Skater } from './Skater';
+import { SKATER_VFX_FLAG, type Skater } from './Skater';
 
 export type ReplayCameraMode =
   | 'broadcast'
@@ -46,6 +46,10 @@ export interface ReplayGoalieSample {
   barrierScaleY: number;
   mirrorVisible: boolean;
   stunVisible: boolean;
+  missPhase?: number;
+  missSideSign?: number;
+  missHigh?: boolean;
+  missGlove?: boolean;
 }
 
 export interface ReplayFrame {
@@ -754,6 +758,12 @@ export class ReplayManager {
       const a = fA.goalies[i];
       const b = fB.goalies[i];
       const use = alpha < 0.5 ? a : b;
+      const aMiss = a.missPhase ?? -1;
+      const bMiss = b.missPhase ?? -1;
+      const missPhase =
+        aMiss >= 0 && bMiss >= 0 && bMiss >= aMiss
+          ? THREE.MathUtils.lerp(aMiss, bMiss, alpha)
+          : use.missPhase ?? -1;
       goalies[i].applyReplayPose(
         THREE.MathUtils.lerp(a.x, b.x, alpha),
         THREE.MathUtils.lerp(a.y, b.y, alpha),
@@ -767,7 +777,11 @@ export class ReplayManager {
         use.mirrorVisible,
         use.stunVisible,
         animDelta,
-        stickObstacles
+        stickObstacles,
+        missPhase,
+        use.missSideSign ?? 1,
+        use.missHigh ?? false,
+        use.missGlove ?? true
       );
     }
 
@@ -845,6 +859,24 @@ export class ReplayManager {
       useFrame.puckHasOwner,
       this.needsTrailReset
     );
+
+    // Visually lock the puck-carrier's stick blade onto the interpolated replay puck
+    for (let i = 0; i < skCount; i++) {
+      const use = alpha < 0.5 ? fA.skaters[i] : fB.skaters[i];
+      if (
+        use.hasPuck &&
+        use.windup <= 0.04 &&
+        (use.vfxFlags & SKATER_VFX_FLAG.BOULDER) === 0 &&
+        use.anim !== 'shoot' &&
+        use.anim !== 'knockdown' &&
+        use.anim !== 'stun' &&
+        use.anim !== 'sweep' &&
+        use.anim !== 'poke'
+      ) {
+        skaters[i].rig.alignStickToPuck(puck.pos, stickObstacles, skaters[i].id);
+        break;
+      }
+    }
     this.needsTrailReset = false;
 
     this.lastPeriod = useFrame.period;
@@ -945,6 +977,10 @@ export class ReplayManager {
         barrierScaleY: extras.barrierScaleY,
         mirrorVisible: extras.mirrorVisible,
         stunVisible: extras.stunVisible,
+        missPhase: extras.missPhase,
+        missSideSign: extras.missSideSign,
+        missHigh: extras.missHigh,
+        missGlove: extras.missGlove,
       };
     }
 

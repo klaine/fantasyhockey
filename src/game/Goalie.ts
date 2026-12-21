@@ -171,6 +171,11 @@ export class Goalie {
   public butterflyTimer = 0;
   public stunTimer = 0;
   public shotPassThroughTimer = 0;
+  private readonly missDuration = 0.72;
+  public missTimer = 0;
+  private missSideSign = 1;
+  private missHigh = false;
+  private missGlove = true;
 
   // Puck catch / hold / freeze-for-faceoff state
   public holdingPuck = false;
@@ -285,12 +290,17 @@ export class Goalie {
     this.saveRecoveryTimer = 0;
     this.butterflyTimer = 0;
     this.stunTimer = 0;
+    this.missTimer = 0;
+    this.missSideSign = 1;
+    this.missHigh = false;
+    this.missGlove = true;
     this.skillActiveTimer = 0;
     this.holdingPuck = false;
     this.holdTimer = 0;
     this.holdDecisionTime = 1.05;
     this.catchCooldown = 0;
     this.holdCoverPose = false;
+    this.rig.setGoalieMissPose(-1, 1, false, true);
     this.rig.modelRoot.position.y = 0;
     this.rig.modelRoot.rotation.set(0, 0, 0);
     this.barrierMesh.visible = false;
@@ -335,6 +345,7 @@ export class Goalie {
     if (this.saveRecoveryTimer > 0) this.saveRecoveryTimer = Math.max(0, this.saveRecoveryTimer - delta);
     if (this.butterflyTimer > 0) this.butterflyTimer = Math.max(0, this.butterflyTimer - delta);
     if (this.stunTimer > 0) this.stunTimer = Math.max(0, this.stunTimer - delta);
+    if (this.missTimer > 0) this.missTimer = Math.max(0, this.missTimer - delta);
     if (this.shotPassThroughTimer > 0) this.shotPassThroughTimer = Math.max(0, this.shotPassThroughTimer - delta);
     if (this.iceSprayCooldown > 0) this.iceSprayCooldown = Math.max(0, this.iceSprayCooldown - delta);
     if (this.catchCooldown > 0) this.catchCooldown = Math.max(0, this.catchCooldown - delta);
@@ -736,6 +747,7 @@ export class Goalie {
                   crackerHit = true;
                 }
               } else {
+                this.missTimer = 0;
                 this.butterflyTimer = 0.56;
                 this.saveRecoveryTimer = 0.42;
 
@@ -806,8 +818,19 @@ export class Goalie {
                 }
               }
             } else {
+              // Goalie beaten cleanly outside the solid torso: trigger directional arm/glove/stick whiff animation
+              // instead of playing Block_Hit and letting the puck visually pass through a blocking glove!
+              const shotLocalX = (crossZ - this.pos.z) * -Math.sin(this.yaw);
+              this.missSideSign = shotLocalX >= 0 ? 1 : -1;
+              this.missGlove = this.spec.handedness === 'R' ? this.missSideSign < 0 : this.missSideSign > 0;
+              this.missHigh = crossY - RINK_DIMENSIONS.iceY >= 0.56;
+              this.missTimer = this.missDuration;
+              this.butterflyTimer = 0;
+              this.saveRecoveryTimer = 0.38;
+              const leanAway = THREE.MathUtils.clamp(-(crossZ - this.pos.z) * 0.24 * fwd, -0.24, 0.24);
+              this.diveLeanZ = leanAway;
+              this.recoilTilt = this.missHigh ? 0.14 : -0.1;
               this.shotPassThroughTimer = 0.18;
-              this.butterflyTimer = 0.6;
             }
           }
         }
@@ -838,10 +861,14 @@ export class Goalie {
       this.stunStars.rotation.y += delta * 6.5;
       r.modelRoot.rotation.z = THREE.MathUtils.lerp(r.modelRoot.rotation.z, 0, settleLean);
       r.modelRoot.rotation.x = THREE.MathUtils.lerp(r.modelRoot.rotation.x, 0, settleRecoil);
+      r.setGoalieMissPose(-1, 1, false, true);
       r.setAnimState('stun');
       r.updateAnimation(delta, false, null, stickObstacles, this.id);
       return;
     }
+
+    const missPhase = this.missTimer > 0 ? 1 - this.missTimer / this.missDuration : -1;
+    r.setGoalieMissPose(missPhase, this.missSideSign, this.missHigh, this.missGlove);
 
     // Dynamic lateral slide lean + post-seal lean + forward athletic crouch
     const slideLean = THREE.MathUtils.clamp(-this.velZ * 0.055 * this.forwardDirX, -0.22, 0.22);
@@ -857,6 +884,17 @@ export class Goalie {
       const saveDropAlpha = 1 - Math.exp(-delta * 16.0);
       r.modelRoot.position.y = THREE.MathUtils.lerp(r.modelRoot.position.y, -0.25, saveDropAlpha);
       r.setAnimState('goalie_save');
+      r.updateAnimation(delta, true, null, stickObstacles, this.id);
+    } else if (this.missTimer > 0) {
+      // High miss drops underneath the shot; low miss hesitates high then drops late behind it
+      const missTargetY = this.missHigh
+        ? -0.2
+        : missPhase < 0.26
+          ? -0.04
+          : -0.18;
+      const missDropAlpha = 1 - Math.exp(-delta * (this.missHigh ? 18.0 : 12.0));
+      r.modelRoot.position.y = THREE.MathUtils.lerp(r.modelRoot.position.y, missTargetY, missDropAlpha);
+      r.setAnimState('goalie_idle');
       r.updateAnimation(delta, true, null, stickObstacles, this.id);
     } else {
       const breathe = Math.sin(this.idlePhase) * (0.012 + this.threatBlend * 0.01);
@@ -879,12 +917,20 @@ export class Goalie {
     barrierScaleY: number;
     mirrorVisible: boolean;
     stunVisible: boolean;
+    missPhase: number;
+    missSideSign: number;
+    missHigh: boolean;
+    missGlove: boolean;
   } {
     return {
       barrierVisible: this.barrierMesh.visible,
       barrierScaleY: this.barrierMesh.scale.y,
       mirrorVisible: this.mirrorCloneGroup.visible,
       stunVisible: this.stunStars.visible,
+      missPhase: this.missTimer > 0 ? 1 - this.missTimer / this.missDuration : -1,
+      missSideSign: this.missSideSign,
+      missHigh: this.missHigh,
+      missGlove: this.missGlove,
     };
   }
 
@@ -901,7 +947,11 @@ export class Goalie {
     mirrorVisible: boolean,
     stunVisible: boolean,
     animDelta: number,
-    stickObstacles?: readonly StickObstacle[]
+    stickObstacles?: readonly StickObstacle[],
+    missPhase = -1,
+    missSideSign = 1,
+    missHigh = false,
+    missGlove = true
   ): void {
     this.rig.root.position.set(x, y, z);
     this.rig.root.rotation.y = yaw;
@@ -936,6 +986,7 @@ export class Goalie {
       this.stunStars.position.set(x, RINK_DIMENSIONS.iceY + 2.08 * this.spec.heightScale, z);
       this.stunStars.rotation.y += animDelta * 6.5;
     }
+    this.rig.setGoalieMissPose(missPhase, missSideSign, missHigh, missGlove);
     this.rig.setAnimState(anim);
     this.rig.updateAnimation(animDelta, anim !== 'stun', null, stickObstacles, this.id);
   }
@@ -949,6 +1000,8 @@ export class Goalie {
     this.barrierMesh.visible = barrierActive;
     this.mirrorCloneGroup.visible = mirrorActive;
     this.stunStars.visible = this.stunTimer > 0;
+    const missPhase = this.missTimer > 0 ? 1 - this.missTimer / this.missDuration : -1;
+    this.rig.setGoalieMissPose(missPhase, this.missSideSign, this.missHigh, this.missGlove);
     this.rig.modelRoot.position.y = this.butterflyTimer > 0 ? -0.25 : -this.threatBlend * 0.085;
     this.rig.modelRoot.rotation.set(this.recoilTilt, 0, this.diveLeanZ);
     this.rig.updateAnimation(0, this.stunTimer <= 0, null, stickObstacles, this.id);

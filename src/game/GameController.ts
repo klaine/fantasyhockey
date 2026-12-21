@@ -1596,6 +1596,14 @@ export class GameController {
       if (!s.inPenaltyBox) s.syncTransform();
     }
 
+    // 6b+. Visually lock the puck-carrier's stick blade & hands onto the final carried puck position
+    if (this.puck.owner) {
+      const carrier = allSkaters.find((s) => s.id === this.puck.owner?.id);
+      if (carrier) {
+        carrier.alignStickToPuck(this.puck.pos, this.stickObstacles);
+      }
+    }
+
     // 6b. Evaluate Offsides BEFORE awarding a goal so an offside entry or delayed-offside shot is waved off!
     if (this.evaluateOffsides(shotSavedByGoalie ? null : goal)) {
       return;
