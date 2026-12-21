@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RINK_DIMENSIONS } from '../config/settings';
+import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
 import type { CharacterSpec, TeamSpec } from '../config/teams';
 import { buildCharacterRig, type ArticulatedRig } from '../visuals/CharacterBuilder';
 import { getGoalLineX, type StickObstacle } from './Physics';
@@ -586,8 +586,8 @@ export class Goalie {
       }
     }
 
-    // Check SWEPT puck trajectory against Frost/Gift barrier, core body, mirror clone & dive reach!
-    if (!puck.owner && this.stunTimer <= 0 && this.shotPassThroughTimer <= 0) {
+    // Check SWEPT puck trajectory against Frost/Gift barrier, solid torso core, mirror clone & dive reach!
+    if (!puck.owner && this.shotPassThroughTimer <= 0) {
       const ax = puckPrevFramePos ? puckPrevFramePos.x : puck.prevPos.x;
       const ay = puckPrevFramePos ? puckPrevFramePos.y : puck.prevPos.y;
       const az = puckPrevFramePos ? puckPrevFramePos.z : puck.prevPos.z;
@@ -606,6 +606,7 @@ export class Goalie {
       const barrierCrossZ = THREE.MathUtils.lerp(az, bz, tB);
       const crossedBarrier =
         barrierActive &&
+        this.stunTimer <= 0 &&
         puckHeadingIn &&
         ((ax - barrierX) * (bx - barrierX) <= 0 || Math.abs(bx - barrierX) < 0.32) &&
         Math.abs(barrierCrossZ) < 1.02 &&
@@ -644,13 +645,21 @@ export class Goalie {
         if (puckHeadingIn && crossedGoalieX && crossY < RINK_DIMENSIONS.iceY + 1.24) {
           const lateralDist = Math.abs(crossZ - this.pos.z);
 
+          // Solid physical torso half-width matching the rendered KayKit body mesh (±0.402 * 0.78 * widthScale)
+          // plus slight puck overlap margin so shots NEVER ghost straight through the goalie's mid-body torso.
+          const bodyRadius = 0.314 * this.spec.widthScale + MATCH_CONFIG.puckRadius * 0.42;
           const coreRadius = 0.52 + Math.max(0, this.spec.widthScale - 0.9) * 0.22;
-          const diveReach = (1.12 + this.spec.stats.speed * 0.025) * (cometActiveForPuck ? 0.8 : 1.0);
+          const isStunned = this.stunTimer > 0;
+          const diveReach = isStunned
+            ? bodyRadius
+            : (1.12 + this.spec.stats.speed * 0.025) * (cometActiveForPuck ? 0.8 : 1.0);
 
           const mirrorHit =
-            mirrorActive && Math.abs(crossZ - this.mirrorCloneGroup.position.z) < 0.65;
+            !isStunned && mirrorActive && Math.abs(crossZ - this.mirrorCloneGroup.position.z) < 0.65;
 
-          if (lateralDist < diveReach || mirrorHit) {
+          const inBody = lateralDist <= bodyRadius;
+
+          if (inBody || lateralDist < diveReach || mirrorHit) {
             const shotSpeed = Math.hypot(puck.vel.x, puck.vel.z);
             const inCore = lateralDist <= coreRadius;
             const stretchRatio = inCore
@@ -662,18 +671,28 @@ export class Goalie {
             const diffAdjust = difficulty === 'rookie' ? 0.12 : difficulty === 'pro' ? 0.0 : -0.1;
 
             let beatChance: number;
-            if (mirrorHit && !inCore && lateralDist >= diveReach) {
+            if (inBody) {
+              // The rendered torso/body is always physically solid (even when stunned or on Comet/Cracker shots).
+              beatChance = 0;
+            } else if (mirrorHit && !inCore && lateralDist >= diveReach) {
               beatChance = 0.12;
             } else if (inCore) {
+              // Outer pad/blocker/glove edge around the torso (open corners beat the goalie cleanly around the body)
+              const bodyEdgeRatio = THREE.MathUtils.clamp(
+                (lateralDist - bodyRadius) / Math.max(0.1, coreRadius - bodyRadius),
+                0,
+                1
+              );
               beatChance = THREE.MathUtils.clamp(
-                0.05 +
-                  speedFactor * 0.14 +
-                  heightFactor * 0.08 +
+                0.08 +
+                  bodyEdgeRatio * 0.18 +
+                  speedFactor * 0.18 +
+                  heightFactor * 0.1 +
                   diffAdjust +
-                  (cometActiveForPuck ? 0.4 : 0) +
-                  (puck.crackerBlast ? 0.3 : 0),
-                0.04,
-                0.68
+                  (cometActiveForPuck ? 0.42 : 0) +
+                  (puck.crackerBlast ? 0.32 : 0),
+                0.06,
+                0.76
               );
             } else {
               beatChance = THREE.MathUtils.clamp(
@@ -689,67 +708,101 @@ export class Goalie {
               );
             }
 
-            if (Math.random() > beatChance) {
+            if (inBody || Math.random() > beatChance) {
               saved = true;
-              this.butterflyTimer = 0.56;
-              this.saveRecoveryTimer = 0.42;
+              const savedByMirrorOnly = mirrorHit && !inBody && lateralDist >= diveReach;
 
-              const savedByMirrorOnly = mirrorHit && lateralDist >= diveReach;
-              if (!savedByMirrorOnly) {
-                // Smooth physical lunge velocity impulse & side lean instead of a single-frame teleport!
-                const lungeDiff = THREE.MathUtils.clamp(crossZ - this.pos.z, -0.95, 0.95);
-                this.velZ = THREE.MathUtils.clamp(lungeDiff * 8.2, -5.8, 5.8);
-                this.diveLeanZ = THREE.MathUtils.clamp(-lungeDiff * 0.36 * fwd, -0.28, 0.28);
-                iceSpray = true;
-              }
-              this.recoilTilt = -THREE.MathUtils.clamp(shotSpeed / 36, 0.08, 0.28);
-
-              // Authentic hockey glove-catch / smother chance on non-explosive core & medium shots!
-              const canCatch =
-                !savedByMirrorOnly &&
-                !puck.crackerBlast &&
-                !cometActiveForPuck &&
-                this.catchCooldown <= 0 &&
-                (inCore || shotSpeed < 24);
-              const catchChance = canCatch
-                ? inCore
-                  ? shotSpeed < 19
-                    ? 0.58
-                    : 0.42
-                  : 0.32
-                : 0;
-
-              if (canCatch && Math.random() < catchChance) {
-                caught = true;
-                this.holdingPuck = true;
-                this.holdTimer = 0;
-                this.holdCoverPose = crossY < RINK_DIMENSIONS.iceY + 0.38;
-                this.holdDecisionTime = 0.72 + Math.random() * 0.58;
-                puck.owner = this;
-                puck.vel.set(0, 0, 0);
-                puck.lastTouchSide = this.side;
-                puck.passTargetId = null;
-                puck.passSourceId = null;
-                puck.auroraCurveTimer = 0;
-                puck.auroraCurveSide = null;
-              } else {
-                const sideClear = crossZ >= 0 ? 1 : -1;
-                const reboundScale = THREE.MathUtils.clamp(shotSpeed / 22, 0.55, 1.2);
-                puck.vel.x = fwd * (6.2 + Math.random() * 3.8) * reboundScale;
-                puck.vel.z = sideClear * (4.2 + Math.random() * 4.2) * reboundScale;
-                puck.vel.y = 0.85;
-                const reboundZ = savedByMirrorOnly ? crossZ + sideClear * 0.2 : crossZ + sideClear * 0.18;
-                puck.pos.set(this.pos.x + fwd * 0.85, RINK_DIMENSIONS.iceY + 0.12, reboundZ);
+              if (isStunned) {
+                // Deadened body deflection off a stunned goalie: never ghosts through the chest, drops a juicy crease rebound
+                const sideClear = crossZ >= this.pos.z ? 1 : -1;
+                const reboundScale = THREE.MathUtils.clamp(shotSpeed / 24, 0.55, 1.15);
+                puck.vel.x = fwd * (3.6 + Math.random() * 2.1) * reboundScale;
+                puck.vel.z = sideClear * (2.6 + Math.random() * 2.4) * reboundScale;
+                puck.vel.y = 0.55;
+                puck.pos.set(
+                  this.pos.x + fwd * Math.max(0.56, bodyRadius + 0.14),
+                  Math.max(RINK_DIMENSIONS.iceY + 0.1, crossY),
+                  crossZ + sideClear * 0.1
+                );
                 puck.prevPos.copy(puck.pos);
-                puck.pickupCooldown = 0.2;
+                puck.pickupCooldown = 0.14;
                 puck.lastTouchSide = this.side;
                 puck.auroraCurveTimer = 0;
                 puck.auroraCurveSide = null;
-
+                this.recoilTilt = -THREE.MathUtils.clamp(shotSpeed / 30, 0.14, 0.34);
                 if (puck.crackerBlast) {
-                  this.stunTimer = 1.65;
+                  this.stunTimer = Math.max(this.stunTimer, 1.65);
                   puck.crackerBlast = false;
                   crackerHit = true;
+                }
+              } else {
+                this.butterflyTimer = 0.56;
+                this.saveRecoveryTimer = 0.42;
+
+                if (!savedByMirrorOnly) {
+                  // Smooth physical lunge velocity impulse & side lean instead of a single-frame teleport!
+                  const lungeDiff = THREE.MathUtils.clamp(crossZ - this.pos.z, -0.95, 0.95);
+                  this.velZ = THREE.MathUtils.clamp(lungeDiff * 8.2, -5.8, 5.8);
+                  this.diveLeanZ = THREE.MathUtils.clamp(-lungeDiff * 0.36 * fwd, -0.28, 0.28);
+                  iceSpray = true;
+                }
+                this.recoilTilt = -THREE.MathUtils.clamp(shotSpeed / 36, 0.08, 0.28);
+
+                // Authentic hockey glove-catch / smother chance on non-explosive core & medium shots!
+                const canCatch =
+                  !savedByMirrorOnly &&
+                  !puck.crackerBlast &&
+                  !cometActiveForPuck &&
+                  this.catchCooldown <= 0 &&
+                  (inCore || shotSpeed < 24);
+                const catchChance = canCatch
+                  ? inBody
+                    ? shotSpeed < 19
+                      ? 0.62
+                      : 0.46
+                    : inCore
+                      ? shotSpeed < 19
+                        ? 0.54
+                        : 0.38
+                      : 0.32
+                  : 0;
+
+                if (canCatch && Math.random() < catchChance) {
+                  caught = true;
+                  this.holdingPuck = true;
+                  this.holdTimer = 0;
+                  this.holdCoverPose = crossY < RINK_DIMENSIONS.iceY + 0.38;
+                  this.holdDecisionTime = 0.72 + Math.random() * 0.58;
+                  puck.owner = this;
+                  puck.vel.set(0, 0, 0);
+                  puck.lastTouchSide = this.side;
+                  puck.passTargetId = null;
+                  puck.passSourceId = null;
+                  puck.auroraCurveTimer = 0;
+                  puck.auroraCurveSide = null;
+                } else {
+                  const sideClear = crossZ >= this.pos.z ? 1 : -1;
+                  const maxReboundScale = cometActiveForPuck ? 1.45 : 1.2;
+                  const reboundScale = THREE.MathUtils.clamp(shotSpeed / 22, 0.55, maxReboundScale);
+                  puck.vel.x = fwd * (6.2 + Math.random() * 3.8) * reboundScale;
+                  puck.vel.z = sideClear * (4.2 + Math.random() * 4.2) * reboundScale;
+                  puck.vel.y = 0.85;
+                  const reboundX = inBody
+                    ? this.pos.x + fwd * Math.max(0.58, bodyRadius + 0.16)
+                    : this.pos.x + fwd * 0.85;
+                  const reboundZ = savedByMirrorOnly ? crossZ + sideClear * 0.2 : crossZ + sideClear * 0.18;
+                  puck.pos.set(reboundX, RINK_DIMENSIONS.iceY + 0.12, reboundZ);
+                  puck.prevPos.copy(puck.pos);
+                  puck.pickupCooldown = 0.2;
+                  puck.lastTouchSide = this.side;
+                  puck.auroraCurveTimer = 0;
+                  puck.auroraCurveSide = null;
+
+                  if (puck.crackerBlast) {
+                    this.stunTimer = 1.65;
+                    puck.crackerBlast = false;
+                    crackerHit = true;
+                  }
                 }
               }
             } else {
