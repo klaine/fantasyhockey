@@ -135,6 +135,12 @@ body.in-match-mouse #scene-canvas:active {
   animation: pulseLoad 1.2s ease-in-out infinite alternate;
 }
 
+.loading-bar-fill.determinate {
+  animation: none;
+  width: 4%;
+  transition: width 0.16s ease-out;
+}
+
 @keyframes pulseLoad {
   from {
     transform: translateX(-25%);
@@ -4074,4 +4080,47 @@ input:focus-visible,
 .bs-row b {
   color: #fff2c6;
   font-variant-numeric: tabular-nums;
+}
+
+/* Sustained Low-FPS Suggestion Toast */
+.perf-toast {
+  position: fixed;
+  top: max(54px, calc(env(safe-area-inset-top) + 48px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 10px 6px 12px;
+  border-radius: 999px;
+  background: rgba(8, 18, 36, 0.92);
+  border: 1px solid rgba(255, 204, 102, 0.48);
+  color: #f0f6ff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52);
+  white-space: nowrap;
+}
+
+.perf-toast-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: linear-gradient(135deg, #ffe08a 0%, #ffad4e 100%);
+  color: #0b1424;
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.perf-toast-x {
+  border: none;
+  background: transparent;
+  color: #a9c4e4;
+  font-size: 0.85rem;
+  padding: 2px 4px;
+  cursor: pointer;
 }

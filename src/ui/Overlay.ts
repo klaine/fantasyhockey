@@ -11,12 +11,18 @@ export interface OverlayCallbacks {
 
 export class Overlay {
   private readonly loadingEl: HTMLElement | null;
+  private readonly loadingFillEl: HTMLElement | null;
+  private readonly loadingStatusEl: HTMLElement | null;
   private readonly gpuEl: HTMLElement | null;
   private readonly fpsEl: HTMLElement | null;
   private readonly qButtons: HTMLButtonElement[];
+  private fpsToastEl: HTMLElement | null = null;
+  private fpsToastDismissed = false;
 
   constructor(callbacks: OverlayCallbacks) {
     this.loadingEl = document.getElementById('loading-screen');
+    this.loadingFillEl = document.getElementById('loading-bar-fill');
+    this.loadingStatusEl = document.getElementById('loading-status');
     this.gpuEl = document.getElementById('perf-gpu');
     this.fpsEl = document.getElementById('perf-fps');
 
@@ -108,6 +114,49 @@ export class Overlay {
     if (this.fpsEl) {
       this.fpsEl.textContent = `${Math.round(fps)} fps`;
     }
+  }
+
+  public setLoadingProgress(fraction: number, statusText?: string): void {
+    const pct = Math.max(4, Math.min(100, Math.round(fraction * 100)));
+    if (this.loadingFillEl) {
+      this.loadingFillEl.classList.add('determinate');
+      this.loadingFillEl.style.width = `${pct}%`;
+    }
+    if (this.loadingStatusEl && statusText) {
+      this.loadingStatusEl.textContent = statusText;
+    }
+  }
+
+  public showLowQualitySuggestion(onSwitchLow: () => void): void {
+    if (this.fpsToastDismissed || this.fpsToastEl) return;
+    const toast = document.createElement('div');
+    toast.className = 'perf-toast';
+    toast.setAttribute('role', 'status');
+    const msg = document.createElement('span');
+    msg.textContent = 'Low FPS detected — switch to Low quality?';
+    const act = document.createElement('button');
+    act.type = 'button';
+    act.className = 'perf-toast-btn';
+    act.textContent = 'Use Low';
+    act.addEventListener('click', () => {
+      this.fpsToastDismissed = true;
+      onSwitchLow();
+      toast.remove();
+      this.fpsToastEl = null;
+    });
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'perf-toast-x';
+    close.setAttribute('aria-label', 'Dismiss performance tip');
+    close.textContent = '✕';
+    close.addEventListener('click', () => {
+      this.fpsToastDismissed = true;
+      toast.remove();
+      this.fpsToastEl = null;
+    });
+    toast.append(msg, act, close);
+    document.getElementById('app')?.appendChild(toast);
+    this.fpsToastEl = toast;
   }
 
   public hideLoading(): void {

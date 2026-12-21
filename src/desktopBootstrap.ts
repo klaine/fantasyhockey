@@ -28,9 +28,22 @@ export async function bootstrapDesktop(): Promise<void> {
   }
 
   // Kick off GLB downloads immediately while building procedural 2D canvas textures in parallel
-  const modelsPromise = ModelLibrary.loadAll();
+  const loadingFillEl = document.getElementById('loading-bar-fill');
+  const loadingStatusEl = document.getElementById('loading-status');
+  const modelsPromise = ModelLibrary.loadAll((frac, done, total) => {
+    const pct = Math.max(4, Math.min(95, Math.round(frac * 95)));
+    if (loadingFillEl) {
+      loadingFillEl.classList.add('determinate');
+      loadingFillEl.style.width = `${pct}%`;
+    }
+    if (loadingStatusEl) {
+      loadingStatusEl.textContent = `Loading characters ${done}/${total} (${Math.round(frac * 100)}%)…`;
+    }
+  });
   const assets = new AssetFactory();
   await modelsPromise;
+  if (loadingFillEl) loadingFillEl.style.width = '98%';
+  if (loadingStatusEl) loadingStatusEl.textContent = 'Forging ice, timber, and Northern Lights…';
 
   const engine = new Engine(canvas);
   const cameraRig = new CameraRig(engine.camera, canvas);
@@ -187,6 +200,8 @@ export async function bootstrapDesktop(): Promise<void> {
   let firstFrameDone = false;
   let frameCount = 0;
   let fpsAccum = 0;
+  let lowFpsTicks = 0;
+  let fpsPromptShown = false;
 
   const animate = () => {
     requestAnimationFrame(animate);
@@ -212,13 +227,29 @@ export async function bootstrapDesktop(): Promise<void> {
     frameCount++;
     fpsAccum += rawDelta;
     if (fpsAccum >= 0.5) {
-      overlay.setPerfStats(frameCount / fpsAccum);
+      const fps = frameCount / fpsAccum;
+      overlay.setPerfStats(fps);
+      if (firstFrameDone && !fpsPromptShown && engine.getQuality() !== 'low') {
+        if (fps < 26) {
+          lowFpsTicks++;
+          if (lowFpsTicks >= 8) {
+            fpsPromptShown = true;
+            overlay.showLowQualitySuggestion(() => {
+              setQuality('low');
+              overlay.setQualityUI('low');
+            });
+          }
+        } else {
+          lowFpsTicks = 0;
+        }
+      }
       frameCount = 0;
       fpsAccum = 0;
     }
 
     if (!firstFrameDone) {
       firstFrameDone = true;
+      overlay.setLoadingProgress(1, 'Ready!');
       requestAnimationFrame(() => overlay.hideLoading());
     }
   };

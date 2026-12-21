@@ -27,22 +27,46 @@ export class ModelLibrary {
   private static readonly cache = new Map<KayKitModelKey, GLTF>();
   private static loaded = false;
 
-  public static async loadAll(): Promise<void> {
-    if (this.loaded) return;
+  public static async loadAll(
+    onProgress?: (fraction: number, loadedCount: number, totalCount: number) => void
+  ): Promise<void> {
+    if (this.loaded) {
+      onProgress?.(1, Object.keys(MODEL_PATHS).length, Object.keys(MODEL_PATHS).length);
+      return;
+    }
     const loader = new GLTFLoader();
     const entries = Object.entries(MODEL_PATHS) as [KayKitModelKey, string][];
+    const totalCount = entries.length;
+    const perFile = new Array<number>(totalCount).fill(0);
+    let completedCount = 0;
+
+    const emit = () => {
+      let sum = 0;
+      for (let i = 0; i < totalCount; i++) sum += perFile[i];
+      onProgress?.(Math.min(1, sum / totalCount), completedCount, totalCount);
+    };
+
+    emit();
 
     await Promise.all(
       entries.map(
-        ([key, path]) =>
+        ([key, path], idx) =>
           new Promise<void>((resolve, reject) => {
             loader.load(
               path,
               (gltf) => {
+                perFile[idx] = 1;
+                completedCount++;
                 this.cache.set(key, gltf);
+                emit();
                 resolve();
               },
-              undefined,
+              (evt) => {
+                if (evt.lengthComputable && evt.total > 0) {
+                  perFile[idx] = Math.min(0.99, evt.loaded / evt.total);
+                  emit();
+                }
+              },
               (err) => {
                 console.error(`Failed to load CC0 model ${path}:`, err);
                 reject(err);
