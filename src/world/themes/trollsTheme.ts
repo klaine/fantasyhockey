@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { AssetFactory } from '../../core/AssetFactory';
-import { getTerrainHeight } from '../Terrain';
+import { getBiomeTerrainHeight, getTerrainHeight } from '../Terrain';
 import {
   PERIMETER_BENCH_COORDS,
   PERIMETER_BRAZIER_COORDS,
@@ -466,7 +466,7 @@ export function createTrollsTheme(assets: AssetFactory): ThemeSurroundingsResult
     [108, -58, -1.0],
   ];
   for (const [dx, dz, rotY] of distantSpires) {
-    const dy = getTerrainHeight(dx, dz);
+    const dy = getBiomeTerrainHeight(dx, dz, 'trolls');
     const spire = new THREE.Group();
     spire.position.set(dx, dy - 0.3, dz);
     spire.rotation.y = rotY;

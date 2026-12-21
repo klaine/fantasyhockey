@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { AssetFactory } from '../../core/AssetFactory';
-import { getTerrainHeight } from '../Terrain';
+import { getBiomeTerrainHeight, getTerrainHeight } from '../Terrain';
 import {
   PERIMETER_BENCH_COORDS,
   PERIMETER_BRAZIER_COORDS,
@@ -555,7 +555,7 @@ export function createNordicTheme(assets: AssetFactory): ThemeSurroundingsResult
     [108, -58, -1.0],
   ];
   for (const [dx, dz, rotY] of distantTowers) {
-    const dy = getTerrainHeight(dx, dz);
+    const dy = getBiomeTerrainHeight(dx, dz, 'nordic');
     const tower = new THREE.Group();
     tower.position.set(dx, dy - 0.3, dz);
     tower.rotation.y = rotY;

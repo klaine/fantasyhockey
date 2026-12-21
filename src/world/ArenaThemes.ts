@@ -11,6 +11,7 @@ import type { ThemeSurroundingsResult } from './themes/themeHelpers';
 import { createNordicTheme } from './themes/nordicTheme';
 import { createSamiTheme } from './themes/samiTheme';
 import { createTrollsTheme } from './themes/trollsTheme';
+import { createTerrainLandforms, type TerrainLandformsResult } from './themes/terrainLandforms';
 
 export type ArenaThemeId = TeamId;
 
@@ -81,14 +82,25 @@ export const ARENA_THEMES: Record<ArenaThemeId, ArenaThemeMeta> = {
       brazierLightColorB: '#ff8436',
     },
     terrain: {
+      biomeId: 'santa',
       snowTint: '#ffffff',
       cobbleTint: '#ffffff',
       cobbleCreepColor: '#d6e6f7',
+      cobbleMossColor: '#486634',
+      cobbleMossStrength: 0.0,
       boulderTint: '#ffffff',
       boulderCapColor: '#d9e8fa',
       sparkleColor: '#d9f2ff',
+      sparkleStrength: 0.72,
+      valleyColor: '#cadcf0',
+      valleyStrength: 0.0,
+      ridgeColor: '#eef6ff',
+      rockColor: '#5d6b7c',
+      rockStrength: 0.14,
+      frostCoverage: 1.0,
     },
     forest: {
+      biomeId: 'santa',
       trunkColor: '#4a3222',
       palette: ['#c8e2d2', '#d6ece0', '#b6d4c4', '#e0f0e6'],
       snowAmount: 0.64,
@@ -151,14 +163,25 @@ export const ARENA_THEMES: Record<ArenaThemeId, ArenaThemeMeta> = {
       brazierLightColorB: '#ff9638',
     },
     terrain: {
-      snowTint: '#edf4fc',
-      cobbleTint: '#9fb0c2',
-      cobbleCreepColor: '#c7d6e8',
-      boulderTint: '#8e9cad',
-      boulderCapColor: '#cad8ea',
-      sparkleColor: '#dceeff',
+      biomeId: 'nordic',
+      snowTint: '#dfe9f4',
+      cobbleTint: '#7a8a9c',
+      cobbleCreepColor: '#b5c8dc',
+      cobbleMossColor: '#3a4a58',
+      cobbleMossStrength: 0.25,
+      boulderTint: '#6c7c8f',
+      boulderCapColor: '#bfd0e4',
+      sparkleColor: '#d2e8ff',
+      sparkleStrength: 0.52,
+      valleyColor: '#506173',
+      valleyStrength: 0.58,
+      ridgeColor: '#d5e4f4',
+      rockColor: '#253140',
+      rockStrength: 0.96,
+      frostCoverage: 0.72,
     },
     forest: {
+      biomeId: 'nordic',
       trunkColor: '#3d3733',
       palette: ['#a6bec7', '#b8cdd4', '#94b0ba', '#c8d9df'],
       snowAmount: 0.44,
@@ -221,14 +244,25 @@ export const ARENA_THEMES: Record<ArenaThemeId, ArenaThemeMeta> = {
       brazierLightColorB: '#46f2b5',
     },
     terrain: {
-      snowTint: '#f2faff',
-      cobbleTint: '#b4c8d1',
-      cobbleCreepColor: '#d9f0f7',
-      boulderTint: '#9fb0b5',
-      boulderCapColor: '#e2f5fc',
-      sparkleColor: '#96ffdf',
+      biomeId: 'sami',
+      snowTint: '#ebf7fc',
+      cobbleTint: '#9eb6c2',
+      cobbleCreepColor: '#d4eff7',
+      cobbleMossColor: '#4e6f78',
+      cobbleMossStrength: 0.16,
+      boulderTint: '#8ba2ab',
+      boulderCapColor: '#dff5fc',
+      sparkleColor: '#8cffdc',
+      sparkleStrength: 0.98,
+      valleyColor: '#a6cdd9',
+      valleyStrength: 0.44,
+      ridgeColor: '#e8fbff',
+      rockColor: '#3d5c69',
+      rockStrength: 0.62,
+      frostCoverage: 1.0,
     },
     forest: {
+      biomeId: 'sami',
       trunkColor: '#5c4b3b',
       palette: ['#c2eae2', '#d2f2ec', '#addcd6', '#e0f7f3'],
       snowAmount: 0.78,
@@ -291,14 +325,25 @@ export const ARENA_THEMES: Record<ArenaThemeId, ArenaThemeMeta> = {
       brazierLightColorB: '#b86bff',
     },
     terrain: {
-      snowTint: '#b4c2a1',
-      cobbleTint: '#7a8068',
-      cobbleCreepColor: '#8ea378',
-      boulderTint: '#6c735e',
-      boulderCapColor: '#8da373',
-      sparkleColor: '#baff66',
+      biomeId: 'trolls',
+      snowTint: '#6c7c56',
+      cobbleTint: '#545944',
+      cobbleCreepColor: '#5d7346',
+      cobbleMossColor: '#324a1e',
+      cobbleMossStrength: 0.72,
+      boulderTint: '#4f5741',
+      boulderCapColor: '#5a733f',
+      sparkleColor: '#aaff4d',
+      sparkleStrength: 0.36,
+      valleyColor: '#26331b',
+      valleyStrength: 0.92,
+      ridgeColor: '#6d7d59',
+      rockColor: '#323828',
+      rockStrength: 0.92,
+      frostCoverage: 0.25,
     },
     forest: {
+      biomeId: 'trolls',
       trunkColor: '#332c20',
       palette: ['#6e7a52', '#5b6b42', '#7e8a5c', '#52613b'],
       snowAmount: 0.2,
@@ -337,6 +382,7 @@ export class ArenaThemeManager {
   private readonly root = new THREE.Group();
   private readonly deps: ArenaThemeDeps;
   private readonly cache = new Map<ArenaThemeId, ThemeSurroundingsResult>();
+  private readonly landformCache = new Map<ArenaThemeId, TerrainLandformsResult>();
   private activeId: ArenaThemeId = 'santa';
 
   constructor(deps: ArenaThemeDeps) {
@@ -368,6 +414,10 @@ export class ArenaThemeManager {
 
     this.cache.set(id, built);
     this.root.add(built.group);
+
+    const landforms = createTerrainLandforms(id, this.deps.assets);
+    this.landformCache.set(id, landforms);
+    this.root.add(landforms.group);
     return built;
   }
 
@@ -381,11 +431,16 @@ export class ArenaThemeManager {
     for (const [key, bundle] of this.cache) {
       bundle.group.visible = key === id;
     }
+    for (const [key, lf] of this.landformCache) {
+      lf.group.visible = key === id;
+    }
 
     let sources = this.deps.santaSources;
     if (id !== 'santa') {
       const bundle = this.getOrBuildTheme(id);
       bundle.group.visible = true;
+      const lf = this.landformCache.get(id);
+      if (lf) lf.group.visible = true;
       sources = {
         chimneyTops: bundle.chimneyTops,
         brazierPositions: bundle.brazierPositions,
@@ -411,5 +466,6 @@ export class ArenaThemeManager {
   public update(elapsed: number): void {
     if (this.activeId === 'santa') return;
     this.cache.get(this.activeId)?.update(elapsed);
+    this.landformCache.get(this.activeId)?.update(elapsed);
   }
 }

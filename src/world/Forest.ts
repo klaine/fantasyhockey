@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import type { TeamId } from '../config/teams';
 import type { AssetFactory } from '../core/AssetFactory';
-import { getSquareNormalizedRadius, getTerrainHeight } from './Terrain';
+import { getBiomeTerrainHeight, getSquareNormalizedRadius, getTerrainHeight } from './Terrain';
 
 export interface ForestThemeConfig {
+  biomeId: TeamId;
   trunkColor: string;
   palette: [string, string, string, string];
   snowAmount: number;
@@ -401,7 +403,26 @@ export function createForest(assets: AssetFactory): ForestSystem {
       }
       for (let i = 0; i < count; i++) {
         crownInst.setColorAt(i, tmpPaletteColors[i % 4]);
+        const tr = trees[i];
+        const gy = getBiomeTerrainHeight(tr.x, tr.z, cfg.biomeId);
+        // Hide trees that would sit submerged inside fjord coves, mirror lakes, or bog marsh channels
+        const submerged =
+          (cfg.biomeId === 'nordic' && gy < -0.15) ||
+          (cfg.biomeId === 'sami' && gy < 0.02) ||
+          (cfg.biomeId === 'trolls' && gy < 0.14);
+        dummy.position.set(tr.x, gy - 0.22, tr.z);
+        dummy.rotation.set(tr.tiltX, tr.rotY, tr.tiltZ);
+        if (submerged) {
+          dummy.scale.set(0, 0, 0);
+        } else {
+          dummy.scale.set(tr.scale, tr.scaleY, tr.scale);
+        }
+        dummy.updateMatrix();
+        trunkInst.setMatrixAt(i, dummy.matrix);
+        crownInst.setMatrixAt(i, dummy.matrix);
       }
+      trunkInst.instanceMatrix.needsUpdate = true;
+      crownInst.instanceMatrix.needsUpdate = true;
       if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
     },
     update(elapsed: number) {

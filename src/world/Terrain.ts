@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RINK_DIMENSIONS } from '../config/settings';
+import type { TeamId } from '../config/teams';
 import type { AssetFactory } from '../core/AssetFactory';
 
 /**
@@ -49,6 +50,81 @@ export function getTerrainHeight(x: number, z: number): number {
   return Math.max(0, snowDrifts + outerT * fellShape * northRidgeBoost - passDip * 0.45);
 }
 
+/**
+ * Biome-specific outer landscape heightfield:
+ * - Guaranteed identical to `getTerrainHeight` inside `norm <= 1.24` so every building,
+ *   bench, lamp, stall, and spectator stays perfectly grounded across all 4 arenas!
+ * - Smoothly transforms the surrounding hills, fjords, plateaus, and crater walls beyond `norm > 1.24`.
+ */
+export function getBiomeTerrainHeight(x: number, z: number, biome: TeamId): number {
+  const baseH = getTerrainHeight(x, z);
+  if (biome === 'santa') return baseH;
+
+  const norm = getSquareNormalizedRadius(x, z);
+  if (norm <= 1.24) return baseH;
+
+  const blend = THREE.MathUtils.smoothstep(norm, 1.24, 2.05);
+  const dist = Math.hypot(x, z);
+  const angle = Math.atan2(z, x);
+  // Keep SE overview camera corridor gently lowered so sightlines stay sweeping & open
+  const sePass = Math.exp(-Math.pow(angle - 0.82, 2) * 4.2) * THREE.MathUtils.smoothstep(norm, 1.24, 2.5);
+
+  if (biome === 'nordic') {
+    // Dramatic steep basalt fjord canyon & angular cliff peaks plunging into a northern sea cove
+    const fjordWall = THREE.MathUtils.smoothstep(norm, 2.05, 3.6);
+    const crag =
+      Math.abs(Math.sin(x * 0.022 + 0.5)) * 18.0 +
+      Math.abs(Math.cos(z * 0.026 - 0.3)) * 14.5 +
+      Math.sin(x * 0.068 - z * 0.055) * 3.8;
+    // Carved icy fjord channel curving behind the north-west and north-east shoulders
+    const isNorthCove =
+      THREE.MathUtils.smoothstep(-z, 18, 52) *
+      (1.0 - THREE.MathUtils.smoothstep(Math.abs(x), 88, 128)) *
+      THREE.MathUtils.smoothstep(dist, 56, 82) *
+      (1.0 - THREE.MathUtils.smoothstep(dist, 125, 165));
+    const coveFloor = -2.1;
+    const fjordRidge = Math.max(0, baseH * 1.12 + fjordWall * crag * 1.15 - sePass * 16.0);
+    const targetH = THREE.MathUtils.lerp(fjordRidge, coveFloor, isNorthCove * 0.92);
+    return THREE.MathUtils.lerp(baseH, targetH, blend);
+  }
+
+  if (biome === 'sami') {
+    // Wide-open low-profile arctic tundra plateau & terraced glacial valleys so aurora dominates the sky
+    const plateauStep =
+      (Math.sin(x * 0.018 + 0.9) * Math.cos(z * 0.019 - 0.5) * 0.5 + 0.5) * 9.5 +
+      (Math.cos(x * 0.042 + z * 0.031) * 0.5 + 0.5) * 3.4;
+    const terraced = Math.floor(plateauStep / 2.2) * 2.2 + (plateauStep % 2.2) * 0.35;
+    const distantRim = Math.max(0, dist - 135) * 0.22;
+    // Shallow glacial mirror lake pockets flanking NW & NE
+    const nwPocket = Math.exp(-(Math.pow((x + 62) / 28, 2) + Math.pow((z + 52) / 22, 2)));
+    const nePocket = Math.exp(-(Math.pow((x - 66) / 30, 2) + Math.pow((z + 50) / 22, 2)));
+    const lakeDip = Math.min(1, nwPocket + nePocket);
+    const tundraH = Math.max(0, terraced + distantRim - sePass * 5.0);
+    const targetH = THREE.MathUtils.lerp(tundraH, -0.55, lakeDip * 0.9);
+    return THREE.MathUtils.lerp(baseH, targetH, blend);
+  }
+
+  // trolls: sunken hummocky peat-bog basin ringed by steep jagged mossy crater walls
+  const hummocks =
+    (Math.sin(x * 0.075 + 1.2) * Math.cos(z * 0.07 - 0.4) * 0.5 + 0.5) * 1.9 +
+    (Math.cos(x * 0.13 - z * 0.11) * 0.5 + 0.5) * 0.85;
+  const craterWall = THREE.MathUtils.smoothstep(norm, 1.9, 3.8);
+  const spireNoise =
+    Math.abs(Math.sin(x * 0.032 - 0.7)) * 16.5 +
+    Math.abs(Math.cos(z * 0.029 + 0.9)) * 15.0 +
+    Math.sin(x * 0.08 + z * 0.065) * 4.2;
+  // Shallow marsh channel encircling outer valley floor before the steep crater walls
+  const marshRing =
+    THREE.MathUtils.smoothstep(norm, 1.32, 1.56) *
+    (1.0 - THREE.MathUtils.smoothstep(norm, 1.72, 2.05)) *
+    (1.0 - sePass * 0.95);
+  const targetH = Math.max(
+    -0.85,
+    hummocks * 0.55 + craterWall * (baseH * 1.08 + spireNoise * 1.2) - sePass * 14.0 - marshRing * 2.1
+  );
+  return THREE.MathUtils.lerp(baseH, targetH, blend);
+}
+
 function createGraniteBoulderGeometry(): THREE.BufferGeometry {
   const geo = new THREE.IcosahedronGeometry(1, 2);
   const pos = geo.attributes.position;
@@ -70,12 +146,22 @@ function createGraniteBoulderGeometry(): THREE.BufferGeometry {
 }
 
 export interface TerrainThemeConfig {
+  biomeId: TeamId;
   snowTint: string;
   cobbleTint: string;
   cobbleCreepColor: string;
+  cobbleMossColor: string;
+  cobbleMossStrength: number;
   boulderTint: string;
   boulderCapColor: string;
   sparkleColor: string;
+  sparkleStrength: number;
+  valleyColor: string;
+  valleyStrength: number;
+  ridgeColor: string;
+  rockColor: string;
+  rockStrength: number;
+  frostCoverage: number;
 }
 
 export interface TerrainSystem {
@@ -129,23 +215,40 @@ export function createTerrain(assets: AssetFactory): TerrainSystem {
   });
 
   const sparkleColorUniform = { value: new THREE.Color(0.85, 0.95, 1.0) };
+  const sparkleStrengthUniform = { value: 0.72 };
   const snowCreepColorUniform = { value: new THREE.Color(0.84, 0.9, 0.97) };
+  const cobbleMossColorUniform = { value: new THREE.Color(0.24, 0.34, 0.16) };
+  const cobbleMossStrengthUniform = { value: 0.0 };
   const boulderCapColorUniform = { value: new THREE.Color(0.85, 0.91, 0.98) };
+  const valleyColorUniform = { value: new THREE.Color('#cadcf0') };
+  const valleyStrengthUniform = { value: 0.0 };
+  const ridgeColorUniform = { value: new THREE.Color('#eef6ff') };
+  const rockColorUniform = { value: new THREE.Color('#5a6778') };
+  const rockStrengthUniform = { value: 0.12 };
+  const frostCoverageUniform = { value: 1.0 };
 
-  // View-dependent crystalline snow sparkle glints as the camera orbits
+  // View-dependent crystalline sparkle + multi-layer slope rock / valley peat / frost shader
   snowMat.onBeforeCompile = (shader) => {
     shader.uniforms.uSparkleColor = sparkleColorUniform;
+    shader.uniforms.uSparkleStrength = sparkleStrengthUniform;
+    shader.uniforms.uValleyColor = valleyColorUniform;
+    shader.uniforms.uValleyStrength = valleyStrengthUniform;
+    shader.uniforms.uRidgeColor = ridgeColorUniform;
+    shader.uniforms.uRockColor = rockColorUniform;
+    shader.uniforms.uRockStrength = rockStrengthUniform;
+    shader.uniforms.uFrostCoverage = frostCoverageUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
-        uniform vec3 uSparkleColor;
-        varying vec3 vSnowWorldPos;`
+        varying vec3 vSnowWorldPos;
+        varying vec3 vTerrainWorldNormal;`
       )
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-        vSnowWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        vSnowWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -153,12 +256,46 @@ export function createTerrain(assets: AssetFactory): TerrainSystem {
         '#include <common>',
         `#include <common>
         uniform vec3 uSparkleColor;
+        uniform float uSparkleStrength;
+        uniform vec3 uValleyColor;
+        uniform float uValleyStrength;
+        uniform vec3 uRidgeColor;
+        uniform vec3 uRockColor;
+        uniform float uRockStrength;
+        uniform float uFrostCoverage;
         varying vec3 vSnowWorldPos;
+        varying vec3 vTerrainWorldNormal;
         float snowHash21(vec2 p) {
           p = fract(p * vec2(127.1, 311.7));
           p += dot(p, p + 34.5);
           return fract(p.x * p.y);
+        }
+        float terrainNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(snowHash21(i), snowHash21(i + vec2(1.0, 0.0)), u.x),
+            mix(snowHash21(i + vec2(0.0, 1.0)), snowHash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
         }`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float macroN = terrainNoise(vSnowWorldPos.xz * 0.075);
+        float medN = terrainNoise(vSnowWorldPos.xz * 0.24 + 4.3);
+        float patchMix = macroN * 0.68 + medN * 0.32;
+        float outerFade = smoothstep(0.95, 1.48, length(vec2(vSnowWorldPos.x / 43.0, vSnowWorldPos.z / 27.5)));
+        float lowMask = (1.0 - smoothstep(-0.4, 9.5, vSnowWorldPos.y)) * outerFade;
+        float ridgeMask = smoothstep(7.0, 26.0, vSnowWorldPos.y);
+        float strata = 0.85 + 0.15 * sin(vSnowWorldPos.y * 1.45 + macroN * 3.0);
+        float steepness = 1.0 - clamp(vTerrainWorldNormal.y, 0.0, 1.0);
+        float rockMask = smoothstep(0.11, 0.34, steepness + (patchMix - 0.5) * 0.14) * uRockStrength;
+        vec3 baseGround = mix(diffuseColor.rgb, uValleyColor, lowMask * uValleyStrength * (0.55 + patchMix * 0.45));
+        baseGround = mix(baseGround, uRidgeColor, ridgeMask * uFrostCoverage * 0.65);
+        diffuseColor.rgb = mix(baseGround, uRockColor * strata, rockMask);`
       )
       .replace(
         '#include <fog_fragment>',
@@ -171,7 +308,7 @@ export function createTerrain(assets: AssetFactory): TerrainSystem {
         vec3 facetNormal = normalize(vec3((h1 - 0.5) * 1.4, 1.0, (h2 - 0.5) * 1.4));
         float align = max(dot(facetNormal, normalize(viewDirSnow + vec3(0.36, 0.46, -0.82))), 0.0);
         float sparkle = step(0.968, h1) * smoothstep(0.986, 0.9985, align) * distFade;
-        gl_FragColor.rgb += uSparkleColor * sparkle * 0.72;
+        gl_FragColor.rgb += uSparkleColor * sparkle * uSparkleStrength;
         #include <fog_fragment>`
       );
   };
@@ -231,11 +368,15 @@ export function createTerrain(assets: AssetFactory): TerrainSystem {
   // Noise-dithered organic snow feathering along outer plaza edges + frosty snow patches across cobbles
   cobbleMat.onBeforeCompile = (shader) => {
     shader.uniforms.uCreepColor = snowCreepColorUniform;
+    shader.uniforms.uMossColor = cobbleMossColorUniform;
+    shader.uniforms.uMossStrength = cobbleMossStrengthUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform vec3 uCreepColor;
+        uniform vec3 uMossColor;
+        uniform float uMossStrength;
         varying vec3 vCobbleWorldPos;`
       )
       .replace(
@@ -249,6 +390,8 @@ export function createTerrain(assets: AssetFactory): TerrainSystem {
         '#include <common>',
         `#include <common>
         uniform vec3 uCreepColor;
+        uniform vec3 uMossColor;
+        uniform float uMossStrength;
         varying vec3 vCobbleWorldPos;
         float cobbleHash(vec2 p) {
           p = fract(p * vec2(234.34, 435.345));
@@ -275,6 +418,8 @@ export function createTerrain(assets: AssetFactory): TerrainSystem {
         float snowCreep = smoothstep(0.68, 1.04, ellipDist + (nBig - 0.5) * 0.34 + (nSmall - 0.5) * 0.14);
         // Subtle wind-blown snow patches even across the walkway stones
         float snowPatch = smoothstep(0.58, 0.82, nBig * 0.72 + nSmall * 0.28) * 0.45;
+        float mossPatch = smoothstep(0.42, 0.72, nBig * 0.6 + nSmall * 0.4) * uMossStrength;
+        diffuseColor.rgb = mix(diffuseColor.rgb, uMossColor, mossPatch);
         diffuseColor.rgb = mix(diffuseColor.rgb, uCreepColor, max(snowCreep * 0.55, snowPatch));
         diffuseColor.a *= (1.0 - snowCreep);`
       );
@@ -373,15 +518,70 @@ export function createTerrain(assets: AssetFactory): TerrainSystem {
   boulderInst.instanceMatrix.needsUpdate = true;
   group.add(boulderInst);
 
+  // Cache vertex positions & normals per biome so switching back is an instant buffer copy!
+  const geomCache = new Map<TeamId, { pos: Float32Array; norm: Float32Array }>();
+  geomCache.set('santa', {
+    pos: new Float32Array((terrainGeo.attributes.position as THREE.BufferAttribute).array),
+    norm: new Float32Array((terrainGeo.attributes.normal as THREE.BufferAttribute).array),
+  });
+  let currentBiome: TeamId = 'santa';
+
+  const applyBiomeHeightfield = (biome: TeamId) => {
+    if (biome === currentBiome) return;
+    currentBiome = biome;
+    let cached = geomCache.get(biome);
+    const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
+    const normAttr = terrainGeo.attributes.normal as THREE.BufferAttribute;
+    if (!cached) {
+      for (let i = 0; i < posAttr.count; i++) {
+        const x = posAttr.getX(i);
+        const z = posAttr.getZ(i);
+        posAttr.setY(i, getBiomeTerrainHeight(x, z, biome));
+      }
+      posAttr.needsUpdate = true;
+      terrainGeo.computeVertexNormals();
+      cached = {
+        pos: new Float32Array(posAttr.array),
+        norm: new Float32Array(normAttr.array),
+      };
+      geomCache.set(biome, cached);
+    } else {
+      (posAttr.array as Float32Array).set(cached.pos);
+      (normAttr.array as Float32Array).set(cached.norm);
+      posAttr.needsUpdate = true;
+      normAttr.needsUpdate = true;
+    }
+
+    // Re-seat the perimeter granite boulders cleanly onto the active biome terrain
+    boulderPlacements.forEach(([x, z, sx, sy, sz], i) => {
+      dummy.position.set(x, getBiomeTerrainHeight(x, z, biome) + sy * 0.2, z);
+      dummy.rotation.set((i % 3) * 0.12, i * 1.17, ((i + 1) % 3) * 0.09);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+      boulderInst.setMatrixAt(i, dummy.matrix);
+    });
+    boulderInst.instanceMatrix.needsUpdate = true;
+  };
+
   return {
     group,
     setTheme(cfg: TerrainThemeConfig) {
       snowMat.color.set(cfg.snowTint);
       cobbleMat.color.set(cfg.cobbleTint);
       snowCreepColorUniform.value.set(cfg.cobbleCreepColor);
+      cobbleMossColorUniform.value.set(cfg.cobbleMossColor);
+      cobbleMossStrengthUniform.value = cfg.cobbleMossStrength;
       boulderMat.color.set(cfg.boulderTint);
       boulderCapColorUniform.value.set(cfg.boulderCapColor);
       sparkleColorUniform.value.set(cfg.sparkleColor);
+      sparkleStrengthUniform.value = cfg.sparkleStrength;
+      valleyColorUniform.value.set(cfg.valleyColor);
+      valleyStrengthUniform.value = cfg.valleyStrength;
+      ridgeColorUniform.value.set(cfg.ridgeColor);
+      rockColorUniform.value.set(cfg.rockColor);
+      rockStrengthUniform.value = cfg.rockStrength;
+      frostCoverageUniform.value = cfg.frostCoverage;
+      applyBiomeHeightfield(cfg.biomeId);
     },
   };
 }

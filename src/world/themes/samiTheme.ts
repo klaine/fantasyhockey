@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { AssetFactory } from '../../core/AssetFactory';
-import { getTerrainHeight } from '../Terrain';
+import { getBiomeTerrainHeight, getTerrainHeight } from '../Terrain';
 import {
   PERIMETER_BENCH_COORDS,
   PERIMETER_BRAZIER_COORDS,
@@ -499,7 +499,7 @@ export function createSamiTheme(assets: AssetFactory): ThemeSurroundingsResult {
     [108, -58, -1.0],
   ];
   for (const [dx, dz, rotY] of distantLavvus) {
-    const dy = getTerrainHeight(dx, dz);
+    const dy = getBiomeTerrainHeight(dx, dz, 'sami');
     const tent = buildLavvu(2.8, 6.2, lavvuTealMat, 6);
     tent.position.set(dx, dy - 0.2, dz);
     tent.rotation.y = rotY;
