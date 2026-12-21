@@ -98,6 +98,12 @@ export class MatchHUD {
   private btnMute!: HTMLButtonElement;
   private btnPhoneMenu!: HTMLButtonElement;
   private btnPhoneHud!: HTMLButtonElement;
+  private sbMetaEl!: HTMLElement;
+  private btnTouchMore!: HTMLButtonElement;
+  private touchMoreMenuEl!: HTMLElement;
+  private btnTmCam!: HTMLButtonElement;
+  private btnTmOffsides!: HTMLButtonElement;
+  private btnTmPhone!: HTMLButtonElement;
 
   // Phone pairing modal refs
   private phoneModalEl!: HTMLElement;
@@ -322,20 +328,29 @@ export class MatchHUD {
             <span class="sb-name" id="sb-away-name">TROLLS</span>
             <span class="sb-swatch" id="sb-away-swatch"></span>
           </div>
-          <div class="sb-meta">
+          <div class="sb-meta" id="sb-meta">
             <span class="sb-ref" id="sb-ref-status">Ref: Watching</span>
             <span class="sb-pp hidden" id="sb-pp">PP 0:15</span>
             <span class="sb-offside hidden" id="sb-offside">DELAYED OFFSIDE</span>
           </div>
           <div class="sb-tools">
-            <button class="hud-icon-btn btn-replay-hud" id="btn-replay-hud" title="Instant Replay (Past 30s & Goals) [R]">🎬 Replay</button>
+            <button class="hud-icon-btn btn-replay-hud" id="btn-replay-hud" title="Instant Replay (Past 30s & Goals) [R]" aria-label="Instant Replay">🎬 <span class="sb-btn-label">Replay</span></button>
             <button class="hud-icon-btn btn-phone-hud" id="btn-phone-hud" title="Connect Phone Controller (QR Code)">📱 Phone</button>
             <button class="hud-icon-btn" id="btn-offsides-toggle" title="Toggle Offsides Rule (On / Off)">Offsides: On</button>
             <button class="hud-icon-btn" id="btn-mouse-toggle" title="Cycle Mouse Control: Steer+Aim / Aim Only / Keyboard Only">Mouse: Steer</button>
             <button class="hud-icon-btn" id="btn-cam-toggle" title="Toggle Broadcast / End Camera">Cam: Side</button>
             <button class="hud-icon-btn" id="btn-mute-toggle" title="Toggle Sound">🔊</button>
             <button class="hud-icon-btn" id="btn-menu-open" title="Menu">Menu</button>
+            <button class="hud-icon-btn btn-touch-more" id="btn-touch-more" title="Match Options" aria-expanded="false" aria-controls="touch-more-menu" aria-label="Match Options">⋯</button>
           </div>
+        </div>
+
+        <!-- Compact Touch Overflow Menu -->
+        <div class="touch-more-menu hidden" id="touch-more-menu" role="menu">
+          <button type="button" class="tm-item" id="tm-cam" role="menuitem">Cam: Side</button>
+          <button type="button" class="tm-item" id="tm-offsides" role="menuitem">Offsides: On</button>
+          <button type="button" class="tm-item" id="tm-phone" role="menuitem">📱 Phone (1P/2P)</button>
+          <button type="button" class="tm-item tm-item-primary" id="tm-menu" role="menuitem">⏸ Pause / Menu</button>
         </div>
 
         <!-- Center Event Banner -->
@@ -644,6 +659,12 @@ export class MatchHUD {
     this.btnMute = document.getElementById('btn-mute-toggle') as HTMLButtonElement;
     this.btnPhoneMenu = document.getElementById('btn-phone-menu') as HTMLButtonElement;
     this.btnPhoneHud = document.getElementById('btn-phone-hud') as HTMLButtonElement;
+    this.sbMetaEl = document.getElementById('sb-meta')!;
+    this.btnTouchMore = document.getElementById('btn-touch-more') as HTMLButtonElement;
+    this.touchMoreMenuEl = document.getElementById('touch-more-menu')!;
+    this.btnTmCam = document.getElementById('tm-cam') as HTMLButtonElement;
+    this.btnTmOffsides = document.getElementById('tm-offsides') as HTMLButtonElement;
+    this.btnTmPhone = document.getElementById('tm-phone') as HTMLButtonElement;
 
     this.phoneModalEl = document.getElementById('phone-modal')!;
     this.phoneQrCanvas = document.getElementById('phone-qr-canvas') as HTMLCanvasElement;
@@ -804,6 +825,43 @@ export class MatchHUD {
     this.btnCamToggle.addEventListener('click', () => this.controller.toggleCameraMode());
     this.btnMute.addEventListener('click', () => this.controller.toggleMute());
     document.getElementById('btn-menu-open')!.addEventListener('click', () => this.controller.openMenu());
+
+    const closeTouchMore = () => {
+      this.touchMoreMenuEl.classList.add('hidden');
+      this.btnTouchMore.setAttribute('aria-expanded', 'false');
+    };
+    this.btnTouchMore.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = this.touchMoreMenuEl.classList.contains('hidden');
+      this.touchMoreMenuEl.classList.toggle('hidden', !willOpen);
+      this.btnTouchMore.setAttribute('aria-expanded', String(willOpen));
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (
+        !this.touchMoreMenuEl.classList.contains('hidden') &&
+        !this.touchMoreMenuEl.contains(e.target as Node) &&
+        e.target !== this.btnTouchMore
+      ) {
+        closeTouchMore();
+      }
+    });
+    this.btnTmCam.addEventListener('click', () => {
+      this.controller.toggleCameraMode();
+      closeTouchMore();
+    });
+    this.btnTmOffsides.addEventListener('click', () => {
+      this.controller.toggleOffsides();
+      this.syncOffsidesMenuPills(this.controller.getSettings().offsidesEnabled);
+      closeTouchMore();
+    });
+    this.btnTmPhone.addEventListener('click', () => {
+      closeTouchMore();
+      this.openPhoneModal();
+    });
+    document.getElementById('tm-menu')!.addEventListener('click', () => {
+      closeTouchMore();
+      this.controller.openMenu();
+    });
 
     // Instant Replay Controls
     this.rpCamBtns.forEach((btn) => {
@@ -1321,13 +1379,20 @@ export class MatchHUD {
     const isReplay = snap.phase === 'replay';
     const inMatch = !isMenu && !isShowcase && !isLineup && !isReplay;
 
+    const homePhoneActive =
+      snap.homePhoneActive || this.phoneBridge.getStatus().homePeerId !== null;
     this.menuEl.classList.toggle('hidden', !isMenu);
     this.showcaseBarEl.classList.toggle('hidden', !isShowcase);
     this.lineupBarEl.classList.toggle('hidden', !isLineup);
     this.replayHudEl.classList.toggle('hidden', !isReplay);
     this.hudEl.classList.toggle('hidden', !inMatch);
-    this.touchControls.setVisible(inMatch);
-    document.body.classList.toggle('in-match-mouse', inMatch && !this.touchControls.isActive() && snap.mouseMode !== 'off');
+    if (!inMatch) {
+      this.touchMoreMenuEl.classList.add('hidden');
+      this.btnTouchMore.setAttribute('aria-expanded', 'false');
+    }
+    this.touchControls.setVisible(inMatch && !homePhoneActive);
+    document.body.classList.toggle('has-home-phone', homePhoneActive);
+    document.body.classList.toggle('in-match-mouse', inMatch && !this.touchControls.isActive() && !homePhoneActive && snap.mouseMode !== 'off');
 
     // Sync paused-match resume bar when returning to menu mid-game
     const mins = Math.floor(Math.max(0, snap.clockSec) / 60);
@@ -1379,7 +1444,7 @@ export class MatchHUD {
     const p2Cd = p2 ? (p2.skillActive ? 'A' : p2.skillCooldown <= 0.05 ? 'R' : p2.skillCooldown.toFixed(1)) : '';
     const coachPct = Math.floor(snap.homeCoachMeter);
     const activePenCeil = Math.ceil(Math.max(snap.homePenaltySec, snap.awayPenaltySec));
-    const hudSig = `${snap.homeTeam.id}|${snap.awayTeam.id}|${snap.homeScore}|${snap.awayScore}|${clockStr}|${periodStr}|${snap.refStatusText}|${activePenCeil}|${snap.awayPenaltySec > snap.homePenaltySec ? 1 : 0}|${snap.delayedOffsideSide ?? ''}|${snap.delayedPenaltySide ?? ''}|${snap.replay.available ? 1 : 0}|${snap.offsidesEnabled ? 1 : 0}|${snap.mouseMode}|${snap.cameraMode}|${snap.muted ? 1 : 0}|${snap.bannerVisible ? `${snap.bannerTitle}|${snap.bannerSub}|${snap.bannerColor}|${snap.phase}` : ''}|${pl?.number ?? 0}|${plStam}|${plCd}|${snap.awayHumanActive ? 1 : 0}|${p2?.number ?? 0}|${p2Stam}|${p2Cd}|${Math.floor(snap.awayCoachMeter)}|${coachPct}`;
+    const hudSig = `${snap.homeTeam.id}|${snap.awayTeam.id}|${snap.homeScore}|${snap.awayScore}|${clockStr}|${periodStr}|${snap.refStatusText}|${activePenCeil}|${snap.awayPenaltySec > snap.homePenaltySec ? 1 : 0}|${snap.delayedOffsideSide ?? ''}|${snap.delayedPenaltySide ?? ''}|${snap.replay.available ? 1 : 0}|${snap.offsidesEnabled ? 1 : 0}|${snap.mouseMode}|${snap.cameraMode}|${snap.muted ? 1 : 0}|${snap.bannerVisible ? `${snap.bannerTitle}|${snap.bannerSub}|${snap.bannerColor}|${snap.phase}` : ''}|${pl?.number ?? 0}|${plStam}|${plCd}|${pl?.hasPuck ? 1 : 0}|${snap.awayHumanActive ? 1 : 0}|${p2?.number ?? 0}|${p2Stam}|${p2Cd}|${Math.floor(snap.awayCoachMeter)}|${coachPct}|${homePhoneActive ? 1 : 0}`;
     if (hudSig === this.lastHudSig) return;
     this.lastHudSig = hudSig;
 
@@ -1421,6 +1486,8 @@ export class MatchHUD {
     this.btnReplayHud.disabled = !snap.replay.available;
     this.btnOffsidesToggle.textContent = snap.offsidesEnabled ? 'Offsides: On' : 'Offsides: Off';
     this.btnOffsidesToggle.classList.toggle('is-active', snap.offsidesEnabled);
+    this.btnTmOffsides.textContent = this.btnOffsidesToggle.textContent;
+    this.btnTmOffsides.classList.toggle('is-active', snap.offsidesEnabled);
     this.btnMouseToggle.textContent =
       snap.mouseMode === 'steer'
         ? 'Mouse: Steer'
@@ -1428,9 +1495,38 @@ export class MatchHUD {
           ? 'Mouse: Aim'
           : 'Mouse: Off';
     this.btnCamToggle.textContent = snap.cameraMode === 'action' ? 'Cam: End' : 'Cam: Side';
+    this.btnTmCam.textContent = this.btnCamToggle.textContent;
+    this.btnTmPhone.textContent = this.btnPhoneHud.textContent;
     this.btnMute.textContent = snap.muted ? '🔇' : '🔊';
     this.btnMute.setAttribute('aria-pressed', String(snap.muted));
     this.btnMute.setAttribute('aria-label', snap.muted ? 'Unmute audio' : 'Mute audio');
+
+    const hasMetaAlert =
+      activePen > 0.1 ||
+      Boolean(snap.delayedOffsideSide) ||
+      Boolean(snap.delayedPenaltySide) ||
+      (snap.refStatusText !== 'Watching Play' && snap.refStatusText !== 'No-Ref Chaos');
+    this.sbMetaEl.classList.toggle('has-alert', hasMetaAlert);
+
+    this.touchControls.updateHUD({
+      skaterNum: pl?.number ?? 0,
+      skaterName: pl?.name ?? '',
+      stamina: pl ? pl.stamina * 100 : 100,
+      hasPuck: Boolean(pl?.hasPuck),
+      skillName: pl?.skillName ?? 'Skill',
+      skillCooldown: pl?.skillCooldown ?? 0,
+      skillMaxCooldown: pl?.skillMaxCooldown ?? 1,
+      skillActive: Boolean(pl?.skillActive),
+      skillColor: pl?.skillColor ?? '#ffd466',
+      coachMeter: snap.homeCoachMeter,
+      spells: coach.spells.map((sp) => ({
+        tier: sp.tier,
+        name: sp.name,
+        cost: sp.cost,
+        color: sp.color,
+        ready: snap.homeCoachMeter >= sp.cost,
+      })),
+    });
 
     // Banner
     this.bannerEl.classList.toggle('hidden', !snap.bannerVisible);

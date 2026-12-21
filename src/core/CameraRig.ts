@@ -32,6 +32,7 @@ export class CameraRig {
   private followFocus = new THREE.Vector3(0, 0.5, 0);
   private shakeIntensity = 0;
   private shakeTime = 0;
+  private lastMatchAspect = 0;
 
   constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
     this.camera = camera;
@@ -59,6 +60,20 @@ export class CameraRig {
     this.controls.update();
   }
 
+  private computeAdaptiveMatchFov(mode: 'broadcast' | 'action'): number {
+    const base = CAMERA_PRESETS[mode].fov;
+    const aspect = Math.max(0.4, this.camera.aspect || 16 / 9);
+    if (mode === 'action') {
+      if (aspect >= 1.15) return base;
+      // Preserve cross-ice visibility on portrait phones/tablets without harsh fisheye
+      const t = THREE.MathUtils.clamp((1.15 - aspect) / 0.7, 0, 1);
+      return THREE.MathUtils.lerp(base, 68, t);
+    }
+    if (aspect >= 1.25) return base;
+    const t = THREE.MathUtils.clamp((1.25 - aspect) / 0.8, 0, 1);
+    return THREE.MathUtils.lerp(base, 64, t);
+  }
+
   public setMatchCameraMode(mode: 'off' | 'broadcast' | 'action'): void {
     this.replayMode = null;
     this.matchMode = mode;
@@ -66,8 +81,8 @@ export class CameraRig {
     if (mode !== 'off') {
       this.isTransitioning = false;
       this.activePreset = mode;
-      const preset = CAMERA_PRESETS[mode];
-      this.camera.fov = preset.fov;
+      this.camera.fov = this.computeAdaptiveMatchFov(mode);
+      this.lastMatchAspect = this.camera.aspect;
       this.camera.updateProjectionMatrix();
     }
   }
@@ -277,12 +292,22 @@ export class CameraRig {
     }
 
     if (this.matchMode === 'broadcast') {
+      if (Math.abs(this.camera.aspect - this.lastMatchAspect) > 0.01) {
+        this.camera.fov = this.computeAdaptiveMatchFov('broadcast');
+        this.lastMatchAspect = this.camera.aspect;
+        this.camera.updateProjectionMatrix();
+      }
       // Elevated side broadcast cam clearing south floodlight halos while looking over rink, benches & aurora
       const fx = THREE.MathUtils.clamp(this.followFocus.x, -22, 22);
       const fz = THREE.MathUtils.clamp(this.followFocus.z, -10, 10);
       const zoneZoom = THREE.MathUtils.smoothstep(Math.abs(fx), 10, 20) * 2.4;
+      const portraitPull = THREE.MathUtils.clamp((1.0 - this.camera.aspect) * 14, 0, 8);
 
-      this.desiredPos.set(fx * 0.62, 20.0 - zoneZoom * 0.35, 29.8 + fz * 0.36 - zoneZoom);
+      this.desiredPos.set(
+        fx * 0.62,
+        20.0 + portraitPull * 0.55 - zoneZoom * 0.35,
+        29.8 + portraitPull + fz * 0.36 - zoneZoom
+      );
       this.desiredTarget.set(fx * 0.82, 0.85, fz * 0.45 - 1.2);
 
       const alpha = 1 - Math.exp(-delta * 5.2);
@@ -293,13 +318,20 @@ export class CameraRig {
     }
 
     if (this.matchMode === 'action') {
+      if (Math.abs(this.camera.aspect - this.lastMatchAspect) > 0.01) {
+        this.camera.fov = this.computeAdaptiveMatchFov('action');
+        this.lastMatchAspect = this.camera.aspect;
+        this.camera.updateProjectionMatrix();
+      }
       // Dynamic end-to-end camera clamped clear of west village chalets/trees
+      // Pull back & elevate smoothly in portrait mode so the full rink width stays readable
+      const portraitFactor = THREE.MathUtils.clamp((1.05 - this.camera.aspect) / 0.6, 0, 1);
       const fx = THREE.MathUtils.clamp(this.followFocus.x, -24, 24);
       const fz = THREE.MathUtils.clamp(this.followFocus.z, -10, 10);
-      const camX = Math.max(-36.5, fx - 22.5);
+      const camX = Math.max(-39.5, fx - (22.5 + portraitFactor * 6.5));
       const liftForDeepZone = THREE.MathUtils.smoothstep(-fx, 8, 24) * 3.8;
-      this.desiredPos.set(camX, 13.8 + liftForDeepZone, fz * 0.58);
-      this.desiredTarget.set(fx + 9.0, 0.9, fz * 0.48);
+      this.desiredPos.set(camX, 13.8 + portraitFactor * 4.8 + liftForDeepZone, fz * (0.58 - portraitFactor * 0.16));
+      this.desiredTarget.set(fx + 9.0, 0.9, fz * 0.42);
 
       const alpha = 1 - Math.exp(-delta * 5.0);
       this.camera.position.lerp(this.desiredPos, alpha);

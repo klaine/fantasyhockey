@@ -69,6 +69,7 @@ export interface SkaterHUDSnapshot {
   skillMaxCooldown: number;
   skillActive: boolean;
   skillColor: string;
+  hasPuck: boolean;
 }
 
 export interface TeamBoxscore {
@@ -91,6 +92,7 @@ export interface MatchHUDSnapshot {
   homePenaltySec: number;
   awayPenaltySec: number;
   controlledSkater: SkaterHUDSnapshot | null;
+  homePhoneActive: boolean;
   awayHumanActive: boolean;
   awayControlledSkater: SkaterHUDSnapshot | null;
   homeCoachMeter: number;
@@ -191,6 +193,8 @@ export class GameController {
   private readonly tmpVec2 = new THREE.Vector3();
   private readonly tmpAvoid = new THREE.Vector2();
   private readonly stickObstacles: StickObstacle[] = [];
+  private homePhoneConnected = false;
+  private lastIsPortrait = typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false;
 
   constructor(
     rink: RinkHandle,
@@ -226,6 +230,28 @@ export class GameController {
     // Pre-populate the ice with a lively initial lineup visible behind the main menu!
     this.buildMatchEntities(this.settings);
     this.setPhase('menu');
+
+    const syncOrientationCamera = () => {
+      const isPortrait = window.innerHeight > window.innerWidth;
+      if (isPortrait === this.lastIsPortrait) return;
+      this.lastIsPortrait = isPortrait;
+      const inMatch =
+        this.phase !== 'menu' &&
+        this.phase !== 'showcase' &&
+        this.phase !== 'lineup' &&
+        this.phase !== 'replay';
+      if (inMatch) {
+        this.cameraRig.setMatchCameraMode(isPortrait ? 'action' : 'broadcast');
+      } else if (this.pausedPhase !== null) {
+        this.pausedCameraMode = isPortrait ? 'action' : 'broadcast';
+      }
+    };
+    window.addEventListener('resize', syncOrientationCamera);
+    window.addEventListener('orientationchange', syncOrientationCamera);
+  }
+
+  private getPreferredMatchCamera(): 'broadcast' | 'action' {
+    return window.innerHeight > window.innerWidth ? 'action' : 'broadcast';
   }
 
   public getSettings(): MatchSettings {
@@ -252,7 +278,8 @@ export class GameController {
     this.rink.setPropsVisible(false);
     this.markers.setVisible(true);
     this.awayMarkers.setVisible(this.awayInput.isConnected());
-    this.cameraRig.setMatchCameraMode('broadcast');
+    this.lastIsPortrait = window.innerHeight > window.innerWidth;
+    this.cameraRig.setMatchCameraMode(this.getPreferredMatchCamera());
     this.input.resetTransientState();
     this.awayInput.resetTransientState();
     this.input.enabled = true;
@@ -541,6 +568,7 @@ export class GameController {
 
   public setPhoneInput(side: ControllerSide, state: RemoteInputState | null): void {
     if (side === 'home') {
+      this.homePhoneConnected = state !== null;
       this.input.setRemoteInput(state);
     } else {
       this.awayInput.setState(state);
@@ -3355,6 +3383,7 @@ export class GameController {
             skillMaxCooldown: s.spec.skill.cooldownSec,
             skillActive: s.skillActiveTimer > 0,
             skillColor: s.spec.skill.color,
+            hasPuck: this.puck.owner?.id === s.id,
           }
         : null;
 
@@ -3370,6 +3399,7 @@ export class GameController {
       homePenaltySec: homePen,
       awayPenaltySec: awayPen,
       controlledSkater: toSkaterSnapshot(ctrl),
+      homePhoneActive: this.homePhoneConnected,
       awayHumanActive: this.awayInput.isConnected(),
       awayControlledSkater: toSkaterSnapshot(this.awayControlledSkater),
       homeCoachMeter: this.coachManager.getMeter('home'),

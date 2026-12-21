@@ -374,6 +374,7 @@ export class PhoneHostBridge {
       skillCooldown: pl ? Math.round(pl.skillCooldown * 10) / 10 : 0,
       skillColor: pl?.skillColor ?? '#6ef7c8',
       stamina: pl ? Math.round(pl.stamina * 100) : 100,
+      hasPuck: Boolean(pl?.hasPuck),
       coachMeter: Math.floor(coachMeter),
       spells: coach.spells.map((sp) => ({
         tier: sp.tier,

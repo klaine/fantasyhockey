@@ -10,25 +10,67 @@ export function isTouchDevice(): boolean {
   return coarse || compactTouch;
 }
 
+export interface TouchSpellHUD {
+  tier: 1 | 2 | 3;
+  name: string;
+  cost: number;
+  color: string;
+  ready: boolean;
+}
+
+export interface TouchHUDState {
+  skaterNum: number;
+  skaterName: string;
+  stamina: number; // 0..100
+  hasPuck: boolean;
+  skillName: string;
+  skillCooldown: number;
+  skillMaxCooldown: number;
+  skillActive: boolean;
+  skillColor: string;
+  coachMeter: number; // 0..100
+  spells: TouchSpellHUD[];
+}
+
 /**
- * Lightweight on-screen virtual gamepad for playing Korvatunturi Clash directly
+ * Ergonomic on-screen virtual gamepad for playing Korvatunturi Clash directly
  * on phones & tablets (separate from the WebRTC ?controller= companion app).
+ * Hosts floating thumbstick, live stamina, skill cooldown fill, contextual
+ * offense/defense labels, and coach spell pills so desktop corner cards stay hidden.
  */
 export class TouchControls {
   public readonly el: HTMLElement;
   private readonly stickZone: HTMLElement;
+  private readonly stickBase: HTMLElement;
   private readonly stickKnob: HTMLElement;
+  private readonly skaterTagEl: HTMLElement;
+  private readonly staminaFillEl: HTMLElement;
+  private readonly skillBtnEl: HTMLButtonElement;
+  private readonly skillMainEl: HTMLElement;
+  private readonly skillSubEl: HTMLElement;
+  private readonly passMainEl: HTMLElement;
+  private readonly shootMainEl: HTMLElement;
+  private readonly coachFillEl: HTMLElement;
+  private readonly coachPctEl: HTMLElement;
+  private readonly spellRefs: {
+    el: HTMLButtonElement;
+    nameEl: HTMLElement;
+    costEl: HTMLElement;
+  }[];
+
   private readonly onChange: (state: RemoteInputState) => void;
+  private readonly onActiveChange?: (active: boolean) => void;
   private readonly state: RemoteInputState = createNeutralRemoteInput();
 
   private stickPointerId: number | null = null;
   private stickOriginX = 0;
   private stickOriginY = 0;
-  private readonly maxRadius = 46;
+  private activeRadius = 46;
   private active = false;
   private enabled = false;
   private lastVisibleRequested = false;
-  private readonly onActiveChange?: (active: boolean) => void;
+  private lastHasPuck: boolean | null = null;
+  private lastSpellNames = ['', '', ''];
 
   constructor(
     parent: HTMLElement,
@@ -45,30 +87,93 @@ export class TouchControls {
         <span>↻ Rotate sideways for wider ice view</span>
         <button type="button" class="mtc-rotate-x" aria-label="Dismiss rotate hint">✕</button>
       </div>
+
       <div class="mtc-left">
+        <div class="mtc-skater-chip" id="mtc-skater-chip">#10 Skater</div>
         <div class="mtc-stick-zone" id="mtc-stick-zone">
-          <div class="mtc-stick-ring">
+          <div class="mtc-stick-base" id="mtc-stick-base">
+            <div class="mtc-stick-ring"></div>
             <div class="mtc-stick-knob" id="mtc-stick-knob"></div>
           </div>
         </div>
       </div>
+
       <div class="mtc-right">
-        <div class="mtc-top-row">
-          <button type="button" class="mtc-pill" data-mtc="sprint">SPR</button>
-          <button type="button" class="mtc-pill" data-mtc="switchPlayer">⇄ SW</button>
+        <div class="mtc-coach-cluster" aria-label="Coach spells">
+          <div class="mtc-spells-row">
+            <button type="button" class="mtc-spell-btn" data-mtc="spell1" aria-label="Coach spell 1">
+              <span class="mtc-spell-tier">1</span>
+              <span class="mtc-spell-name">Spell 1</span>
+              <span class="mtc-spell-cost">35%</span>
+            </button>
+            <button type="button" class="mtc-spell-btn" data-mtc="spell2" aria-label="Coach spell 2">
+              <span class="mtc-spell-tier">2</span>
+              <span class="mtc-spell-name">Spell 2</span>
+              <span class="mtc-spell-cost">65%</span>
+            </button>
+            <button type="button" class="mtc-spell-btn" data-mtc="spell3" aria-label="Coach spell 3">
+              <span class="mtc-spell-tier">3</span>
+              <span class="mtc-spell-name">Spell 3</span>
+              <span class="mtc-spell-cost">100%</span>
+            </button>
+          </div>
+          <div class="mtc-coach-meter-row">
+            <div class="mtc-coach-bar">
+              <div class="mtc-coach-fill" id="mtc-coach-fill"></div>
+              <span class="mtc-coach-tick" style="left:35%" aria-hidden="true"></span>
+              <span class="mtc-coach-tick" style="left:65%" aria-hidden="true"></span>
+            </div>
+            <span class="mtc-coach-pct" id="mtc-coach-pct">0%</span>
+          </div>
         </div>
-        <div class="mtc-diamond">
-          <button type="button" class="mtc-btn mtc-trick" data-mtc="trick">TRK</button>
-          <button type="button" class="mtc-btn mtc-skill" data-mtc="skill">SKL</button>
-          <button type="button" class="mtc-btn mtc-pass" data-mtc="pass">PASS</button>
-          <button type="button" class="mtc-btn mtc-shoot" data-mtc="shoot">SHOT</button>
+
+        <div class="mtc-top-row">
+          <button type="button" class="mtc-pill mtc-sprint-pill" data-mtc="sprint">
+            <span class="mtc-pill-label">⚡ SPR</span>
+            <span class="mtc-stamina-mini"><i id="mtc-stamina-fill"></i></span>
+          </button>
+          <button type="button" class="mtc-pill mtc-switch-pill" data-mtc="switchPlayer">⇄ SW</button>
+        </div>
+
+        <div class="mtc-arc">
+          <button type="button" class="mtc-btn mtc-trick" data-mtc="trick">
+            <span class="mtc-btn-main">TRK</span>
+            <span class="mtc-btn-sub">Deke</span>
+          </button>
+          <button type="button" class="mtc-btn mtc-skill" id="mtc-btn-skill" data-mtc="skill">
+            <span class="mtc-btn-main" id="mtc-skill-main">SKL</span>
+            <span class="mtc-btn-sub" id="mtc-skill-sub">RDY</span>
+          </button>
+          <button type="button" class="mtc-btn mtc-pass" data-mtc="pass">
+            <span class="mtc-btn-main" id="mtc-pass-main">POKE</span>
+          </button>
+          <button type="button" class="mtc-btn mtc-shoot" data-mtc="shoot">
+            <span class="mtc-btn-main" id="mtc-shoot-main">CHK</span>
+          </button>
         </div>
       </div>
     `;
     parent.appendChild(this.el);
 
     this.stickZone = this.el.querySelector('#mtc-stick-zone')!;
+    this.stickBase = this.el.querySelector('#mtc-stick-base')!;
     this.stickKnob = this.el.querySelector('#mtc-stick-knob')!;
+    this.skaterTagEl = this.el.querySelector('#mtc-skater-chip')!;
+    this.staminaFillEl = this.el.querySelector('#mtc-stamina-fill')!;
+    this.skillBtnEl = this.el.querySelector('#mtc-btn-skill')!;
+    this.skillMainEl = this.el.querySelector('#mtc-skill-main')!;
+    this.skillSubEl = this.el.querySelector('#mtc-skill-sub')!;
+    this.passMainEl = this.el.querySelector('#mtc-pass-main')!;
+    this.shootMainEl = this.el.querySelector('#mtc-shoot-main')!;
+    this.coachFillEl = this.el.querySelector('#mtc-coach-fill')!;
+    this.coachPctEl = this.el.querySelector('#mtc-coach-pct')!;
+    this.spellRefs = Array.from(this.el.querySelectorAll<HTMLButtonElement>('.mtc-spell-btn')).map(
+      (el) => ({
+        el,
+        nameEl: el.querySelector('.mtc-spell-name')!,
+        costEl: el.querySelector('.mtc-spell-cost')!,
+      })
+    );
 
     const hint = this.el.querySelector('#mtc-rotate-hint')!;
     this.el.querySelector('.mtc-rotate-x')?.addEventListener('click', () => {
@@ -91,6 +196,11 @@ export class TouchControls {
     window.addEventListener('resize', syncDeviceClass);
     window.addEventListener('orientationchange', syncDeviceClass);
 
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.resetAll();
+    });
+    window.addEventListener('blur', () => this.resetAll());
+
     this.bindStick();
     this.bindButtons();
   }
@@ -110,8 +220,68 @@ export class TouchControls {
     }
   }
 
+  public updateHUD(hud: TouchHUDState): void {
+    if (!this.active) return;
+
+    const shortSkater = hud.skaterName.split(' ')[0] || hud.skaterName;
+    this.skaterTagEl.textContent = hud.skaterNum > 0 ? `#${hud.skaterNum} ${shortSkater}` : '';
+    this.skaterTagEl.classList.toggle('hidden', hud.skaterNum <= 0);
+
+    const stam = Math.max(0, Math.min(100, Math.round(hud.stamina)));
+    this.staminaFillEl.style.width = `${stam}%`;
+
+    if (hud.hasPuck !== this.lastHasPuck) {
+      this.lastHasPuck = hud.hasPuck;
+      this.shootMainEl.textContent = hud.hasPuck ? 'SHOT' : 'CHK';
+      this.passMainEl.textContent = hud.hasPuck ? 'PASS' : 'POKE';
+      this.el.classList.toggle('has-puck', hud.hasPuck);
+    }
+
+    const ready = hud.skillCooldown <= 0.05 && !hud.skillActive;
+    const fill =
+      hud.skillActive || ready
+        ? 1
+        : Math.max(0, Math.min(1, 1 - hud.skillCooldown / Math.max(0.1, hud.skillMaxCooldown)));
+    this.skillBtnEl.style.setProperty('--skill-fill', `${Math.round(fill * 100)}%`);
+    this.skillBtnEl.style.setProperty('--skill-color', hud.skillColor || '#ffd466');
+    this.skillBtnEl.classList.toggle('ready', ready || hud.skillActive);
+    this.skillBtnEl.classList.toggle('active', hud.skillActive);
+    this.skillMainEl.textContent = 'SKL';
+    this.skillSubEl.textContent = hud.skillActive
+      ? 'ACT!'
+      : ready
+        ? 'RDY'
+        : `${hud.skillCooldown.toFixed(1)}s`;
+    this.skillBtnEl.setAttribute('aria-label', `${hud.skillName}: ${this.skillSubEl.textContent}`);
+
+    const meter = Math.max(0, Math.min(100, Math.floor(hud.coachMeter)));
+    this.coachFillEl.style.width = `${meter}%`;
+    this.coachPctEl.textContent = `${meter}%`;
+
+    for (let i = 0; i < this.spellRefs.length; i++) {
+      const ref = this.spellRefs[i];
+      const sp = hud.spells[i];
+      if (!sp) continue;
+      if (this.lastSpellNames[i] !== sp.name) {
+        this.lastSpellNames[i] = sp.name;
+        ref.nameEl.textContent = sp.name;
+        ref.costEl.textContent = `${sp.cost}%`;
+        ref.el.setAttribute('aria-label', `Spell ${sp.tier}: ${sp.name} (${sp.cost}%)`);
+      }
+      ref.el.classList.toggle('ready', sp.ready);
+      ref.el.style.setProperty('--spell-color', sp.color);
+    }
+  }
+
   private emit(): void {
     this.onChange({ ...this.state });
+  }
+
+  private resetStickVisual(): void {
+    this.stickBase.style.left = '';
+    this.stickBase.style.top = '';
+    this.stickBase.classList.remove('active');
+    this.stickKnob.style.transform = 'translate3d(-50%, -50%, 0)';
   }
 
   private resetAll(): void {
@@ -128,18 +298,13 @@ export class TouchControls {
     this.state.spell2 = false;
     this.state.spell3 = false;
     this.state.pause = false;
-    this.stickKnob.style.transform = 'translate3d(0, 0, 0)';
+    this.resetStickVisual();
     this.el.querySelectorAll('.pressed').forEach((b) => b.classList.remove('pressed'));
     this.emit();
   }
 
   private updateStick(clientX: number, clientY: number): void {
-    const ringRect = this.stickZone.querySelector('.mtc-stick-ring')?.getBoundingClientRect();
-    const knobRect = this.stickKnob.getBoundingClientRect();
-    const maxR =
-      ringRect && ringRect.width > 0
-        ? Math.max(24, (ringRect.width - knobRect.width * 0.5) * 0.5)
-        : this.maxRadius;
+    const maxR = this.activeRadius;
     let dx = clientX - this.stickOriginX;
     let dy = clientY - this.stickOriginY;
     const dist = Math.hypot(dx, dy);
@@ -147,7 +312,7 @@ export class TouchControls {
       dx = (dx / dist) * maxR;
       dy = (dy / dist) * maxR;
     }
-    this.stickKnob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+    this.stickKnob.style.transform = `translate3d(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px), 0)`;
     const norm = Math.min(1, dist / maxR);
     const deadzone = 0.08;
     if (norm < deadzone) {
@@ -167,14 +332,24 @@ export class TouchControls {
       if (!this.enabled || this.stickPointerId !== null) return;
       e.preventDefault();
       this.stickPointerId = e.pointerId;
-      const rect = this.stickZone.getBoundingClientRect();
-      this.stickOriginX = rect.left + rect.width * 0.5;
-      this.stickOriginY = rect.top + rect.height * 0.5;
       try {
         this.stickZone.setPointerCapture(e.pointerId);
       } catch {
         // Ignore synthetic pointer events
       }
+
+      const rect = this.stickZone.getBoundingClientRect();
+      const baseW = this.stickBase.offsetWidth || 104;
+      this.activeRadius = Math.max(30, Math.min(54, baseW * 0.44));
+      const pad = Math.min(baseW * 0.5 + 4, rect.width * 0.5, rect.height * 0.5);
+      const localX = Math.max(pad, Math.min(rect.width - pad, e.clientX - rect.left));
+      const localY = Math.max(pad, Math.min(rect.height - pad, e.clientY - rect.top));
+
+      this.stickOriginX = rect.left + localX;
+      this.stickOriginY = rect.top + localY;
+      this.stickBase.style.left = `${localX}px`;
+      this.stickBase.style.top = `${localY}px`;
+      this.stickBase.classList.add('active');
       this.updateStick(e.clientX, e.clientY);
     });
 
@@ -189,7 +364,7 @@ export class TouchControls {
       this.stickPointerId = null;
       this.state.moveX = 0;
       this.state.moveY = 0;
-      this.stickKnob.style.transform = 'translate3d(0, 0, 0)';
+      this.resetStickVisual();
       this.emit();
     };
     this.stickZone.addEventListener('pointerup', end);
@@ -202,7 +377,7 @@ export class TouchControls {
     for (const btn of btns) {
       const key = btn.dataset.mtc as keyof Pick<
         RemoteInputState,
-        'shoot' | 'pass' | 'trick' | 'skill' | 'switchPlayer' | 'sprint'
+        'shoot' | 'pass' | 'trick' | 'skill' | 'switchPlayer' | 'sprint' | 'spell1' | 'spell2' | 'spell3'
       >;
       if (!key) continue;
       const ptrs = new Set<number>();
@@ -229,7 +404,7 @@ export class TouchControls {
           this.state[key] = true;
           if (typeof navigator.vibrate === 'function') {
             try {
-              navigator.vibrate(8);
+              navigator.vibrate(key === 'spell1' || key === 'spell2' || key === 'spell3' ? 14 : 8);
             } catch {
               // Ignore unsupported vibrate
             }

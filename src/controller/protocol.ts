@@ -80,6 +80,7 @@ export interface ControllerTelemetryPacket {
   skillCooldown: number;
   skillColor: string;
   stamina: number;
+  hasPuck?: boolean;
   coachMeter: number;
   spells: ControllerSpellInfo[];
   [key: string]: string | number | boolean | ControllerSpellInfo[] | undefined;
