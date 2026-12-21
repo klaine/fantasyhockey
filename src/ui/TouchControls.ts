@@ -201,6 +201,26 @@ export class TouchControls {
     });
     window.addEventListener('blur', () => this.resetAll());
 
+    // Prevent accidental iOS/iPadOS double-tap zoom on non-interactive chrome & fast gameplay taps
+    let lastTouchEndMs = 0;
+    document.addEventListener(
+      'touchend',
+      (e: TouchEvent) => {
+        if (!this.active) return;
+        const target = e.target as Element | null;
+        if (target?.closest('button, input, a, select, textarea, [role="button"]')) return;
+        const now = performance.now();
+        if (now - lastTouchEndMs <= 320 && e.touches.length === 0) {
+          e.preventDefault();
+        }
+        lastTouchEndMs = now;
+      },
+      { passive: false }
+    );
+    document.addEventListener('dblclick', (e: MouseEvent) => {
+      if (this.active) e.preventDefault();
+    });
+
     this.bindStick();
     this.bindButtons();
   }

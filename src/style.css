@@ -18,6 +18,7 @@ body,
   color: #edf4ff;
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  touch-action: manipulation;
 }
 
 .hint-touch {
@@ -46,6 +47,7 @@ body.is-touch-device #app {
   width: 100%;
   height: 100%;
   cursor: grab;
+  touch-action: none;
 }
 
 #scene-canvas:active {
@@ -3511,6 +3513,11 @@ body.is-touch-device #btn-mouse-toggle {
 
 .mtc-btn.mtc-pass.pressed {
   box-shadow: 0 0 20px rgba(110, 247, 200, 0.78);
+}
+
+/* Prevent iOS Safari auto-zoom when tapping the URL input inside the QR modal */
+body.is-touch-device .phone-url-input {
+  font-size: 16px;
 }
 
 /* Larger tap targets & slim non-overlapping HUD on ALL touch devices (phones & tablets) */

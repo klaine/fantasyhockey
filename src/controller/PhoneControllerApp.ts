@@ -138,10 +138,27 @@ export function mountPhoneController(initialRoomCode: string): void {
     </div>
   `;
 
-  // Prevent accidental pinch-zoom, context menus, and selection
+  // Prevent accidental pinch-zoom, double-tap zoom, context menus, and selection
   const preventDefault = (e: Event) => e.preventDefault();
   document.addEventListener('contextmenu', preventDefault);
   document.addEventListener('gesturestart', preventDefault);
+  document.addEventListener('gesturechange', preventDefault);
+  document.addEventListener('gestureend', preventDefault);
+  document.addEventListener('dblclick', preventDefault);
+  let lastTouchEndMs = 0;
+  document.addEventListener(
+    'touchend',
+    (e: TouchEvent) => {
+      const target = e.target as Element | null;
+      if (target?.closest('button, input, a, select, textarea, [role="button"]')) return;
+      const now = performance.now();
+      if (now - lastTouchEndMs <= 320 && e.touches.length === 0) {
+        e.preventDefault();
+      }
+      lastTouchEndMs = now;
+    },
+    { passive: false }
+  );
 
   const rootEl = document.getElementById('pc-root')!;
   const dotEl = document.getElementById('pc-dot')!;
