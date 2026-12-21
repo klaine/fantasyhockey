@@ -688,7 +688,8 @@ export class GameController {
     this.awaySkaters = [];
 
     this.homeTeam = TEAMS[cfg.homeTeamId];
-    this.awayTeam = TEAMS[cfg.awayTeamId];
+    const baseAway = TEAMS[cfg.awayTeamId];
+    this.awayTeam = { ...baseAway, ...baseAway.awayKit };
     this.crowd.setTeamColors(this.homeTeam.primaryColor, this.awayTeam.primaryColor);
     this.coachManager.setupTeams(this.homeTeam, this.awayTeam);
 

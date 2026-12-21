@@ -179,6 +179,15 @@ export interface TeamSpec {
   accentColor: string;
   helmetColor: string;
   jerseyTextColor: string;
+  pantsColor?: string;
+  awayKit: {
+    primaryColor: string;
+    secondaryColor: string;
+    accentColor: string;
+    helmetColor: string;
+    jerseyTextColor: string;
+    pantsColor: string;
+  };
   coach: CoachSpec;
   roster: [
     CharacterSpec,
@@ -202,6 +211,14 @@ export const TEAMS: Record<TeamId, TeamSpec> = {
     accentColor: '#e87d2e',
     helmetColor: '#243245',
     jerseyTextColor: '#ffffff',
+    awayKit: {
+      primaryColor: '#edf2f8',
+      secondaryColor: '#1f3552',
+      accentColor: '#f06c1f',
+      helmetColor: '#f2f6fb',
+      jerseyTextColor: '#1b2d44',
+      pantsColor: '#1e2f46',
+    },
     coach: {
       id: 'coach_vaino',
       name: 'Coach Väinö',
@@ -426,6 +443,14 @@ export const TEAMS: Record<TeamId, TeamSpec> = {
     accentColor: '#f7c942',
     helmetColor: '#0b5f70',
     jerseyTextColor: '#fff5cc',
+    awayKit: {
+      primaryColor: '#f5f1e6',
+      secondaryColor: '#0b6b7d',
+      accentColor: '#d92638',
+      helmetColor: '#f5f1e6',
+      jerseyTextColor: '#0b5868',
+      pantsColor: '#125464',
+    },
     coach: {
       id: 'coach_noaidi',
       name: 'Noaidi Elder',
@@ -650,6 +675,14 @@ export const TEAMS: Record<TeamId, TeamSpec> = {
     accentColor: '#ffcb52',
     helmetColor: '#c41e2e',
     jerseyTextColor: '#fff5d6',
+    awayKit: {
+      primaryColor: '#f7f4ee',
+      secondaryColor: '#b81b2a',
+      accentColor: '#1c7a40',
+      helmetColor: '#f7f4ee',
+      jerseyTextColor: '#a61625',
+      pantsColor: '#175430',
+    },
     coach: {
       id: 'coach_santa',
       name: 'Joulupukki (Santa)',
@@ -874,6 +907,14 @@ export const TEAMS: Record<TeamId, TeamSpec> = {
     accentColor: '#98f22c',
     helmetColor: '#3a4a2b',
     jerseyTextColor: '#d2ff75',
+    awayKit: {
+      primaryColor: '#dcd6e6',
+      secondaryColor: '#5d2f7a',
+      accentColor: '#b86bff',
+      helmetColor: '#4b2663',
+      jerseyTextColor: '#2a1438',
+      pantsColor: '#3a1f4f',
+    },
     coach: {
       id: 'coach_krakmamma',
       name: 'Kräk-Mamma',

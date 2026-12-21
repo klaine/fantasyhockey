@@ -2246,11 +2246,12 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
   // Dress body parts in crisp woven-fabric faction hockey jerseys and unique per-character skin tone!
   const jerseyMat = getJerseyMat(team.primaryColor, 0.74, 0.05);
   const pantsColor =
-    team.factionType === 'troll'
+    team.pantsColor ??
+    (team.factionType === 'troll'
       ? '#363228'
       : team.factionType === 'sami'
         ? '#d4bf9e' // Warm reindeer-buckskin tundra leggings, distinctly contrasting Nordic dark navy!
-        : '#1b2434';
+        : '#1b2434');
   const pantsMat = makeMat(pantsColor, 0.82);
   const accentMat = makeMat(team.accentColor, 0.45, 0.25);
   const skinMat = makeMat(char.skinTone, 0.78, 0.03);
