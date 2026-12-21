@@ -23,6 +23,7 @@ import {
   type ReplaySpeed,
 } from './ReplayManager';
 import {
+  getBlueLineX,
   getGoalLineX,
   getNeutralFaceoffDotX,
   hasPuckExitedAttackZone,
@@ -3332,13 +3333,23 @@ export class GameController {
           }
         }
       } else if (isPuckEnteringAttackZone(this.puck.pos.x, side)) {
-        this.puckInAttackZone[side] = true;
         const enteredByAttackingTeam = this.puck.owner
           ? this.puck.owner.side === side
           : this.puck.lastTouchSide === side;
+        const carriedBySide = this.puck.owner?.side === side;
+        const ownerSkater = carriedBySide
+          ? teamSkaters.find((s) => s.id === this.puck.owner?.id)
+          : undefined;
+
+        // If a skater's body is still outside the blue line and only their stick blade poked across
+        // (e.g. pivoting to pass down to a defenseman), don't treat it as a zone re-entry yet!
+        if (carriedBySide && ownerSkater && !isSkaterInAttackZone(ownerSkater.pos.x, side) && this.puck.pos.x * (side === 'home' ? 1 : -1) < getBlueLineX() + 0.72) {
+          continue;
+        }
+
+        this.puckInAttackZone[side] = true;
 
         if (enteredByAttackingTeam) {
-          const carriedBySide = this.puck.owner?.side === side;
           const offsideSkater = teamSkaters.find((s) => {
             if (s.inPenaltyBox) return false;
             // Hockey carry-in exception: carrier who controlled the puck while onside isn't offside by themselves
@@ -3349,11 +3360,14 @@ export class GameController {
           });
 
           if (offsideSkater) {
-            if (carriedBySide) {
+            // Only blow an immediate whistle if the carrier themselves has crossed into the zone;
+            // otherwise (e.g. pass/reach along the blue line to a D-man) issue a Delayed Offside so play stays fair!
+            const carrierCrossedIn =
+              carriedBySide && ownerSkater && isSkaterInAttackZone(ownerSkater.pos.x, side);
+            if (carrierCrossedIn) {
               this.enforceOffside(side, offsideSkater, false);
               return true;
             }
-            // Loose puck (dump/pass/shot) entered attacking zone with an offside teammate -> Delayed Offside!
             this.delayedOffsideSide = side;
             this.referee.setDelayedOffside(side);
             this.showBanner('DELAYED OFFSIDE', 'Tag up across the blue line!', '#ffaa44', 1.35);
@@ -3372,8 +3386,11 @@ export class GameController {
         } else {
           // If an attacking player touches/takes the puck inside the zone -> immediate offside whistle!
           if (this.puck.owner && this.puck.owner.side === side && this.puckInAttackZone[side]) {
-            this.enforceOffside(side, offsideSkater, false);
-            return true;
+            const delayOwner = teamSkaters.find((s) => s.id === this.puck.owner?.id);
+            if (!delayOwner || isSkaterInAttackZone(delayOwner.pos.x, side)) {
+              this.enforceOffside(side, offsideSkater, false);
+              return true;
+            }
           }
           // A goal cannot be scored directly on a delayed offside!
           const attackedNet = side === 'home' ? 'east' : 'west';
