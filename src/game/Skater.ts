@@ -1435,6 +1435,16 @@ export class Skater implements PuckOwnerRef {
     this.group.rotation.y = this.yaw;
   }
 
+  /** Visually drives the stick strike directly through the puck contact point without changing shot physics. */
+  public triggerShotContact(
+    puckWorld: THREE.Vector3,
+    dirX: number,
+    dirZ: number,
+    isSlapShot: boolean
+  ): void {
+    this.rig.setShotContact(puckWorld, dirX, dirZ, isSlapShot);
+  }
+
   /** Visually locks the stick blade & hands onto the actual carried puck position without changing puck physics. */
   public alignStickToPuck(
     puckWorld: THREE.Vector3,

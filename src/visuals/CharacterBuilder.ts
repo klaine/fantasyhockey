@@ -1565,6 +1565,12 @@ export interface ArticulatedRig {
   getAnimState: () => RigAnimState;
   setAnimState: (state: RigAnimState, speedScale?: number) => void;
   setGoalieMissPose: (phase: number, sideSign: number, isHigh: boolean, isGloveSide: boolean) => void;
+  setShotContact: (
+    puckWorld: THREE.Vector3,
+    dirX: number,
+    dirZ: number,
+    isSlapShot?: boolean
+  ) => void;
   alignStickToPuck: (
     puckWorld: THREE.Vector3,
     stickObstacles?: readonly StickObstacle[],
@@ -1633,6 +1639,27 @@ function createRigController(
   let smoothedGripBlend = hasTwoHandChains ? 0.92 : 0;
   let strideSwayTime = 0;
   let shootAnimTime = 0;
+  let shotContactActive = false;
+  let shotContactIsSlap = false;
+  const shotContactPos = new THREE.Vector3();
+  const shotContactDir = new THREE.Vector3(0, 0, 1);
+  const setShotContact = (
+    puckWorld: THREE.Vector3,
+    dirX: number,
+    dirZ: number,
+    isSlapShot = false
+  ): void => {
+    shotContactActive = true;
+    shotContactIsSlap = isSlapShot;
+    shootAnimTime = 0;
+    shotContactPos.copy(puckWorld);
+    const len = Math.hypot(dirX, dirZ);
+    if (len > 1e-4) {
+      shotContactDir.set(dirX / len, 0, dirZ / len);
+    } else {
+      shotContactDir.set(0, 0, 1);
+    }
+  };
   const goalieMissPose: GoalieMissPose = {
     phase: -1,
     sideSign: 1,
@@ -1941,9 +1968,10 @@ function createRigController(
 
       // Track elapsed shot follow-through time for a dynamic down-and-up strike arc!
       if (currentState === 'shoot') {
-        shootAnimTime = Math.min(0.28, shootAnimTime + delta);
+        shootAnimTime = Math.min(0.32, shootAnimTime + delta);
       } else {
         shootAnimTime = 0;
+        shotContactActive = false;
       }
 
       // Determine desired two-handed hockey stick grip strength:
@@ -1995,7 +2023,18 @@ function createRigController(
             THREE.MathUtils.lerp(0.32, 0.2, c)
           );
         } else if (currentState === 'shoot') {
-          tmpTopHandTarget.set(topSideSign * 0.2, 0.06, 0.42);
+          if (shotContactActive) {
+            const impactDur = shotContactIsSlap ? 0.09 : 0.075;
+            const fT = THREE.MathUtils.clamp((shootAnimTime - impactDur) / 0.18, 0, 1);
+            // Drive top hand slightly forward through puck impact, then lift into follow-through
+            tmpTopHandTarget.set(
+              THREE.MathUtils.lerp(topSideSign * 0.15, topSideSign * 0.22, fT),
+              THREE.MathUtils.lerp(-0.04, 0.08, fT),
+              THREE.MathUtils.lerp(0.38, 0.44, fT)
+            );
+          } else {
+            tmpTopHandTarget.set(topSideSign * 0.2, 0.06, 0.42);
+          }
         } else if (currentState === 'dodge_left') {
           tmpTopHandTarget.set(topSideSign * 0.14 + 0.12, -0.04, 0.34);
         } else if (currentState === 'dodge_right') {
@@ -2026,7 +2065,8 @@ function createRigController(
       root.getWorldQuaternion(tmpRootQuat);
       const boneScale = (tmpHandScale.x + tmpHandScale.y + tmpHandScale.z) / 3;
       const worldStickLen = STICK_LOCAL_LEN * Math.max(0.25, boneScale);
-      const excludeId2 = ignorePuckCollision || reachTargetWorld ? 'puck' : undefined;
+      const excludeId2 =
+        ignorePuckCollision || reachTargetWorld || currentState === 'shoot' ? 'puck' : undefined;
 
       // Default blade-plane hint in world space: world +Y keeps blade vertical and flat along the ice!
       tmpBladeHintWorld.set(0, 1, 0);
@@ -2104,43 +2144,211 @@ function createRigController(
         }
         stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, delta > 0 ? 1 - Math.exp(-delta * 16) : 1);
       } else if (currentState === 'shoot' || currentState === 'poke') {
-        // Dynamic down-and-up hockey strike arc (zero launch delay!) or extended one-handed poke check
+        // Dynamic puck-locked strike arc (zero launch delay!) or extended one-handed poke check
         if (currentState === 'shoot') {
-          const arcT = THREE.MathUtils.clamp(shootAnimTime / 0.24, 0, 1);
-          const easedArc = 1 - Math.pow(1 - arcT, 3);
-          const shootTheta = THREE.MathUtils.lerp(-0.42, 0.72, easedArc);
-          const acrossSide = THREE.MathUtils.lerp(bladeSideSign * 0.22, -bladeSideSign * 0.42, easedArc);
-          tmpWorldDir
-            .set(acrossSide, Math.sin(shootTheta) * 0.92, Math.cos(shootTheta) * 0.92)
-            .normalize()
-            .applyQuaternion(tmpRootQuat);
-          tmpTargetWorld.copy(tmpHandWorld).addScaledVector(tmpWorldDir, worldStickLen);
-          // Open blade face slightly backward through the shot follow-through
-          tmpBladeHintWorld
-            .set(0, Math.cos(shootTheta), -Math.sin(shootTheta) - 0.26 * easedArc)
-            .normalize()
-            .applyQuaternion(tmpRootQuat);
+          if (shotContactActive) {
+            const impactDur = shotContactIsSlap ? 0.09 : 0.075;
+            const followT = THREE.MathUtils.clamp((shootAnimTime - impactDur) / 0.19, 0, 1);
+            const easedFollow = 1 - Math.pow(1 - followT, 2.2);
+
+            // Base contact spot right behind the puck along the shot line so the blade face slaps it squarely
+            const backOffset = shotContactIsSlap ? 0.065 : 0.05;
+            const contactY = Math.max(
+              ICE_BLADE_FLOOR_Y,
+              shotContactPos.y > RINK_DIMENSIONS.iceY + 0.14
+                ? shotContactPos.y - 0.035
+                : ICE_BLADE_FLOOR_Y
+            );
+            tmpDesiredPocket.set(
+              shotContactPos.x - shotContactDir.x * backOffset,
+              contactY,
+              shotContactPos.z - shotContactDir.z * backOffset
+            );
+
+            // Gently lean top hand toward the puck on stretched one-timers / off-center shots
+            if (followT < 0.35 && hasTwoHandChains && chestBone && topUpperArm && topLowerArm) {
+              const localPocketEst = bladePocketNode
+                ? Math.max(STICK_LOCAL_LEN, bladePocketNode.position.length()) * Math.max(0.25, boneScale)
+                : worldStickLen;
+              const dHand = tmpHandWorld.distanceTo(tmpDesiredPocket);
+              if (dHand > localPocketEst * 0.94) {
+                const pullAmt = THREE.MathUtils.clamp(
+                  (dHand - localPocketEst * 0.94) / 0.5,
+                  0,
+                  0.22
+                ) * (1 - followT / 0.35);
+                tmpReachDir.subVectors(tmpDesiredPocket, tmpHandWorld);
+                if (tmpReachDir.lengthSq() > 1e-5) {
+                  tmpReachDir.normalize();
+                  tmpTopHandTarget.copy(tmpHandWorld).addScaledVector(tmpReachDir, pullAmt);
+                  chestBone.getWorldQuaternion(tmpChestQuat);
+                  const topSideSign = -bladeSideSign;
+                  tmpPoleWorld
+                    .set(topSideSign * 0.85, -0.35, -0.45)
+                    .normalize()
+                    .applyQuaternion(tmpChestQuat);
+                  solveTwoBoneArmIK(
+                    topUpperArm,
+                    topLowerArm,
+                    handRightBone,
+                    tmpTopHandTarget,
+                    tmpPoleWorld,
+                    smoothedGripBlend
+                  );
+                  topUpperArm.updateMatrixWorld(true);
+                  handRightBone.matrixWorld.decompose(tmpHandWorld, tmpHandQuat, tmpHandScale);
+                }
+              }
+            }
+
+            if (shootAnimTime <= impactDur) {
+              // Phase A: Drive the curved blade pocket directly onto the exact puck contact point!
+              tmpTargetWorld.copy(tmpDesiredPocket);
+              tmpBladeHintWorld.set(0, 1, 0.2).normalize().applyQuaternion(tmpRootQuat);
+              const localPocketLen = bladePocketNode
+                ? Math.max(STICK_LOCAL_LEN, bladePocketNode.position.length()) * Math.max(0.25, boneScale)
+                : worldStickLen;
+
+              tmpWorldDir.subVectors(tmpDesiredPocket, tmpHandWorld);
+              const p1Dist = tmpWorldDir.length();
+              if (p1Dist > 0.04) {
+                tmpWorldDir.divideScalar(p1Dist);
+                computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, stickMount.quaternion);
+                stickMount.scale.y = THREE.MathUtils.clamp(p1Dist / Math.max(0.1, localPocketLen), 0.88, 1.4);
+                stickMount.updateMatrixWorld(true);
+
+                // Cancel exact curved blade-pocket offset so the taped face strikes dead-on the puck!
+                if (bladePocketNode) {
+                  bladePocketNode.getWorldPosition(tmpPocketWorld);
+                  tmpPocketErr.subVectors(tmpDesiredPocket, tmpPocketWorld);
+                  tmpTipWorld.set(0, STICK_LOCAL_LEN, 0).applyMatrix4(stickMount.matrixWorld);
+                  tmpTargetWorld.copy(tmpTipWorld).add(tmpPocketErr);
+                }
+              }
+
+              constrainStickTipWorld(
+                tmpHandWorld,
+                tmpTargetWorld,
+                worldStickLen * 1.4,
+                Math.min(ICE_BLADE_FLOOR_Y, tmpDesiredPocket.y),
+                ownerId,
+                stickObstacles,
+                'puck'
+              );
+
+              tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
+              const p2Dist = tmpWorldDir.length();
+              if (p2Dist > 0.04) {
+                tmpWorldDir.divideScalar(p2Dist);
+                computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
+                // Snap immediately on first impact frames so backswings strike straight through the puck
+                const blend = shootAnimTime <= 0.048 ? 1.0 : delta > 0 ? 1 - Math.exp(-delta * 42) : 1;
+                stickMount.quaternion.slerp(tmpTargetQuat, blend);
+                const targetLenScale = THREE.MathUtils.clamp(p2Dist / Math.max(0.1, worldStickLen), 0.88, 1.4);
+                stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, targetLenScale, blend);
+              }
+            } else {
+              // Phase B: Sweep smoothly forward & up from the exact contact point along the shot line
+              const crossRightX = -shotContactDir.z;
+              const crossRightZ = shotContactDir.x;
+              const sweepFwd = easedFollow * (shotContactIsSlap ? 0.96 : 0.78);
+              const sweepLift = easedFollow * (shotContactIsSlap ? 0.86 : 0.62);
+              const sweepAcross = easedFollow * -bladeSideSign * 0.34;
+              tmpTargetWorld.set(
+                tmpDesiredPocket.x + shotContactDir.x * sweepFwd + crossRightX * sweepAcross,
+                Math.max(ICE_BLADE_FLOOR_Y, tmpDesiredPocket.y + sweepLift),
+                tmpDesiredPocket.z + shotContactDir.z * sweepFwd + crossRightZ * sweepAcross
+              );
+              tmpBladeHintWorld
+                .set(0, 1, 0.2 - 0.56 * easedFollow)
+                .normalize()
+                .applyQuaternion(tmpRootQuat);
+
+              constrainStickTipWorld(
+                tmpHandWorld,
+                tmpTargetWorld,
+                worldStickLen,
+                ICE_BLADE_FLOOR_Y,
+                ownerId,
+                stickObstacles,
+                'puck'
+              );
+
+              tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
+              if (tmpWorldDir.lengthSq() > 1e-4) {
+                tmpWorldDir.normalize();
+                computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
+                stickMount.quaternion.slerp(tmpTargetQuat, delta > 0 ? 1 - Math.exp(-delta * 26) : 1);
+              }
+              stickMount.scale.y = THREE.MathUtils.lerp(
+                stickMount.scale.y,
+                1.0,
+                delta > 0 ? 1 - Math.exp(-delta * 16) : 1
+              );
+            }
+          } else {
+            // Fallback strike arc (e.g., legacy replays without stored shot contact) starting low on the ice
+            const arcT = THREE.MathUtils.clamp(shootAnimTime / 0.24, 0, 1);
+            const easedArc = 1 - Math.pow(1 - arcT, 3);
+            const shootTheta = THREE.MathUtils.lerp(-0.62, 0.72, easedArc);
+            const acrossSide = THREE.MathUtils.lerp(bladeSideSign * 0.2, -bladeSideSign * 0.4, easedArc);
+            tmpWorldDir
+              .set(acrossSide, Math.sin(shootTheta) * 0.92, Math.cos(shootTheta) * 0.92)
+              .normalize()
+              .applyQuaternion(tmpRootQuat);
+            tmpTargetWorld.copy(tmpHandWorld).addScaledVector(tmpWorldDir, worldStickLen);
+            tmpBladeHintWorld
+              .set(0, Math.cos(shootTheta), -Math.sin(shootTheta) - 0.26 * easedArc)
+              .normalize()
+              .applyQuaternion(tmpRootQuat);
+
+            constrainStickTipWorld(
+              tmpHandWorld,
+              tmpTargetWorld,
+              worldStickLen,
+              ICE_BLADE_FLOOR_Y,
+              ownerId,
+              stickObstacles,
+              'puck'
+            );
+
+            tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
+            if (tmpWorldDir.lengthSq() > 1e-4) {
+              tmpWorldDir.normalize();
+              computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
+              stickMount.quaternion.slerp(tmpTargetQuat, delta > 0 ? 1 - Math.exp(-delta * 26) : 1);
+            }
+            stickMount.scale.y = THREE.MathUtils.lerp(
+              stickMount.scale.y,
+              1.0,
+              delta > 0 ? 1 - Math.exp(-delta * 16) : 1
+            );
+          }
         } else {
           tmpTargetWorld.set(bladeSideSign * 0.14, 0.14, 1.48).applyMatrix4(root.matrixWorld);
-        }
 
-        constrainStickTipWorld(
-          tmpHandWorld,
-          tmpTargetWorld,
-          worldStickLen,
-          ICE_BLADE_FLOOR_Y,
-          ownerId,
-          stickObstacles,
-          excludeId2
-        );
+          constrainStickTipWorld(
+            tmpHandWorld,
+            tmpTargetWorld,
+            worldStickLen,
+            ICE_BLADE_FLOOR_Y,
+            ownerId,
+            stickObstacles,
+            excludeId2
+          );
 
-        tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
-        if (tmpWorldDir.lengthSq() > 1e-4) {
-          tmpWorldDir.normalize();
-          computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
-          stickMount.quaternion.slerp(tmpTargetQuat, delta > 0 ? 1 - Math.exp(-delta * 26) : 1);
+          tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
+          if (tmpWorldDir.lengthSq() > 1e-4) {
+            tmpWorldDir.normalize();
+            computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
+            stickMount.quaternion.slerp(tmpTargetQuat, delta > 0 ? 1 - Math.exp(-delta * 26) : 1);
+          }
+          stickMount.scale.y = THREE.MathUtils.lerp(
+            stickMount.scale.y,
+            1.0,
+            delta > 0 ? 1 - Math.exp(-delta * 16) : 1
+          );
         }
-        stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, delta > 0 ? 1 - Math.exp(-delta * 16) : 1);
       } else if (alignStickToIce || reachTargetWorld) {
         if (reachTargetWorld) {
           tmpTargetWorld.copy(reachTargetWorld);
@@ -2515,6 +2723,7 @@ function createRigController(
     getAnimState: () => currentState ?? initialAnim,
     setAnimState,
     setGoalieMissPose,
+    setShotContact,
     alignStickToPuck,
     updateAnimation,
   };

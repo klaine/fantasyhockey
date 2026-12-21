@@ -218,6 +218,7 @@ export class ReplayManager {
     focusNetSide: 'east',
   };
 
+  private readonly tmpReplayShotPos = new THREE.Vector3();
   private readonly tmpCoachCtx: ActiveCoachVfxContext = {
     windForceX: 0,
     auroraActive: false,
@@ -728,15 +729,36 @@ export class ReplayManager {
     const animDelta = exportStep || this.playing ? delta * this.speed : 0;
 
     // Interpolate skaters + per-skater 3D skill VFX
+    const puckXPre = THREE.MathUtils.lerp(fA.puckX, fB.puckX, alpha);
+    const puckYPre = THREE.MathUtils.lerp(fA.puckY, fB.puckY, alpha);
+    const puckZPre = THREE.MathUtils.lerp(fA.puckZ, fB.puckZ, alpha);
+    const puckVxPre = THREE.MathUtils.lerp(fA.puckVx, fB.puckVx, alpha);
+    const puckVzPre = THREE.MathUtils.lerp(fA.puckVz, fB.puckVz, alpha);
     const skCount = Math.min(skaters.length, fA.skaters.length, fB.skaters.length);
     for (let i = 0; i < skCount; i++) {
       const a = fA.skaters[i];
       const b = fB.skaters[i];
       const use = alpha < 0.5 ? a : b;
+      const sx = THREE.MathUtils.lerp(a.x, b.x, alpha);
+      const sy = THREE.MathUtils.lerp(a.y, b.y, alpha);
+      const sz = THREE.MathUtils.lerp(a.z, b.z, alpha);
+      if (use.anim === 'shoot' && skaters[i].rig.getAnimState() !== 'shoot') {
+        const dxP = puckXPre - sx;
+        const dzP = puckZPre - sz;
+        if (dxP * dxP + dzP * dzP < 7.8) {
+          this.tmpReplayShotPos.set(puckXPre, puckYPre, puckZPre);
+          skaters[i].rig.setShotContact(
+            this.tmpReplayShotPos,
+            Math.hypot(puckVxPre, puckVzPre) > 1.0 ? puckVxPre : Math.sin(lerpAngle(a.yaw, b.yaw, alpha)),
+            Math.hypot(puckVxPre, puckVzPre) > 1.0 ? puckVzPre : Math.cos(lerpAngle(a.yaw, b.yaw, alpha)),
+            a.windup > 0.2
+          );
+        }
+      }
       skaters[i].applyReplayPose(
-        THREE.MathUtils.lerp(a.x, b.x, alpha),
-        THREE.MathUtils.lerp(a.y, b.y, alpha),
-        THREE.MathUtils.lerp(a.z, b.z, alpha),
+        sx,
+        sy,
+        sz,
         lerpAngle(a.yaw, b.yaw, alpha),
         THREE.MathUtils.lerp(a.modelY, b.modelY, alpha),
         lerpAngle(a.modelRotX, b.modelRotX, alpha),

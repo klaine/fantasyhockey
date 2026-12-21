@@ -2075,6 +2075,7 @@ export class GameController {
     skater.yaw = Math.atan2(dirX, dirZ);
     skater.shotFollowThrough = 0.28;
     skater.windupCharge = 0;
+    skater.triggerShotContact(this.puck.pos, dirX, dirZ, isSlapShot);
 
     this.puck.releaseWithImpulse(dirX * speed, liftY, dirZ * speed, skater.side, skater.id, 0.26);
     this.armPotentialIcing(skater);
@@ -2170,6 +2171,7 @@ export class GameController {
 
     skater.yaw = Math.atan2(dirX, dirZ);
     skater.shotFollowThrough = 0.17 + charge * 0.12;
+    skater.triggerShotContact(this.puck.pos, dirX, dirZ, false);
     // Sync prevPos at release and apply short grace timer so trailing teammates or adjacent bodies cannot snatch the pass backward on frame 0!
     this.puck.prevPos.copy(this.puck.pos);
     this.puck.releaseWithImpulse(dirX * speed, liftY, dirZ * speed, skater.side, skater.id, 0);
