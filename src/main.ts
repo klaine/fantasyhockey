@@ -42,3 +42,13 @@ async function bootstrap(): Promise<void> {
 }
 
 void bootstrap().catch(showFatalError);
+
+const isLocalDev =
+  window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+if (!isLocalDev && 'serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+      // Non-fatal if browser blocks SW registration
+    });
+  });
+}

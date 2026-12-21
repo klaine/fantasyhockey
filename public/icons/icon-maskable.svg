@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="sky" cx="50%" cy="32%" r="76%">
+      <stop offset="0%" stop-color="#153264" />
+      <stop offset="58%" stop-color="#091630" />
+      <stop offset="100%" stop-color="#040814" />
+    </radialGradient>
+    <linearGradient id="aurora1" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#19d3a2" stop-opacity="0" />
+      <stop offset="30%" stop-color="#45f2c2" stop-opacity="0.88" />
+      <stop offset="68%" stop-color="#5cc8ff" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#a882ff" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff0b3" />
+      <stop offset="48%" stop-color="#ffd062" />
+      <stop offset="100%" stop-color="#e8942c" />
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#sky)" />
+  <path d="M0 176 C128 84, 240 210, 344 128 C410 78, 464 118, 512 96 L512 168 C458 190, 404 148, 340 194 C236 270, 122 146, 0 236 Z" fill="url(#aurora1)" />
+
+  <!-- Centered inside 80% Android maskable safe zone -->
+  <g transform="translate(256, 256) scale(0.76) translate(-256, -256)">
+    <ellipse cx="256" cy="404" rx="176" ry="52" fill="#7ceeff" fill-opacity="0.16" stroke="#7ceeff" stroke-opacity="0.4" stroke-width="3" />
+    <g stroke="url(#gold)" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M126 146 L298 352 Q314 372 342 372 L396 372" stroke-width="26" />
+      <path d="M386 146 L214 352 Q198 372 170 372 L116 372" stroke-width="26" />
+    </g>
+    <g transform="translate(256, 396)">
+      <ellipse cx="0" cy="8" rx="46" ry="18" fill="#050b16" stroke="#6ef7c8" stroke-width="4" />
+      <ellipse cx="0" cy="-2" rx="46" ry="16" fill="#182438" stroke="#9effdf" stroke-opacity="0.65" stroke-width="2.5" />
+    </g>
+    <g transform="translate(256, 174)">
+      <circle r="36" fill="#6ef7c8" opacity="0.24" />
+      <path d="M0 -42 L9 -10 L42 0 L9 10 L0 42 L-9 10 L-42 0 L-9 -10 Z" fill="#fff6d6" />
+      <circle r="10" fill="#ffd466" />
+    </g>
+  </g>
+</svg>
