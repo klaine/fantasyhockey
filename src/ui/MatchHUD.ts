@@ -158,7 +158,12 @@ export class MatchHUD {
     this.root = document.getElementById('game-ui-root')!;
     this.phoneBaseUrl = `${window.location.origin}${window.location.pathname}`;
     this.buildDOM();
-    this.touchControls = new TouchControls(this.root, (state) => this.controller.setTouchInput(state));
+    this.touchControls = new TouchControls(
+      this.root,
+      (state) => this.controller.setTouchInput(state),
+      (active) => this.controller.setTouchMode(active)
+    );
+    this.controller.setTouchMode(this.touchControls.isActive());
     this.renderTeamPreview();
     this.phoneBridge.onStatusChange((status) => this.syncPhoneStatus(status));
   }
@@ -178,7 +183,10 @@ export class MatchHUD {
             <div class="resume-bar-info">
               <span class="resume-pill">MATCH PAUSED</span>
               <span class="resume-meta" id="resume-meta">SANTA 0 – 0 TROLLS · 1ST 02:00</span>
-              <span class="resume-hint">Press Esc to jump back onto the ice</span>
+              <span class="resume-hint">
+                <span class="hint-desktop">Press Esc to jump back onto the ice</span>
+                <span class="hint-touch">Tap Resume to jump back onto the ice</span>
+              </span>
             </div>
             <div class="resume-bar-actions">
               <button class="btn-secondary btn-sm hidden" id="btn-resume-replay-goal">🎬 Last Goal</button>
@@ -290,7 +298,10 @@ export class MatchHUD {
           </div>
           <button class="btn-primary btn-sm" id="btn-lineup-back">← Back to Menu</button>
         </div>
-        <div class="lineup-hint">Drag to orbit 360° · Scroll to zoom right into faces · Right-drag to pan along the line</div>
+        <div class="lineup-hint">
+          <span class="hint-desktop">Drag to orbit 360° · Scroll to zoom right into faces · Right-drag to pan along the line</span>
+          <span class="hint-touch">Drag to orbit 360° · Pinch to zoom in · Two-finger drag to pan</span>
+        </div>
       </div>
 
       <!-- LIVE BROADCAST MATCH HUD -->
@@ -445,7 +456,10 @@ export class MatchHUD {
               <button data-rcam="corner_cam"><span class="rp-key">5</span>Corner</button>
               <button data-rcam="free_orbit"><span class="rp-key">6</span>Free Orbit</button>
             </div>
-            <span class="replay-orbit-hint hidden" id="rp-orbit-hint">Drag to orbit 360° · Scroll to zoom · Right-drag to pan</span>
+            <span class="replay-orbit-hint hidden" id="rp-orbit-hint">
+              <span class="hint-desktop">Drag to orbit 360° · Scroll to zoom · Right-drag to pan</span>
+              <span class="hint-touch">Drag to orbit 360° · Pinch to zoom · Two-finger drag to pan</span>
+            </span>
           </div>
 
           <div class="replay-timeline-row">

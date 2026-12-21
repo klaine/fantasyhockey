@@ -164,12 +164,23 @@ export async function bootstrapDesktop(): Promise<void> {
   overlay.setRendererInfo(engine.diagnostics.rendererName);
 
   let resizeRaf = 0;
-  window.addEventListener('resize', () => {
+  let orientTimer: number | null = null;
+  const scheduleResize = () => {
     if (resizeRaf) return;
     resizeRaf = requestAnimationFrame(() => {
       resizeRaf = 0;
       engine.resize();
     });
+  };
+  window.addEventListener('resize', scheduleResize);
+  window.visualViewport?.addEventListener('resize', scheduleResize);
+  window.addEventListener('orientationchange', () => {
+    scheduleResize();
+    if (orientTimer !== null) clearTimeout(orientTimer);
+    orientTimer = window.setTimeout(() => {
+      orientTimer = null;
+      scheduleResize();
+    }, 220);
   });
 
   const clock = new THREE.Clock();

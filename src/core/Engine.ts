@@ -56,8 +56,10 @@ export class Engine {
     );
 
     // Auto-select Low on CPU software rasterizers, Medium on mobile/touch GPUs, High on desktop GPUs
-    const isMobileTouch =
-      window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+    const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const isCompactTouch =
+      navigator.maxTouchPoints > 0 && Math.min(window.innerWidth, window.innerHeight) <= 1024;
+    const isMobileTouch = isCoarsePointer || isCompactTouch;
 
     // Avoid wasting VRAM/bandwidth with 4x MSAA on software or mobile GPUs
     const renderTarget = new THREE.WebGLRenderTarget(
@@ -228,8 +230,8 @@ export class Engine {
 
   public resize(): void {
     if (this.renderOverride) return;
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    const width = Math.max(1, window.innerWidth);
+    const height = Math.max(1, window.innerHeight);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
 

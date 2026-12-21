@@ -557,6 +557,10 @@ export class GameController {
     this.input.setTouchInput(state);
   }
 
+  public setTouchMode(active: boolean): void {
+    this.input.setTouchMode(active);
+  }
+
   private setMatchActorsVisible(visible: boolean): void {
     this.actorsGroup.visible = visible;
     this.puck.group.visible = visible;

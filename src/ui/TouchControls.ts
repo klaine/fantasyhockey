@@ -2,10 +2,12 @@ import { createNeutralRemoteInput, type RemoteInputState } from '../controller/p
 
 export function isTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
-  return (
-    window.matchMedia?.('(pointer: coarse)').matches ||
-    (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0 && window.innerWidth <= 1024)
-  );
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const compactTouch =
+    typeof navigator !== 'undefined' &&
+    navigator.maxTouchPoints > 0 &&
+    Math.min(window.innerWidth, window.innerHeight) <= 1024;
+  return coarse || compactTouch;
 }
 
 /**
@@ -25,9 +27,16 @@ export class TouchControls {
   private readonly maxRadius = 46;
   private active = false;
   private enabled = false;
+  private lastVisibleRequested = false;
+  private readonly onActiveChange?: (active: boolean) => void;
 
-  constructor(parent: HTMLElement, onChange: (state: RemoteInputState) => void) {
+  constructor(
+    parent: HTMLElement,
+    onChange: (state: RemoteInputState) => void,
+    onActiveChange?: (active: boolean) => void
+  ) {
     this.onChange = onChange;
+    this.onActiveChange = onActiveChange;
     this.el = document.createElement('div');
     this.el.className = 'mobile-touch-controls hidden';
     this.el.setAttribute('aria-label', 'On-screen touch controls');
@@ -69,6 +78,19 @@ export class TouchControls {
     this.active = isTouchDevice();
     document.body.classList.toggle('is-touch-device', this.active);
 
+    const syncDeviceClass = () => {
+      const next = isTouchDevice();
+      if (next !== this.active) {
+        this.active = next;
+        document.body.classList.toggle('is-touch-device', this.active);
+        this.onActiveChange?.(this.active);
+        this.setVisible(this.lastVisibleRequested);
+      }
+    };
+    window.matchMedia?.('(pointer: coarse)').addEventListener?.('change', syncDeviceClass);
+    window.addEventListener('resize', syncDeviceClass);
+    window.addEventListener('orientationchange', syncDeviceClass);
+
     this.bindStick();
     this.bindButtons();
   }
@@ -78,6 +100,7 @@ export class TouchControls {
   }
 
   public setVisible(visible: boolean): void {
+    this.lastVisibleRequested = visible;
     const show = this.active && visible;
     if (show === this.enabled) return;
     this.enabled = show;

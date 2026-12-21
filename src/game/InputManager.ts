@@ -83,6 +83,8 @@ export class InputManager {
   public mouseMode: MouseControlMode = 'steer';
   private remoteInput: RemoteInputState | null = null;
   private touchInput: RemoteInputState | null = null;
+  private ignoreMouseInput = false;
+  private lastTouchEventTime = -10;
 
   public setRemoteInput(state: RemoteInputState | null): void {
     this.remoteInput = state;
@@ -90,6 +92,17 @@ export class InputManager {
 
   public setTouchInput(state: RemoteInputState | null): void {
     this.touchInput = state;
+  }
+
+  public setTouchMode(active: boolean): void {
+    this.ignoreMouseInput = active;
+    if (active) {
+      this.mouseLeftDown = false;
+      this.mouseRightDown = false;
+      this.mouseMiddleDown = false;
+      this.mouseMiddleTrickQueued = false;
+      this.mouseActiveOnCanvas = false;
+    }
   }
 
   constructor(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCamera) {
@@ -106,6 +119,19 @@ export class InputManager {
     canvas.addEventListener('auxclick', this.onAuxClick);
     canvas.addEventListener('contextmenu', this.onContextMenu);
     canvas.addEventListener('wheel', this.onWheel, { passive: true });
+    window.addEventListener('touchstart', this.onTouchStart, { passive: true });
+  }
+
+  private onTouchStart = () => {
+    this.lastTouchEventTime = performance.now() * 0.001;
+    this.mouseActiveOnCanvas = false;
+    this.mouseLeftDown = false;
+    this.mouseRightDown = false;
+  };
+
+  private isSyntheticMouseBlocked(): boolean {
+    if (this.ignoreMouseInput) return true;
+    return performance.now() * 0.001 - this.lastTouchEventTime < 0.85;
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -123,6 +149,7 @@ export class InputManager {
   };
 
   private onMouseMove = (e: MouseEvent) => {
+    if (this.isSyntheticMouseBlocked()) return;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     this.mouseNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -138,7 +165,7 @@ export class InputManager {
   };
 
   private onMouseDown = (e: MouseEvent) => {
-    if (!this.enabled || this.mouseMode === 'off') return;
+    if (!this.enabled || this.mouseMode === 'off' || this.isSyntheticMouseBlocked()) return;
     if (e.target !== this.canvas) return;
     this.onMouseMove(e);
     this.lastMouseInteractTime = performance.now() * 0.001;
@@ -204,7 +231,14 @@ export class InputManager {
   }
 
   private updateMouseWorldPoint(): boolean {
-    if (!this.enabled || this.mouseMode === 'off' || !this.mouseActiveOnCanvas) return false;
+    if (
+      !this.enabled ||
+      this.mouseMode === 'off' ||
+      !this.mouseActiveOnCanvas ||
+      this.isSyntheticMouseBlocked()
+    ) {
+      return false;
+    }
     this.raycaster.setFromCamera(this.mouseNdc, this.camera);
     const hit = this.raycaster.ray.intersectPlane(this.icePlane, this.hitPoint);
     if (!hit) return false;
