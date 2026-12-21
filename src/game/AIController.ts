@@ -126,6 +126,8 @@ export class AIController {
 
     const hasPuck = puck.owner?.id === skater.id;
     const teamHasPuck = puck.owner?.side === skater.side;
+    const enemyHasPuck = puck.owner !== null && puck.owner.side !== skater.side;
+    const isDefenseman = skater.spec.role === 'LD' || skater.spec.role === 'RD';
     const aggro = difficulty === 'legend' ? 1.15 : difficulty === 'pro' ? 0.92 : 0.7;
     const skaterU = skater.pos.x * attackDir;
     const skaterVelU = skater.vel.x * attackDir;
@@ -443,21 +445,42 @@ export class AIController {
 
     switch (skater.spec.role) {
       case 'LD':
-        anchorX = teamHasPuck
-          ? THREE.MathUtils.clamp(puckZoneX - attackDir * (onPowerPlay ? 7.5 : 10.0), -20, 18)
-          : THREE.MathUtils.clamp(ownNetX + attackDir * (onPenaltyKill ? 6.5 : 9.2) + puckZoneX * 0.22, -22, 22);
-        anchorZ = teamHasPuck
-          ? (onPowerPlay ? -4.8 : -6.0)
-          : THREE.MathUtils.clamp((onPenaltyKill ? -3.2 : -5.2) + puck.pos.z * 0.34, -8.2, 0.8);
+      case 'RD': {
+        const isLeftD = skater.spec.role === 'LD';
+        const dSide = isLeftD ? -1 : 1;
+        const puckInAtkZone = offside.puckInAttackZone || puckZoneX * attackDir > blueLineX + 0.16;
+        if (teamHasPuck) {
+          if (puckInAtkZone) {
+            // Eagerly step across the attacking blue line to hold the offensive point inside the zone
+            // so teammates can safely pass back without exiting the zone / causing offside!
+            const minPointU = blueLineX + (onPowerPlay ? 3.2 : 2.6);
+            const pointLag = onPowerPlay ? 5.2 : 6.4;
+            const strongSidePinch = Math.sign(puck.pos.z || dSide) === dSide ? 1.1 : 0;
+            const desiredU = THREE.MathUtils.clamp(
+              Math.max(minPointU, puckZoneX * attackDir - pointLag + strongSidePinch),
+              minPointU,
+              18.2
+            );
+            anchorX = attackDir * desiredU;
+          } else {
+            // Trail closer behind the rush in neutral/own zone so D-men cross the blue line right behind the puck
+            anchorX = THREE.MathUtils.clamp(puckZoneX - attackDir * (onPowerPlay ? 5.0 : 6.2), -20, 18);
+          }
+          anchorZ = dSide * (onPowerPlay ? 4.6 : 5.8);
+        } else {
+          // Immediately fall back defensively when enemy has control or on a turnover
+          const retreatBias = enemyHasPuck ? 1.8 : 0;
+          anchorX = THREE.MathUtils.clamp(
+            ownNetX + attackDir * Math.max(5.2, (onPenaltyKill ? 6.5 : 9.2) - retreatBias) + puckZoneX * 0.22,
+            -22,
+            22
+          );
+          anchorZ = isLeftD
+            ? THREE.MathUtils.clamp((onPenaltyKill ? -3.2 : -5.2) + puck.pos.z * 0.34, -8.2, 0.8)
+            : THREE.MathUtils.clamp((onPenaltyKill ? 3.2 : 5.2) + puck.pos.z * 0.34, -0.8, 8.2);
+        }
         break;
-      case 'RD':
-        anchorX = teamHasPuck
-          ? THREE.MathUtils.clamp(puckZoneX - attackDir * (onPowerPlay ? 7.5 : 10.0), -20, 18)
-          : THREE.MathUtils.clamp(ownNetX + attackDir * (onPenaltyKill ? 6.5 : 9.2) + puckZoneX * 0.22, -22, 22);
-        anchorZ = teamHasPuck
-          ? (onPowerPlay ? 4.8 : 6.0)
-          : THREE.MathUtils.clamp((onPenaltyKill ? 3.2 : 5.2) + puck.pos.z * 0.34, -0.8, 8.2);
-        break;
+      }
       case 'LW': {
         // Strong-side supports boards; weak-side pinches into backdoor / high slot!
         const isWeakSide = puck.pos.z > 2.2;
@@ -540,7 +563,19 @@ export class AIController {
     if (dist > 1.05) {
       dec.moveX = dx / dist;
       dec.moveZ = dz / dist;
-      dec.sprint = ggActive && skater.stamina > 0.4;
+      const dJoiningAttack =
+        isDefenseman &&
+        teamHasPuck &&
+        offside.puckInAttackZone &&
+        skaterU < blueLineX + 1.8 &&
+        anchorX * attackDir > skaterU + 1.5 &&
+        skater.stamina > 0.34;
+      const dBackchecking =
+        isDefenseman &&
+        enemyHasPuck &&
+        anchorX * attackDir < skaterU - 2.0 &&
+        skater.stamina > 0.26;
+      dec.sprint = (ggActive && skater.stamina > 0.4) || dJoiningAttack || dBackchecking;
     }
 
     return applyArenaAvoid(applyBlueLineSafetyGuard(dec));
