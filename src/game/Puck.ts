@@ -1,13 +1,30 @@
 import * as THREE from 'three';
 import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
+import type { MatchRinkShape, WorldKicker, WorldObstacle } from '../config/modifiers';
 import {
   checkCarriedPuckGoal,
+  resolveModifierObstacles,
   resolvePuckGoalInteraction,
   resolveRinkBounds,
   resolveSkaterGoalCageCollision,
+  sampleKickerContact,
   type GoalCheckResult,
   type RinkBounceResult,
 } from './Physics';
+
+export interface PuckArenaContext {
+  shape?: MatchRinkShape | null;
+  kickers?: readonly WorldKicker[];
+  obstacles?: readonly WorldObstacle[];
+  onKickerLaunch?: (kickerId: string, kind: WorldKicker['kind']) => void;
+  onObstacleHit?: (
+    obstacleId: string,
+    kind: WorldObstacle['kind'],
+    contactX: number,
+    contactZ: number,
+    impactSpeed: number
+  ) => void;
+}
 
 export interface PuckOwnerRef {
   id: string;
@@ -57,6 +74,7 @@ export class Puck {
   private readonly baseMat: THREE.MeshStandardMaterial;
   private wobbleAmt = 0;
   private wobblePhase = 0;
+  private kickerCooldown = 0;
 
   constructor() {
     this.group = new THREE.Group();
@@ -168,6 +186,7 @@ export class Puck {
     this.lastCarrierId = null;
     this.lastTouchSide = null;
     this.wobbleAmt = 0;
+    this.kickerCooldown = 0;
     this.mesh.rotation.set(0, 0, 0);
     this.pos.set(x, RINK_DIMENSIONS.iceY + dropHeight, z);
     this.prevPos.copy(this.pos);
@@ -200,8 +219,10 @@ export class Puck {
     delta: number,
     windX = 0,
     windZ = 0,
-    slushDrag = 1.0
+    slushDrag = 1.0,
+    arena?: PuckArenaContext
   ): { bounce: RinkBounceResult; goal: GoalCheckResult } {
+    if (this.kickerCooldown > 0) this.kickerCooldown = Math.max(0, this.kickerCooldown - delta);
     const emptyBounce: RinkBounceResult = {
       hitBoard: false,
       hitGlass: false,
@@ -363,8 +384,33 @@ export class Puck {
       this.prevPos.copy(this.pos);
       this.pos.addScaledVector(this.vel, subDt);
 
-      if (this.pos.y < minY) {
-        this.pos.y = minY;
+      // Jump kickers / ramps (inside substep loop so blazing shots never tunnel under ramps!)
+      let stepMinY = minY;
+      if (arena?.kickers && arena.kickers.length > 0) {
+        const kRes = sampleKickerContact(
+          this.pos,
+          this.vel,
+          MATCH_CONFIG.puckRadius,
+          arena.kickers,
+          true,
+          this.kickerCooldown <= 0
+        );
+        if (kRes.onRamp) {
+          stepMinY = Math.max(stepMinY, kRes.rampY + 0.025);
+        }
+        if (kRes.triggerLaunch && kRes.kickerId && kRes.kickerKind) {
+          this.vel.y = Math.max(this.vel.y, kRes.launchVy);
+          this.vel.x += kRes.boostX;
+          this.vel.z += kRes.boostZ;
+          this.pos.y = Math.max(this.pos.y, stepMinY + 0.04);
+          this.kickerCooldown = 0.36;
+          this.wobbleAmt = Math.min(0.85, this.wobbleAmt + 0.38);
+          arena.onKickerLaunch?.(kRes.kickerId, kRes.kickerKind);
+        }
+      }
+
+      if (this.pos.y < stepMinY) {
+        this.pos.y = stepMinY;
         if (this.vel.y < -0.6) {
           this.vel.y = -this.vel.y * (0.38 + extraBounce * 0.6);
         } else {
@@ -392,12 +438,34 @@ export class Puck {
         }
       }
 
+      // Solid / bouncy modifier obstacles (Aurora Prisms, Sleigh-Bell Bumpers, Shield Bollards, Boulders)
+      if (arena?.obstacles && arena.obstacles.length > 0) {
+        const oRes = resolveModifierObstacles(
+          this.pos,
+          this.vel,
+          MATCH_CONFIG.puckRadius,
+          arena.obstacles,
+          true
+        );
+        if (oRes.hit && oRes.obstacleId && oRes.kind) {
+          this.wobbleAmt = Math.min(0.8, Math.max(this.wobbleAmt, oRes.impactSpeed * 0.036));
+          arena.onObstacleHit?.(
+            oRes.obstacleId,
+            oRes.kind,
+            oRes.contactX,
+            oRes.contactZ,
+            oRes.impactSpeed
+          );
+        }
+      }
+
       const bRes = resolveRinkBounds(
         this.pos,
         this.vel,
         MATCH_CONFIG.puckRadius,
         boardRestitution,
-        true
+        true,
+        arena?.shape ?? undefined
       );
       if (bRes.hitBoard) {
         combinedBounce.hitBoard = true;

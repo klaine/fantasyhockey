@@ -637,4 +637,119 @@ export class SoundEngine {
       osc.stop(t0 + 0.4);
     });
   }
+
+  public playKickerLaunch(
+    kind: 'wood_ramp' | 'aurora_ridge' | 'spring_pad' | 'geyser',
+    intensity = 1.0
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const gainScale = Math.min(1.2, Math.max(0.25, intensity));
+
+    if (kind === 'spring_pad') {
+      // Comic coiled-spring boing!
+      const osc = ctx.createOscillator();
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(160, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.14);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.36);
+      lfo.frequency.value = 18;
+      lfoGain.gain.value = 45;
+      lfo.connect(lfoGain).connect(osc.frequency);
+      g.gain.setValueAtTime(0.18 * gainScale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+      osc.connect(g).connect(this.outputNode(ctx));
+      lfo.start(now);
+      osc.start(now);
+      lfo.stop(now + 0.4);
+      osc.stop(now + 0.42);
+      return;
+    }
+
+    if (kind === 'aurora_ridge') {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(860, now + 0.24);
+      g.gain.setValueAtTime(0.12 * gainScale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(g).connect(this.outputNode(ctx));
+      osc.start(now);
+      osc.stop(now + 0.3);
+      return;
+    }
+
+    // Sauna wood ramp thump or geyser steam pop
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = kind === 'geyser' ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(kind === 'geyser' ? 95 : 130, now);
+    osc.frequency.exponentialRampToValueAtTime(kind === 'geyser' ? 280 : 220, now + 0.18);
+    g.gain.setValueAtTime(0.13 * gainScale, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(g).connect(this.outputNode(ctx));
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
+  public playBumperHit(
+    kind: 'timber' | 'prism' | 'bell' | 'boulder',
+    intensity = 1.0
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const amp = Math.min(1.2, Math.max(0.2, intensity));
+
+    if (kind === 'bell') {
+      // Bright brass sleigh-bell dual harmonic chime
+      [987.77, 1480.0].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        g.gain.setValueAtTime((i === 0 ? 0.16 : 0.09) * amp, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+        osc.connect(g).connect(this.outputNode(ctx));
+        osc.start(now);
+        osc.stop(now + 0.44);
+      });
+      return;
+    }
+
+    if (kind === 'prism') {
+      // Shimmering aurora crystal ping
+      [784.0, 1174.66].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.18, now + 0.18);
+        g.gain.setValueAtTime((i === 0 ? 0.14 : 0.08) * amp, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        osc.connect(g).connect(this.outputNode(ctx));
+        osc.start(now);
+        osc.stop(now + 0.3);
+      });
+      return;
+    }
+
+    // Timber shield knock or heavy moss-rock thud
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    const baseFreq = kind === 'boulder' ? 88 : 165;
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.42, now + 0.14);
+    g.gain.setValueAtTime(0.18 * amp, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g).connect(this.outputNode(ctx));
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
 }

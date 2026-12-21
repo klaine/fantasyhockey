@@ -1,7 +1,18 @@
 import * as THREE from 'three';
+import type { MatchRinkShape, WorldObstacle } from '../config/modifiers';
 import type { Skater } from './Skater';
 import type { Puck } from './Puck';
-import { getBlueLineX, getGoalLineX, isSkaterInAttackZone } from './Physics';
+import {
+  getBlueLineX,
+  getGoalLineX,
+  isSkaterInAttackZone,
+  sampleRinkHalfWidthAtX,
+} from './Physics';
+
+export interface ArenaAIContext {
+  shape?: MatchRinkShape | null;
+  obstacles?: readonly WorldObstacle[];
+}
 
 export interface OffsideAIContext {
   offsidesEnabled: boolean;
@@ -58,10 +69,42 @@ export class AIController {
       offsidesEnabled: false,
       puckInAttackZone: true,
       delayedOffsideActive: false,
-    }
+    },
+    arena?: ArenaAIContext
   ): AIDecision {
     const dec = emptyDecision();
     if (!skater.canAct) return dec;
+    const applyArenaAvoid = (d: AIDecision): AIDecision => {
+      if (d.shoot) return d;
+      const obstacles = arena?.obstacles;
+      if (obstacles && obstacles.length > 0 && Math.hypot(d.moveX, d.moveZ) > 0.05) {
+        let ax = 0;
+        let az = 0;
+        for (let i = 0; i < obstacles.length; i++) {
+          const o = obstacles[i];
+          const ox = skater.pos.x - o.x;
+          const oz = skater.pos.z - o.z;
+          const dist = Math.hypot(ox, oz);
+          const avoidR = o.radius + 2.1;
+          if (dist < avoidR && dist > 0.05) {
+            const push = (1 - dist / avoidR) * 1.9;
+            ax += (ox / dist) * push;
+            az += (oz / dist) * push;
+          }
+        }
+        if (ax !== 0 || az !== 0) {
+          d.moveX += ax;
+          d.moveZ += az;
+        }
+      }
+      if (arena?.shape && !arena.shape.isStandard) {
+        const halfW = sampleRinkHalfWidthAtX(skater.pos.x + d.moveX * 2.0, arena.shape) - 1.1;
+        if (Math.abs(skater.pos.z) > halfW && Math.sign(d.moveZ) === Math.sign(skater.pos.z)) {
+          d.moveZ = -Math.sign(skater.pos.z) * Math.max(0.45, Math.abs(d.moveZ));
+        }
+      }
+      return d;
+    };
     // Default puck-facing hint so stopped off-ball players keep their chest open to play
     dec.faceX = puck.pos.x;
     dec.faceZ = puck.pos.z;
@@ -162,8 +205,29 @@ export class AIController {
       const inFrontOfGoalLine = (enemyNetX - skater.pos.x) * attackDir > 1.2;
       const badAngleNearEnd = Math.abs(enemyNetX - skater.pos.x) < 4.0 && Math.abs(skater.pos.z) > 7.5;
       if (inFrontOfGoalLine && !badAngleNearEnd && distToNet < 15.5 && cd <= 0 && !hasOffsideTeammate) {
+        // Quick ray-circle check so AI avoids blasting shots straight into a nearby modifier obstacle
+        let blockedByProp = false;
+        if (arena?.obstacles && arena.obstacles.length > 0) {
+          const sdx = enemyNetX - skater.pos.x;
+          const sdz = -skater.pos.z;
+          const sLen = Math.hypot(sdx, sdz) || 1;
+          const rx = sdx / sLen;
+          const rz = sdz / sLen;
+          for (let i = 0; i < arena.obstacles.length; i++) {
+            const o = arena.obstacles[i];
+            const tx = o.x - skater.pos.x;
+            const tz = o.z - skater.pos.z;
+            const proj = tx * rx + tz * rz;
+            if (proj <= 0.3 || proj >= sLen) continue;
+            const perp = Math.abs(tx * -rz + tz * rx);
+            if (perp < o.radius + 0.32) {
+              blockedByProp = true;
+              break;
+            }
+          }
+        }
         const shootRate = distToNet < 9 ? 1.85 * aggro : 0.72 * aggro;
-        if (Math.random() < 1 - Math.exp(-delta * shootRate)) {
+        if (!blockedByProp && Math.random() < 1 - Math.exp(-delta * shootRate)) {
           dec.moveX = enemyNetX - skater.pos.x;
           // Higher difficulties pick corners more tightly instead of firing dead center
           const cornerBias = skater.pos.z >= 0 ? -0.58 : 0.58;
@@ -363,7 +427,7 @@ export class AIController {
           this.thinkCooldowns.set(skater.id, 2.2);
         }
       }
-      return applyBlueLineSafetyGuard(dec);
+      return applyArenaAvoid(applyBlueLineSafetyGuard(dec));
     }
 
     // 3. TACTICAL ROLE SUPPORT POSITIONING (strong/weak-side wingers, goal-side D, special teams & give-and-go!)
@@ -479,6 +543,6 @@ export class AIController {
       dec.sprint = ggActive && skater.stamina > 0.4;
     }
 
-    return applyBlueLineSafetyGuard(dec);
+    return applyArenaAvoid(applyBlueLineSafetyGuard(dec));
   }
 }

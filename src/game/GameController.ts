@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
+import type { ArenaModifierId } from '../config/modifiers';
 import { TEAMS, type TeamId, type TeamSpec } from '../config/teams';
 import type { CameraRig } from '../core/CameraRig';
 import type { RinkHandle } from '../world/Rink';
@@ -15,6 +16,7 @@ import { Goalie } from './Goalie';
 import { Referee } from './Referee';
 import { CoachManager } from './CoachManager';
 import { HazardsAndVFX } from './HazardsAndVFX';
+import { ArenaModifiers } from './ArenaModifiers';
 import { AIController } from './AIController';
 import {
   ReplayManager,
@@ -32,6 +34,7 @@ import {
   isSkaterInAttackZone,
   resolveRinkBounds,
   resolveSkaterGoalCageCollision,
+  setStickBoundShape,
   type GoalCheckResult,
   type StickObstacle,
 } from './Physics';
@@ -57,6 +60,8 @@ export interface MatchSettings {
   offsidesEnabled: boolean; // true = Blue-line offsides are ruled & AI stays onside
   icingEnabled: boolean; // true = Icing whistle on untouched clears from behind center red line
   periodDurationSec: number;
+  homeModifierId: ArenaModifierId;
+  awayModifierId: ArenaModifierId;
 }
 
 export interface SkaterHUDSnapshot {
@@ -123,6 +128,7 @@ export class GameController {
   public readonly awayInput = new RemotePlayerInput();
   public readonly coachManager = new CoachManager();
   public readonly hazards = new HazardsAndVFX();
+  public readonly arenaModifiers = new ArenaModifiers();
   private readonly replayHazards = new HazardsAndVFX();
   public readonly replay = new ReplayManager();
 
@@ -147,6 +153,8 @@ export class GameController {
     offsidesEnabled: true,
     icingEnabled: true,
     periodDurationSec: MATCH_CONFIG.periodDurationSec,
+    homeModifierId: 'none',
+    awayModifierId: 'none',
   };
 
   private homeSkaters: Skater[] = [];
@@ -159,6 +167,7 @@ export class GameController {
 
   public phase: MatchPhase = 'menu';
   public onHapticEvent: ((kind: 'goal' | 'hit' | 'whistle') => void) | null = null;
+  public onRinkGeometryChanged: (() => void) | null = null;
   private pausedPhase: ResumableMatchPhase | null = null;
   private pausedCameraMode: 'broadcast' | 'action' = 'broadcast';
   private replayReturnPhase: MatchPhase = 'playing';
@@ -227,6 +236,7 @@ export class GameController {
       this.referee.group,
       this.coachManager.group,
       this.hazards.group,
+      this.arenaModifiers.group,
       this.replayHazards.group,
       this.markers.group,
       this.awayMarkers.group,
@@ -290,7 +300,24 @@ export class GameController {
     this.awayInput.resetTransientState();
     this.input.enabled = true;
     this.awayInput.enabled = true;
-    this.startFaceoff(0, 0, `${this.homeTeam.shortName} vs ${this.awayTeam.shortName}`, '1ST PERIOD FACEOFF');
+    const modText = this.arenaModifiers.getActiveBannerText();
+    this.startFaceoff(
+      0,
+      0,
+      `${this.homeTeam.shortName} vs ${this.awayTeam.shortName}`,
+      modText ? `1ST PERIOD · ${modText}` : '1ST PERIOD FACEOFF'
+    );
+  }
+
+  /** Live-previews selected arena modifiers on the background rink while on the main menu. */
+  public previewArenaModifiers(homeModId: ArenaModifierId, awayModId: ArenaModifierId): void {
+    const changed = this.arenaModifiers.configure(homeModId, awayModId);
+    const shape = this.arenaModifiers.getActiveShape();
+    this.rink.applyRinkShape(shape);
+    setStickBoundShape(shape);
+    if (changed) {
+      this.onRinkGeometryChanged?.();
+    }
   }
 
   public enterShowcaseMode(): void {
@@ -601,6 +628,7 @@ export class GameController {
     this.referee.group.visible = visible;
     this.coachManager.group.visible = visible;
     this.hazards.group.visible = visible;
+    this.arenaModifiers.group.visible = visible;
   }
 
   public toggleCameraMode(): void {
@@ -685,6 +713,14 @@ export class GameController {
     if (this.awayGoalie) this.awayGoalie.rig.mixer.uncacheRoot(this.awayGoalie.rig.modelRoot);
     this.actorsGroup.clear();
     this.hazards.clearAll();
+    const modChanged = this.arenaModifiers.configure(cfg.homeModifierId, cfg.awayModifierId);
+    this.arenaModifiers.resetTimers();
+    const activeShape = this.arenaModifiers.getActiveShape();
+    this.rink.applyRinkShape(activeShape);
+    setStickBoundShape(activeShape);
+    if (modChanged) {
+      this.onRinkGeometryChanged?.();
+    }
     this.homeSkaters = [];
     this.awaySkaters = [];
 
@@ -790,6 +826,8 @@ export class GameController {
 
     // Solid arena props (gift barrage boxes, reindeer stampede runners, stinky fish)
     this.hazards.appendSolidObstacles(out);
+    // Solid team-unique physical modifier obstacles (shield bollards, prisms, bells, boulders)
+    this.arenaModifiers.appendSolidObstacles(out);
   }
 
   private startFaceoff(dotX: number, dotZ: number, title: string, sub: string): void {
@@ -883,6 +921,8 @@ export class GameController {
     }
 
     if (this.phase === 'menu' || this.phase === 'showcase') {
+      this.arenaModifiers.update(delta, this.hazards, false);
+      this.hazards.update(delta, elapsed, [], () => {}, () => {});
       this.updateScoreboardIfNeeded();
       return;
     }
@@ -952,7 +992,11 @@ export class GameController {
     // Goal celebration state
     if (this.phase === 'goal') {
       this.phaseTimer -= delta;
-      this.puck.update(delta);
+      this.puck.update(delta, 0, 0, 1.0, {
+        shape: this.arenaModifiers.getActiveShape(),
+        kickers: this.arenaModifiers.getKickers(),
+        obstacles: this.arenaModifiers.getObstacles(),
+      });
       const allSkaters = [...this.homeSkaters, ...this.awaySkaters];
       this.rebuildStickObstacles(allSkaters);
       const scoringSideGoal: 'home' | 'away' = this.puck.pos.x >= 0 ? 'home' : 'away';
@@ -979,11 +1023,18 @@ export class GameController {
           false,
           { speedMult: 1, gripMult: 1, slipSpin: false, windX: 0, windZ: 0 },
           1.0,
-          this.stickObstacles
+          this.stickObstacles,
+          null,
+          {
+            shape: this.arenaModifiers.getActiveShape(),
+            kickers: this.arenaModifiers.getKickers(),
+            obstacles: this.arenaModifiers.getObstacles(),
+          }
         );
       }
       this.resolveCombatAndCollisions(allSkaters, false);
       this.hazards.update(delta, elapsed, allSkaters, () => {}, () => {});
+      this.arenaModifiers.update(delta, this.hazards, false);
       this.referee.update(delta, this.puck.pos.x, this.puck.pos.z, false);
       this.cameraRig.setFollowTarget(this.puck.pos.x * 0.85, 1.0, this.puck.pos.z * 0.6);
 
@@ -1190,11 +1241,23 @@ export class GameController {
         const opps = s.side === 'home' ? this.awaySkaters : this.homeSkaters;
         const isHumanTeam = s.side === 'home' || this.awayInput.isConnected();
         const aiDiff = isHumanTeam ? 'pro' : this.settings.difficulty;
-        const dec = this.ai.computeDecision(s, mates, opps, this.puck, delta, aiDiff, {
-          offsidesEnabled: this.settings.offsidesEnabled,
-          puckInAttackZone: this.puckInAttackZone[s.side],
-          delayedOffsideActive: this.delayedOffsideSide === s.side,
-        });
+        const dec = this.ai.computeDecision(
+          s,
+          mates,
+          opps,
+          this.puck,
+          delta,
+          aiDiff,
+          {
+            offsidesEnabled: this.settings.offsidesEnabled,
+            puckInAttackZone: this.puckInAttackZone[s.side],
+            delayedOffsideActive: this.delayedOffsideSide === s.side,
+          },
+          {
+            shape: this.arenaModifiers.getActiveShape(),
+            obstacles: this.arenaModifiers.getObstacles(),
+          }
+        );
         moveX = dec.moveX;
         moveZ = dec.moveZ;
         sprint = dec.sprint;
@@ -1262,7 +1325,7 @@ export class GameController {
 
       const isDefender = s.spec.role === 'LD' || s.spec.role === 'RD';
       const backSkateTarget = !activeHumanFrame && isDefender ? this.puck.pos : null;
-      const { hardBrake, hitBoardHard, slipSpun } = s.update(
+      const { hardBrake, hitBoardHard, slipSpun, landed } = s.update(
         delta,
         moveX,
         moveZ,
@@ -1271,9 +1334,30 @@ export class GameController {
         surface,
         roleSpeedScale,
         this.stickObstacles,
-        backSkateTarget
+        backSkateTarget,
+        {
+          shape: this.arenaModifiers.getActiveShape(),
+          kickers: this.arenaModifiers.getKickers(),
+          obstacles: this.arenaModifiers.getObstacles(),
+          onKickerLaunch: (kickerId, kind) => {
+            this.arenaModifiers.triggerKickerLaunch(kickerId, this.hazards);
+            this.sound.playKickerLaunch(kind, isHomeHuman || isAwayHuman ? 1.0 : 0.65);
+            if (isHomeHuman || isAwayHuman) this.cameraRig.addShake(0.14);
+          },
+          onObstacleHit: (obsId, kind, cx, cz, impact) => {
+            if (impact > 2.8) {
+              this.arenaModifiers.triggerObstacleHit(obsId, cx, cz, impact / 12, this.hazards);
+              this.sound.playBumperHit(kind, Math.min(1, impact / 14));
+              if (isHomeHuman || isAwayHuman) this.cameraRig.addShake(Math.min(0.24, impact * 0.015));
+            }
+          },
+        }
       );
       s.applyHeadLook(this.puck.pos.x, this.puck.pos.z, delta);
+      if (landed) {
+        this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.08, s.pos.z, '#e8f6ff', 5, 3.2);
+        if (isHomeHuman || isAwayHuman) this.sound.playIceScrape();
+      }
 
       if (hardBrake && Math.random() < 0.45) {
         this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.08, s.pos.z, '#e8f6ff', 3, 2.8);
@@ -1355,7 +1439,21 @@ export class GameController {
     // 5. Save puck position before step so goalies can intercept along the full swept shot trajectory!
     const puckFrameStart = this.tmpVec.copy(this.puck.pos);
     const puckSlush = this.hazards.getPuckSlushDrag(this.puck.pos.x, this.puck.pos.z, this.puck.lastTouchSide);
-    const { bounce, goal } = this.puck.update(delta, homeAura.windForceX * 0.45, 0, puckSlush);
+    const { bounce, goal } = this.puck.update(delta, homeAura.windForceX * 0.45, 0, puckSlush, {
+      shape: this.arenaModifiers.getActiveShape(),
+      kickers: this.arenaModifiers.getKickers(),
+      obstacles: this.arenaModifiers.getObstacles(),
+      onKickerLaunch: (kickerId, kind) => {
+        this.arenaModifiers.triggerKickerLaunch(kickerId, this.hazards);
+        this.sound.playKickerLaunch(kind, 0.72);
+      },
+      onObstacleHit: (obsId, kind, cx, cz, impact) => {
+        this.arenaModifiers.triggerObstacleHit(obsId, cx, cz, impact / 18, this.hazards);
+        if (impact > 2.2) {
+          this.sound.playBumperHit(kind, Math.min(1, impact / 18));
+        }
+      },
+    });
 
     // Enchanted puck live flight sparkles (Comet, Cracker, Ricochet Muck, Aurora Curve)
     if (!this.puck.owner) {
@@ -1535,6 +1633,7 @@ export class GameController {
     }
 
     // 9. Update Hazards (Gifts, Reindeer Stampede, Sleigh, Patches)
+    this.arenaModifiers.update(delta, this.hazards, false);
     this.hazards.update(
       delta,
       elapsed,
@@ -1545,8 +1644,8 @@ export class GameController {
           skater.stamina = 1.0;
           skater.knockdownImmuneTimer = Math.max(skater.knockdownImmuneTimer, 3.0);
           this.sound.playSkillCast(680);
-        } else {
-          // Jack-in-the-Box surprise!
+        } else if (!skater.isAirborne) {
+          // Jack-in-the-Box surprise! (airborne players jump cleanly over it)
           if (skater.applyKnockdown((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, 1.35)) {
             if (this.puck.owner?.id === skater.id) {
               this.puck.releaseWithImpulse((Math.random() - 0.5) * 6, 2.2, (Math.random() - 0.5) * 6, skater.side, skater.id, 0.35);
@@ -1556,6 +1655,7 @@ export class GameController {
         }
       },
       (skater) => {
+        if (skater.isAirborne) return false;
         if (skater.applyKnockdown(0, (Math.random() > 0.5 ? 1 : -1) * 9.5, 1.4)) {
           if (this.puck.owner?.id === skater.id) {
             this.puck.releaseWithImpulse((Math.random() - 0.5) * 6, 2.5, (Math.random() - 0.5) * 6, skater.side, skater.id, 0.35);
@@ -1991,7 +2091,14 @@ export class GameController {
 
     // Ensure release position starts cleanly inside the rink & outside goal cages so passes never bounce back off a board/post on frame 0!
     this.tmpVec.set(0, 0, 0);
-    resolveRinkBounds(this.puck.pos, this.tmpVec, MATCH_CONFIG.puckRadius + 0.14, 0, false);
+    resolveRinkBounds(
+      this.puck.pos,
+      this.tmpVec,
+      MATCH_CONFIG.puckRadius + 0.14,
+      0,
+      false,
+      this.arenaModifiers.getActiveShape() ?? undefined
+    );
     resolveSkaterGoalCageCollision(this.puck.pos, this.tmpVec, MATCH_CONFIG.puckRadius + 0.12);
 
     let dist = 10;
@@ -2289,7 +2396,14 @@ export class GameController {
         for (let i = 0; i < steps; i++) {
           skater.pos.x += fx * stepDist;
           skater.pos.z += fz * stepDist;
-          resolveRinkBounds(skater.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius, 0, false);
+          resolveRinkBounds(
+            skater.pos,
+            this.tmpVec2,
+            MATCH_CONFIG.skaterRadius,
+            0,
+            false,
+            this.arenaModifiers.getActiveShape() ?? undefined
+          );
           resolveSkaterGoalCageCollision(skater.pos, this.tmpVec2, MATCH_CONFIG.skaterRadius);
         }
         // Lightweight local separation so blinking skater never lands inside another skater/goalie without mid-loop global solve
@@ -2319,7 +2433,14 @@ export class GameController {
             skater.pos.z = g.pos.z + nz * minSep;
           }
         }
-        resolveRinkBounds(skater.pos, this.tmpVec2, blinkR, 0, false);
+        resolveRinkBounds(
+          skater.pos,
+          this.tmpVec2,
+          blinkR,
+          0,
+          false,
+          this.arenaModifiers.getActiveShape() ?? undefined
+        );
         resolveSkaterGoalCageCollision(skater.pos, this.tmpVec2, blinkR);
         skater.knockdownImmuneTimer = Math.max(skater.knockdownImmuneTimer, 0.5);
         skater.unTrippableTimer = Math.max(skater.unTrippableTimer, 0.5);
@@ -2654,7 +2775,14 @@ export class GameController {
             }
           }
 
-          resolveRinkBounds(s.pos, s.vel, rS, 0.25, false);
+          resolveRinkBounds(
+            s.pos,
+            s.vel,
+            rS,
+            0.25,
+            false,
+            this.arenaModifiers.getActiveShape() ?? undefined
+          );
           resolveSkaterGoalCageCollision(s.pos, s.vel, rS);
         }
 
@@ -2684,7 +2812,14 @@ export class GameController {
               s.vel.x -= 1.3 * vn * nx;
               s.vel.z -= 1.3 * vn * nz;
             }
-            resolveRinkBounds(s.pos, s.vel, rS, 0.25, false);
+            resolveRinkBounds(
+              s.pos,
+              s.vel,
+              rS,
+              0.25,
+              false,
+              this.arenaModifiers.getActiveShape() ?? undefined
+            );
             resolveSkaterGoalCageCollision(s.pos, s.vel, rS);
           }
         }
@@ -2783,10 +2918,24 @@ export class GameController {
               }
             }
 
-            // Keep separated skaters strictly inside rounded rink boards & outside goal cages
-            resolveRinkBounds(a.pos, a.vel, rA, 0.25, false);
+            // Keep separated skaters strictly inside rounded/morphed rink boards & outside goal cages
+            resolveRinkBounds(
+              a.pos,
+              a.vel,
+              rA,
+              0.25,
+              false,
+              this.arenaModifiers.getActiveShape() ?? undefined
+            );
             resolveSkaterGoalCageCollision(a.pos, a.vel, rA);
-            resolveRinkBounds(b.pos, b.vel, rB, 0.25, false);
+            resolveRinkBounds(
+              b.pos,
+              b.vel,
+              rB,
+              0.25,
+              false,
+              this.arenaModifiers.getActiveShape() ?? undefined
+            );
             resolveSkaterGoalCageCollision(b.pos, b.vel, rB);
           }
         }
@@ -2908,6 +3057,8 @@ export class GameController {
   private evaluateStickAction(poker: Skater, target: Skater, dist: number): void {
     if (!poker.canAct || (poker.pokeTimer <= 0 && poker.sweepTripTimer <= 0)) return;
     if (target.knockdownTimer > 0) return;
+    // Airborne players (kicker jumps / Owl-Swoop) are immune to ground pokes & sweep trips
+    if (target.isAirborne) return;
 
     // Must be generally facing target
     const fx = Math.sin(poker.yaw);

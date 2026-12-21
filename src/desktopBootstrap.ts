@@ -70,6 +70,7 @@ export async function bootstrapDesktop(): Promise<void> {
 
   // Korvatunturi Clash Fantasy Hockey Game Controller
   const game = new GameController(rink, cameraRig, crowd, canvas, engine.camera);
+  game.onRinkGeometryChanged = () => engine.markShadowsDirty();
 
   // Serverless WebRTC 2P Phone Controller bridge (Trystero — supports Home P1 & Away P2!)
   const phoneBridge = new PhoneHostBridge((side, remoteState) => {

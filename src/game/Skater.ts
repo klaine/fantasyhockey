@@ -1,9 +1,30 @@
 import * as THREE from 'three';
 import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
+import type { MatchRinkShape, WorldKicker, WorldObstacle } from '../config/modifiers';
 import type { CharacterSpec, TeamSpec } from '../config/teams';
 import { buildCharacterRig, type ArticulatedRig, type RigAnimState } from '../visuals/CharacterBuilder';
-import { resolveRinkBounds, resolveSkaterGoalCageCollision, type StickObstacle } from './Physics';
+import {
+  resolveModifierObstacles,
+  resolveRinkBounds,
+  resolveSkaterGoalCageCollision,
+  sampleKickerContact,
+  type StickObstacle,
+} from './Physics';
 import type { PuckOwnerRef } from './Puck';
+
+export interface SkaterArenaContext {
+  shape?: MatchRinkShape | null;
+  kickers?: readonly WorldKicker[];
+  obstacles?: readonly WorldObstacle[];
+  onKickerLaunch?: (kickerId: string, kind: WorldKicker['kind']) => void;
+  onObstacleHit?: (
+    obstacleId: string,
+    kind: WorldObstacle['kind'],
+    contactX: number,
+    contactZ: number,
+    impactSpeed: number
+  ) => void;
+}
 
 export type TrickType = 'none' | 'toedrag_left' | 'toedrag_right' | 'spin' | 'airflip';
 export type TrickShotType = 'none' | 'spinorama' | 'between_legs' | 'michigan' | 'toedrag_flip';
@@ -328,6 +349,10 @@ export class Skater implements PuckOwnerRef {
   public slipSpinImmunity = 0;
   private slipSpinDir = 1;
   public owlLeapTimer = 0;
+  public airHeight = 0;
+  public airVelY = 0;
+  public kickerCooldown = 0;
+  private readonly tmpObstPos = new THREE.Vector3();
   public shockCheckTimer = 0;
   public frostTrailAccum = 0;
   public vfxTrailAccum = 0;
@@ -433,6 +458,11 @@ export class Skater implements PuckOwnerRef {
     return this.skillActiveTimer > 0 && this.spec.skill.id === 'stag_rush';
   }
 
+  /** True when launched off a jump kicker or executing Owl-Swoop (immune to ground hazards & pokes, NOT offside). */
+  public get isAirborne(): boolean {
+    return this.airHeight > 0.25 || this.owlLeapTimer > 0;
+  }
+
   public resetAt(x: number, z: number, facingYaw: number): void {
     this.pos.set(x, RINK_DIMENSIONS.iceY, z);
     this.vel.set(0, 0, 0);
@@ -452,6 +482,9 @@ export class Skater implements PuckOwnerRef {
     this.slipSpinImmunity = 0;
     this.slowDebuffTimer = 0;
     this.owlLeapTimer = 0;
+    this.airHeight = 0;
+    this.airVelY = 0;
+    this.kickerCooldown = 0;
     this.shockCheckTimer = 0;
     this.shockCheckReady = false;
     this.boulderRollAngle = 0;
@@ -567,6 +600,9 @@ export class Skater implements PuckOwnerRef {
     this.defendersAheadIds.clear();
     this.slipSpinTimer = 0;
     this.owlLeapTimer = 0;
+    this.airHeight = 0;
+    this.airVelY = 0;
+    this.kickerCooldown = 0;
     return true;
   }
 
@@ -585,6 +621,9 @@ export class Skater implements PuckOwnerRef {
     this.defendersAheadIds.clear();
     this.slipSpinTimer = 0;
     this.owlLeapTimer = 0;
+    this.airHeight = 0;
+    this.airVelY = 0;
+    this.kickerCooldown = 0;
     return true;
   }
 
@@ -680,11 +719,13 @@ export class Skater implements PuckOwnerRef {
     surface: IceModifierSample,
     teamSpeedBonus = 1.0,
     stickObstacles?: readonly StickObstacle[],
-    backSkateFaceTarget?: { x: number; z: number } | null
-  ): { hardBrake: boolean; hitBoardHard: boolean; slipSpun: boolean } {
+    backSkateFaceTarget?: { x: number; z: number } | null,
+    arena?: SkaterArenaContext
+  ): { hardBrake: boolean; hitBoardHard: boolean; slipSpun: boolean; landed?: boolean } {
     let hardBrake = false;
     let hitBoardHard = false;
     let slipSpun = false;
+    let landed = false;
 
     // Tick timers
     if (this.skillCooldown > 0) this.skillCooldown = Math.max(0, this.skillCooldown - delta);
@@ -707,6 +748,7 @@ export class Skater implements PuckOwnerRef {
     if (this.slipSpinTimer > 0) this.slipSpinTimer = Math.max(0, this.slipSpinTimer - delta);
     if (this.slipSpinImmunity > 0) this.slipSpinImmunity = Math.max(0, this.slipSpinImmunity - delta);
     if (this.owlLeapTimer > 0) this.owlLeapTimer = Math.max(0, this.owlLeapTimer - delta);
+    if (this.kickerCooldown > 0) this.kickerCooldown = Math.max(0, this.kickerCooldown - delta);
     if (this.cutSprayCooldown > 0) this.cutSprayCooldown = Math.max(0, this.cutSprayCooldown - delta);
     this.idlePhase += delta * 2.9;
 
@@ -734,7 +776,7 @@ export class Skater implements PuckOwnerRef {
       return { hardBrake: false, hitBoardHard: false, slipSpun: false };
     }
 
-    const isAirborneOwl = this.owlLeapTimer > 0;
+    const isAirborneOwl = this.isAirborne;
     const isSleighWarp = this.skillActiveTimer > 0 && this.spec.skill.id === 'sleigh_bell_warp';
     const isFrostSurge = this.skillActiveTimer > 0 && this.spec.skill.id === 'frost_trail_surge';
     const isStagRush = this.isStagRushing;
@@ -934,14 +976,57 @@ export class Skater implements PuckOwnerRef {
     this.vel.x += surface.windX * windWeightScale * delta;
     this.vel.z += surface.windZ * windWeightScale * delta;
 
-    // Integrate position
+    // Integrate position (keep pos.y at iceY so 2D offside checks remain exact even while jumping!)
     this.pos.x += this.vel.x * delta;
     this.pos.z += this.vel.z * delta;
     this.pos.y = RINK_DIMENSIONS.iceY;
 
-    // Collide with rounded rink boards & solid goal cages (soft glancing slide instead of rubber bounce!)
+    // Jump kicker ramps & vertical arc physics
+    let floorHeight = 0;
+    if (arena?.kickers && arena.kickers.length > 0 && this.canAct) {
+      const kRes = sampleKickerContact(
+        this.pos,
+        this.vel,
+        MATCH_CONFIG.skaterRadius,
+        arena.kickers,
+        false,
+        this.kickerCooldown <= 0 && this.airHeight < 0.25
+      );
+      if (kRes.onRamp && this.airHeight <= (kRes.rampY - RINK_DIMENSIONS.iceY) + 0.35) {
+        floorHeight = Math.max(0, kRes.rampY - RINK_DIMENSIONS.iceY);
+      }
+      if (kRes.triggerLaunch && kRes.kickerId && kRes.kickerKind) {
+        this.airVelY = Math.max(this.airVelY, kRes.launchVy);
+        this.airHeight = Math.max(this.airHeight, floorHeight + 0.06);
+        this.vel.x += kRes.boostX;
+        this.vel.z += kRes.boostZ;
+        this.kickerCooldown = kRes.kickerKind === 'spring_pad' ? 0.9 : 0.65;
+        arena.onKickerLaunch?.(kRes.kickerId, kRes.kickerKind);
+      }
+    }
+    if (this.airHeight > floorHeight || this.airVelY > 0) {
+      this.airVelY -= 17.5 * delta;
+      this.airHeight += this.airVelY * delta;
+      if (this.airHeight <= floorHeight) {
+        if (this.airVelY < -3.2) landed = true;
+        this.airHeight = floorHeight;
+        this.airVelY = 0;
+      }
+    } else {
+      this.airHeight = floorHeight;
+      this.airVelY = 0;
+    }
+
+    // Collide with rounded / morphed rink boards & solid goal cages (soft glancing slide instead of rubber bounce!)
     const boardRestitution = isBoulderRoll ? 0.82 : 0.12;
-    const bRes = resolveRinkBounds(this.pos, this.vel, MATCH_CONFIG.skaterRadius, boardRestitution, false);
+    const bRes = resolveRinkBounds(
+      this.pos,
+      this.vel,
+      MATCH_CONFIG.skaterRadius,
+      boardRestitution,
+      false,
+      arena?.shape ?? undefined
+    );
     if (bRes.hitBoard) {
       if (isBoulderRoll && Math.hypot(this.vel.x, this.vel.z) > 1.5) {
         // Rolling boulder cleanly ricochets off the boards along its new velocity!
@@ -952,6 +1037,31 @@ export class Skater implements PuckOwnerRef {
         this.boardBraceTilt = -Math.min(0.22, bRes.impactSpeed * 0.022);
       } else if (bRes.impactSpeed > 2.8) {
         this.boardBraceTilt = -0.09;
+      }
+    }
+    // Collide with solid / bouncy arena modifier obstacles (high airborne jumps clear right over them!)
+    if (arena?.obstacles && arena.obstacles.length > 0) {
+      this.tmpObstPos.set(this.pos.x, RINK_DIMENSIONS.iceY + this.airHeight, this.pos.z);
+      const oRes = resolveModifierObstacles(
+        this.tmpObstPos,
+        this.vel,
+        MATCH_CONFIG.skaterRadius,
+        arena.obstacles,
+        false
+      );
+      if (oRes.hit && oRes.obstacleId && oRes.kind) {
+        this.pos.x = this.tmpObstPos.x;
+        this.pos.z = this.tmpObstPos.z;
+        if (oRes.impactSpeed > 4.2) {
+          this.boardBraceTilt = -Math.min(0.2, oRes.impactSpeed * 0.02);
+        }
+        arena.onObstacleHit?.(
+          oRes.obstacleId,
+          oRes.kind,
+          oRes.contactX,
+          oRes.contactZ,
+          oRes.impactSpeed
+        );
       }
     }
     resolveSkaterGoalCageCollision(this.pos, this.vel, MATCH_CONFIG.skaterRadius);
@@ -1007,7 +1117,7 @@ export class Skater implements PuckOwnerRef {
     // Sync world transform BEFORE stick collision solver so root.matrixWorld reflects this frame's exact pos/yaw!
     this.syncTransform();
     this.animateRig(delta, speed, hasPuck, stickObstacles);
-    return { hardBrake, hitBoardHard, slipSpun };
+    return { hardBrake, hitBoardHard, slipSpun, landed };
   }
 
   private animateRig(
@@ -1202,11 +1312,14 @@ export class Skater implements PuckOwnerRef {
       r.modelRoot.rotation.z = this.leanRoll;
     }
 
-    // Owl-Swoop graceful airborne leap arc vs trick-shot hop vs grounded skating + fatigue/breathing stance
-    if (this.owlLeapTimer > 0) {
-      const t = 1 - this.owlLeapTimer / 0.72;
-      const leapH = Math.sin(THREE.MathUtils.clamp(t, 0, 1) * Math.PI) * 0.88;
-      r.modelRoot.position.y = leapH;
+    // Owl-Swoop graceful airborne leap arc / kicker jump height vs trick-shot hop vs grounded skating
+    const owlArcH =
+      this.owlLeapTimer > 0
+        ? Math.sin(THREE.MathUtils.clamp(1 - this.owlLeapTimer / 0.72, 0, 1) * Math.PI) * 0.88
+        : 0;
+    const bestAirH = Math.max(owlArcH, this.airHeight);
+    if (bestAirH > 0.005) {
+      r.modelRoot.position.y = bestAirH;
     } else if (trickShotLiftY > 0.001) {
       r.modelRoot.position.y = trickShotLiftY;
     } else {

@@ -1,4 +1,10 @@
 import QRCode from 'qrcode';
+import {
+  CLASSIC_ICE_MODIFIER,
+  TEAM_MODIFIERS,
+  getArenaModifierSpec,
+  type ArenaModifierId,
+} from '../config/modifiers';
 import { TEAMS, TEAM_ORDER, type TeamId } from '../config/teams';
 import type { HostBridgeStatus, PhoneHostBridge } from '../controller/PhoneHostBridge';
 import { buildControllerUrl } from '../controller/protocol';
@@ -17,6 +23,9 @@ export class MatchHUD {
   // Menu state
   private selectedHome: TeamId = 'santa';
   private selectedAway: TeamId = 'trolls';
+  private selectedHomeModifier: ArenaModifierId = 'none';
+  private selectedAwayModifier: ArenaModifierId = 'none';
+  private awayModifierManual = false;
   private selectedDifficulty: DifficultyLevel = 'pro';
   private rulesEnabled = true;
   private offsidesEnabled = true;
@@ -227,6 +236,14 @@ export class MatchHUD {
                 <div class="team-grid" id="home-team-grid"></div>
               </div>
               <div class="team-card-body" id="home-team-summary"></div>
+              <div class="mod-picker" id="home-mod-picker">
+                <div class="mod-picker-head">
+                  <span class="mod-picker-label">ARENA MODIFIER · WEST HALF</span>
+                  <span class="mod-picker-active" id="home-mod-active-name">Classic Ice</span>
+                </div>
+                <div class="mod-chip-row" id="home-mod-grid"></div>
+                <div class="mod-picker-desc" id="home-mod-desc"></div>
+              </div>
               <button type="button" class="team-dossier-btn" data-dossier="home">
                 Roster &amp; Spells <span aria-hidden="true">↗</span>
               </button>
@@ -243,6 +260,14 @@ export class MatchHUD {
                 <div class="team-grid" id="away-team-grid"></div>
               </div>
               <div class="team-card-body" id="away-team-summary"></div>
+              <div class="mod-picker" id="away-mod-picker">
+                <div class="mod-picker-head">
+                  <span class="mod-picker-label">ARENA MODIFIER · EAST HALF</span>
+                  <span class="mod-picker-active" id="away-mod-active-name">Classic Ice</span>
+                </div>
+                <div class="mod-chip-row" id="away-mod-grid"></div>
+                <div class="mod-picker-desc" id="away-mod-desc"></div>
+              </div>
               <button type="button" class="team-dossier-btn" data-dossier="away">
                 Roster &amp; Spells <span aria-hidden="true">↗</span>
               </button>
@@ -819,9 +844,20 @@ export class MatchHUD {
         btn.dataset.team = id;
         btn.innerHTML = `<span class="chip-dot" style="background:${t.primaryColor};border-color:${t.accentColor}"></span><span>${t.shortName}</span>`;
         btn.addEventListener('click', () => {
-          if (side === 'home') this.selectedHome = id;
-          else this.selectedAway = id;
+          if (side === 'home') {
+            this.selectedHome = id;
+            this.selectedHomeModifier = 'none';
+            if (!this.awayModifierManual) this.selectedAwayModifier = 'none';
+          } else {
+            this.selectedAway = id;
+            this.selectedAwayModifier = 'none';
+            this.awayModifierManual = false;
+          }
           this.renderTeamPreview();
+          this.controller.previewArenaModifiers(
+            this.selectedHomeModifier,
+            this.selectedAwayModifier
+          );
         });
         container.appendChild(btn);
       }
@@ -1395,6 +1431,10 @@ export class MatchHUD {
   }
 
   private startConfiguredMatch(): void {
+    const awayMod: ArenaModifierId =
+      this.selectedHomeModifier === 'none' && !this.awayModifierManual
+        ? 'none'
+        : this.selectedAwayModifier;
     this.controller.startMatch({
       homeTeamId: this.selectedHome,
       awayTeamId: this.selectedAway,
@@ -1403,6 +1443,8 @@ export class MatchHUD {
       offsidesEnabled: this.offsidesEnabled,
       icingEnabled: this.icingEnabled,
       periodDurationSec: this.selectedPeriodSec,
+      homeModifierId: this.selectedHomeModifier,
+      awayModifierId: awayMod,
     });
   }
 
@@ -1477,6 +1519,26 @@ export class MatchHUD {
         </div>
         <div class="tp-section">
           <div class="tp-section-title">
+            <span>PHYSICAL ARENA MODIFIERS</span>
+            <span class="tp-roster-count">Choose 1 per match</span>
+          </div>
+          <div class="tp-spells-list">
+            ${TEAM_MODIFIERS[teamId]
+              .map(
+                (m) => `
+              <div class="tp-spell-item" style="--skill-accent:${m.color}">
+                <div class="tp-spell-head">
+                  <span class="tp-tier-badge" style="border-color:${m.color};color:${m.color}">${m.categoryLabel}</span>
+                  <span class="tp-spell-name">${m.icon} ${m.name}</span>
+                </div>
+                <div class="tp-skill-desc">${m.shortDesc}</div>
+              </div>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="tp-section">
+          <div class="tp-section-title">
             <span>ROSTER &amp; SKILLS</span>
             <span class="tp-roster-count">6 Players</span>
           </div>
@@ -1532,6 +1594,55 @@ export class MatchHUD {
 
     syncCol('home-picker-col', 'home-team-grid', 'home-team-summary', this.selectedHome);
     syncCol('away-picker-col', 'away-team-grid', 'away-team-summary', this.selectedAway);
+
+    const renderModPicker = (
+      side: 'home' | 'away',
+      teamId: TeamId,
+      selectedModId: ArenaModifierId
+    ) => {
+      const grid = document.getElementById(`${side}-mod-grid`);
+      const activeEl = document.getElementById(`${side}-mod-active-name`);
+      const descEl = document.getElementById(`${side}-mod-desc`);
+      if (!grid || !activeEl || !descEl) return;
+
+      const options = [CLASSIC_ICE_MODIFIER, ...TEAM_MODIFIERS[teamId]];
+      grid.innerHTML = '';
+      for (const opt of options) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mod-chip';
+        if (opt.id === selectedModId) btn.classList.add('active');
+        btn.style.setProperty('--mod-accent', opt.color);
+        btn.title = `${opt.name}: ${opt.shortDesc}`;
+        btn.innerHTML = `<span class="mod-chip-icon">${opt.icon}</span><span class="mod-chip-cat">${opt.categoryLabel}</span>`;
+        btn.addEventListener('click', () => {
+          if (side === 'home') {
+            this.selectedHomeModifier = opt.id;
+            // Keep AI on Classic Ice if player chooses no modifiers (Classic Ice)
+            if (opt.id === 'none' && !this.awayModifierManual) {
+              this.selectedAwayModifier = 'none';
+            }
+          } else {
+            this.selectedAwayModifier = opt.id;
+            this.awayModifierManual = opt.id !== 'none';
+          }
+          this.renderTeamPreview();
+          this.controller.previewArenaModifiers(
+            this.selectedHomeModifier,
+            this.selectedAwayModifier
+          );
+        });
+        grid.appendChild(btn);
+      }
+
+      const active = getArenaModifierSpec(selectedModId);
+      activeEl.textContent = active.name;
+      activeEl.style.color = active.color;
+      descEl.textContent = active.shortDesc;
+    };
+
+    renderModPicker('home', this.selectedHome, this.selectedHomeModifier);
+    renderModPicker('away', this.selectedAway, this.selectedAwayModifier);
 
     // Center Head-to-Head comparison bars
     const ht = TEAMS[this.selectedHome];

@@ -4656,3 +4656,89 @@ input:focus-visible,
   padding: 2px 4px;
   cursor: pointer;
 }
+
+/* Physical Arena Modifier Picker inside pre-match team cards */
+.mod-picker {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(6, 14, 28, 0.56);
+  border: 1px solid rgba(140, 185, 235, 0.2);
+}
+
+.mod-picker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.mod-picker-label {
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+  color: #8fb0d4;
+}
+
+.mod-picker-active {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mod-chip-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.mod-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 5px 4px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 186, 224, 0.24);
+  background: rgba(14, 26, 48, 0.68);
+  color: #dce9f8;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.mod-chip:hover {
+  border-color: var(--mod-accent, #7cd8ff);
+  transform: translateY(-1px);
+}
+
+.mod-chip.active {
+  border-color: var(--mod-accent, #7cd8ff);
+  background: color-mix(in srgb, var(--mod-accent, #7cd8ff) 22%, rgba(12, 24, 44, 0.92));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--mod-accent, #7cd8ff) 35%, transparent);
+}
+
+.mod-chip-icon {
+  font-size: 0.88rem;
+  line-height: 1.05;
+}
+
+.mod-chip-cat {
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--mod-accent, #a9c4e4);
+}
+
+.mod-picker-desc {
+  margin-top: 5px;
+  font-size: 0.66rem;
+  line-height: 1.28;
+  color: #b5cbe4;
+  min-height: 1.7em;
+}

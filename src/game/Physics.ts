@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { RINK_DIMENSIONS } from '../config/settings';
+import type {
+  MatchRinkShape,
+  RinkHalfShapeSpec,
+  WorldKicker,
+  WorldObstacle,
+} from '../config/modifiers';
 
 export interface RinkBounceResult {
   hitBoard: boolean;
@@ -9,6 +15,28 @@ export interface RinkBounceResult {
   impactSpeed: number;
   normalX: number;
   normalZ: number;
+}
+
+export interface ModifierObstacleHit {
+  hit: boolean;
+  obstacleId: string | null;
+  kind: WorldObstacle['kind'] | null;
+  impactSpeed: number;
+  normalX: number;
+  normalZ: number;
+  contactX: number;
+  contactZ: number;
+}
+
+export interface KickerContactResult {
+  onRamp: boolean;
+  rampY: number;
+  triggerLaunch: boolean;
+  launchVy: number;
+  boostX: number;
+  boostZ: number;
+  kickerId: string | null;
+  kickerKind: WorldKicker['kind'] | null;
 }
 
 export interface GoalCheckResult {
@@ -31,9 +59,142 @@ const GOAL_HALF_W = RINK_DIMENSIONS.goalWidth / 2;  // 0.915
 const GOAL_H = RINK_DIMENSIONS.goalHeight;          // 1.22
 const GOAL_DEPTH = RINK_DIMENSIONS.goalDepth;       // 1.12
 const ICE_Y = RINK_DIMENSIONS.iceY;
+let activeStickBoundShape: MatchRinkShape | undefined;
+
+/** Sets the global rink shape used by stick anti-clipping when no explicit shape argument is passed. */
+export function setStickBoundShape(shape: MatchRinkShape | null | undefined): void {
+  activeStickBoundShape = shape && !shape.isStandard ? shape : undefined;
+}
+
+function smoothstep01(t: number): number {
+  const c = t < 0 ? 0 : t > 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
+}
+
+/** Returns the shape spec governing the half containing `x` (home = x < 0, away = x >= 0). */
+export function getHalfShapeSpec(x: number, shape?: MatchRinkShape): RinkHalfShapeSpec | null {
+  if (!shape || shape.isStandard) return null;
+  return x < 0 ? shape.home : shape.away;
+}
 
 /**
- * Keeps a circle of `radius` inside the rounded rectangle rink (60m x 28m, cornerRadius 8.5m).
+ * Computes inward side-board inset (meters >= 0) at world coordinate `x` for pinch/wave rink shapes.
+ * Guaranteed 0 at x = 0 and near the corners so halves join seamlessly with no steps or snags.
+ */
+export function sampleSideWallInsetAtX(x: number, shape?: MatchRinkShape): number {
+  if (!shape || shape.isStandard) return 0;
+  const spec = x < 0 ? shape.home : shape.away;
+  if (spec.kind === 'standard') return 0;
+
+  const u = Math.abs(x);
+  let inset = 0;
+
+  if (spec.pinchDepth > 0) {
+    // Smooth hourglass pinch peaking around |x| = 8.5m, tapering cleanly to 0 at x=0 and |x|=19m
+    const env =
+      u < 8.5
+        ? smoothstep01(u / 8.5)
+        : 1 - smoothstep01((u - 8.5) / 10.5);
+    inset += spec.pinchDepth * env;
+  }
+
+  if (spec.waveAmp > 0 && spec.waveFreq > 0) {
+    // Smooth cave-alcove undulations along the straight side wall (|x| in [0, 21.0])
+    if (u < 21.0) {
+      const span = 21.0;
+      const env = Math.sin((u / span) * Math.PI);
+      const wave = 0.5 - 0.5 * Math.cos((u / span) * Math.PI * 2 * spec.waveFreq);
+      inset += spec.waveAmp * env * wave;
+    }
+  }
+
+  return Math.max(0, Math.min(4.6, inset));
+}
+
+/** World half-width (positive Z distance from center line to inner side dasher board) at world X. */
+export function sampleRinkHalfWidthAtX(x: number, shape?: MatchRinkShape): number {
+  return HH - sampleSideWallInsetAtX(x, shape);
+}
+
+/**
+ * Generates closed CCW contour points in (x, z) matching the exact analytic rink bounds.
+ * Used by `Rink.ts` so visual boards, glass, garland, and ice match physics identically.
+ */
+export function buildRinkContourPoints(
+  shape?: MatchRinkShape | null,
+  extraExpand = 0
+): THREE.Vector2[] {
+  const hw = HW + extraExpand;
+  const hh = HH + extraExpand;
+  const pts: THREE.Vector2[] = [];
+
+  const getCorner = (signX: -1 | 1) => {
+    const spec = shape ? (signX < 0 ? shape.home : shape.away) : null;
+    if (spec && spec.chamferSize > 0) {
+      return { chamfer: Math.min(hw - 1, hh - 1, spec.chamferSize + extraExpand * 0.414), radius: 0 };
+    }
+    const baseR = spec ? spec.cornerRadius : CR;
+    return { chamfer: 0, radius: Math.min(hw - 0.5, hh - 0.5, baseR + extraExpand) };
+  };
+
+  const east = getCorner(1);
+  const west = getCorner(-1);
+
+  const pushCorner = (
+    signX: -1 | 1,
+    signZ: -1 | 1,
+    startAngle: number,
+    endAngle: number,
+    spec: { chamfer: number; radius: number }
+  ) => {
+    if (spec.chamfer > 0) {
+      const c = spec.chamfer;
+      if (signX > 0 && signZ < 0) {
+        pts.push(new THREE.Vector2(hw - c, -hh), new THREE.Vector2(hw, -hh + c));
+      } else if (signX > 0 && signZ > 0) {
+        pts.push(new THREE.Vector2(hw, hh - c), new THREE.Vector2(hw - c, hh));
+      } else if (signX < 0 && signZ > 0) {
+        pts.push(new THREE.Vector2(-hw + c, hh), new THREE.Vector2(-hw, hh - c));
+      } else {
+        pts.push(new THREE.Vector2(-hw, -hh + c), new THREE.Vector2(-hw + c, -hh));
+      }
+      return;
+    }
+    const r = spec.radius;
+    const cx = signX * (hw - r);
+    const cz = signZ * (hh - r);
+    const segs = 22;
+    for (let i = 0; i <= segs; i++) {
+      const a = startAngle + ((endAngle - startAngle) * i) / segs;
+      pts.push(new THREE.Vector2(cx + Math.cos(a) * r, cz + Math.sin(a) * r));
+    }
+  };
+
+  const sampleSide = (x0: number, x1: number, signZ: -1 | 1) => {
+    const steps = 44;
+    for (let i = 1; i < steps; i++) {
+      const x = x0 + ((x1 - x0) * i) / steps;
+      const inset = shape ? sampleSideWallInsetAtX(x, shape) : 0;
+      pts.push(new THREE.Vector2(x, signZ * (hh - inset)));
+    }
+  };
+
+  const westX = west.chamfer > 0 ? -hw + west.chamfer : -hw + west.radius;
+  const eastX = east.chamfer > 0 ? hw - east.chamfer : hw - east.radius;
+
+  // Walk CCW in (x, z): North edge (-Z) -> East end -> South edge (+Z) -> West end
+  sampleSide(westX, eastX, -1);
+  pushCorner(1, -1, -Math.PI / 2, 0, east);
+  pushCorner(1, 1, 0, Math.PI / 2, east);
+  sampleSide(eastX, westX, 1);
+  pushCorner(-1, 1, Math.PI / 2, Math.PI, west);
+  pushCorner(-1, -1, Math.PI, Math.PI * 1.5, west);
+
+  return pts;
+}
+
+/**
+ * Keeps a circle of `radius` inside the rink (standard 60m×28m rounded rectangle, or morphed half-shapes).
  * Reflects velocity with restitution `restitution` and reports impact speed & surface normal.
  */
 export function resolveRinkBounds(
@@ -41,7 +202,8 @@ export function resolveRinkBounds(
   vel: THREE.Vector3,
   radius: number,
   restitution: number,
-  isPuck = false
+  isPuck = false,
+  shape?: MatchRinkShape
 ): RinkBounceResult {
   const res: RinkBounceResult = {
     hitBoard: false,
@@ -53,79 +215,288 @@ export function resolveRinkBounds(
     normalZ: 0,
   };
 
-  const innerX = HW - CR; // 21.5
-  const innerZ = HH - CR; // 5.5
-  const maxX = HW - radius;
-  const maxZ = HH - radius;
-  const maxR = CR - radius;
+  const halfSpec = getHalfShapeSpec(pos.x, shape);
+  const restScale = halfSpec ? halfSpec.restitutionMult : 1.0;
+  const effRest = Math.min(isPuck ? 1.16 : 0.9, restitution * (isPuck ? restScale : 0.5 + 0.5 * restScale));
+  const tangentBoost = halfSpec ? halfSpec.tangentBoost : 0;
 
-  // Check corner quarter-circles first
-  if (Math.abs(pos.x) > innerX && Math.abs(pos.z) > innerZ) {
-    const cx = Math.sign(pos.x) * innerX;
-    const cz = Math.sign(pos.z) * innerZ;
-    const dx = pos.x - cx;
-    const dz = pos.z - cz;
-    const dist = Math.hypot(dx, dz);
-    if (dist > maxR && dist > 1e-5) {
-      const nx = -dx / dist; // inward normal
-      const nz = -dz / dist;
-      pos.x = cx - nx * maxR;
-      pos.z = cz - nz * maxR;
-      const vn = vel.x * nx + vel.z * nz;
-      if (vn < 0) {
-        res.impactSpeed = -vn;
-        vel.x -= (1 + restitution) * vn * nx;
-        vel.z -= (1 + restitution) * vn * nz;
-        res.hitBoard = true;
-        res.hitGlass = isPuck && pos.y > ICE_Y + RINK_DIMENSIONS.boardHeight;
-        res.normalX = nx;
-        res.normalZ = nz;
+  const applyBounce = (nx: number, nz: number) => {
+    const vn = vel.x * nx + vel.z * nz;
+    if (vn < 0) {
+      res.impactSpeed = Math.max(res.impactSpeed, -vn);
+      vel.x -= (1 + effRest) * vn * nx;
+      vel.z -= (1 + effRest) * vn * nz;
+      if (tangentBoost > 0 && isPuck) {
+        // Subtle tangential rail boost for Toy-Track Oval / Aurora Pinch / Pinball Corners
+        const tx = -nz;
+        const tz = nx;
+        const vt = vel.x * tx + vel.z * tz;
+        vel.x += tx * vt * tangentBoost * 0.25;
+        vel.z += tz * vt * tangentBoost * 0.25;
+      }
+      res.hitBoard = true;
+      res.hitGlass = isPuck && pos.y > ICE_Y + RINK_DIMENSIONS.boardHeight;
+      res.normalX = nx;
+      res.normalZ = nz;
+    }
+  };
+
+  const chamfer = halfSpec && halfSpec.chamferSize > 0 ? halfSpec.chamferSize : 0;
+  const cornerR = halfSpec ? (chamfer > 0 ? 0 : halfSpec.cornerRadius) : CR;
+  const maxX = HW - radius;
+
+  // 1. Check chamfered corners (Nordic Viking Pinball Corners)
+  if (chamfer > 0) {
+    const sx = pos.x < 0 ? -1 : 1;
+    const sz = pos.z < 0 ? -1 : 1;
+    const ax = sx * (HW - chamfer);
+    const az = sz * HH;
+    // Outward diagonal normal pointing into corner void is (sx, sz)/sqrt(2), inward is (-sx, -sz)/sqrt(2)
+    const invS2 = 0.70710678;
+    const distPast = (pos.x - ax) * (sx * invS2) + (pos.z - az) * (sz * invS2);
+    if (distPast > -radius) {
+      // Only apply inside the corner region
+      if (Math.abs(pos.x) > HW - chamfer - radius && Math.abs(pos.z) > HH - chamfer - radius) {
+        const push = distPast + radius;
+        const nx = -sx * invS2;
+        const nz = -sz * invS2;
+        pos.x += nx * push;
+        pos.z += nz * push;
+        applyBounce(nx, nz);
       }
     }
   } else {
-    // Straight side and end boards
-    if (pos.x > maxX) {
-      pos.x = maxX;
-      if (vel.x > 0) {
-        res.impactSpeed = Math.max(res.impactSpeed, vel.x);
-        vel.x = -vel.x * restitution;
-        res.hitBoard = true;
-        res.hitGlass = isPuck && pos.y > ICE_Y + RINK_DIMENSIONS.boardHeight;
-        res.normalX = -1;
-      }
-    } else if (pos.x < -maxX) {
-      pos.x = -maxX;
-      if (vel.x < 0) {
-        res.impactSpeed = Math.max(res.impactSpeed, -vel.x);
-        vel.x = -vel.x * restitution;
-        res.hitBoard = true;
-        res.hitGlass = isPuck && pos.y > ICE_Y + RINK_DIMENSIONS.boardHeight;
-        res.normalX = 1;
-      }
-    }
-
-    if (pos.z > maxZ) {
-      pos.z = maxZ;
-      if (vel.z > 0) {
-        res.impactSpeed = Math.max(res.impactSpeed, vel.z);
-        vel.z = -vel.z * restitution;
-        res.hitBoard = true;
-        res.hitGlass = isPuck && pos.y > ICE_Y + RINK_DIMENSIONS.boardHeight;
-        res.normalZ = -1;
-      }
-    } else if (pos.z < -maxZ) {
-      pos.z = -maxZ;
-      if (vel.z < 0) {
-        res.impactSpeed = Math.max(res.impactSpeed, -vel.z);
-        vel.z = -vel.z * restitution;
-        res.hitBoard = true;
-        res.hitGlass = isPuck && pos.y > ICE_Y + RINK_DIMENSIONS.boardHeight;
-        res.normalZ = 1;
+    // 2. Rounded quarter-circle corners (standard 8.5m, Toy-Track Oval 13m, Cave 7.8m)
+    const innerX = HW - cornerR;
+    const innerZ = HH - cornerR;
+    const maxR = Math.max(0.2, cornerR - radius);
+    if (Math.abs(pos.x) > innerX && Math.abs(pos.z) > innerZ) {
+      const cx = Math.sign(pos.x) * innerX;
+      const cz = Math.sign(pos.z) * innerZ;
+      const dx = pos.x - cx;
+      const dz = pos.z - cz;
+      const dist = Math.hypot(dx, dz);
+      if (dist > maxR && dist > 1e-5) {
+        const nx = -dx / dist;
+        const nz = -dz / dist;
+        pos.x = cx - nx * maxR;
+        pos.z = cz - nz * maxR;
+        applyBounce(nx, nz);
       }
     }
   }
 
+  // 3. Straight end boards (±X)
+  if (pos.x > maxX) {
+    pos.x = maxX;
+    applyBounce(-1, 0);
+  } else if (pos.x < -maxX) {
+    pos.x = -maxX;
+    applyBounce(1, 0);
+  }
+
+  // 4. Side boards (±Z), accounting for smooth pinch/cave wall insets
+  const useCurvedSide = shape && !shape.isStandard;
+  const maxZAtX = (useCurvedSide ? sampleRinkHalfWidthAtX(pos.x, shape) : HH) - radius;
+  if (Math.abs(pos.z) > maxZAtX) {
+    const sz = pos.z >= 0 ? 1 : -1;
+    let nx = 0;
+    let nz = -sz;
+    if (useCurvedSide) {
+      const h = 0.1;
+      const slope =
+        (sampleRinkHalfWidthAtX(pos.x + h, shape) - sampleRinkHalfWidthAtX(pos.x - h, shape)) /
+        (2 * h);
+      // Wall is z = sz * halfW(x), so inward normal is proportional to (sz * slope, -sz)
+      const tx = sz * slope;
+      const tz = -sz;
+      const invLen = 1 / Math.hypot(tx, tz);
+      nx = tx * invLen;
+      nz = tz * invLen;
+    }
+    const pen = Math.abs(pos.z) - maxZAtX;
+    pos.x += nx * pen;
+    pos.z += nz * pen;
+    // Clamp Z cleanly just in case normal tilted X significantly
+    const newMaxZ = (useCurvedSide ? sampleRinkHalfWidthAtX(pos.x, shape) : HH) - radius;
+    if (Math.abs(pos.z) > newMaxZ) {
+      pos.z = sz * newMaxZ;
+    }
+    applyBounce(nx, nz);
+  }
+
   return res;
+}
+
+/**
+ * Resolves solid/bouncy circular arena modifier obstacles against a skater or puck.
+ */
+export function resolveModifierObstacles(
+  pos: THREE.Vector3,
+  vel: THREE.Vector3,
+  radius: number,
+  obstacles: readonly WorldObstacle[],
+  isPuck = false
+): ModifierObstacleHit {
+  const hit: ModifierObstacleHit = {
+    hit: false,
+    obstacleId: null,
+    kind: null,
+    impactSpeed: 0,
+    normalX: 0,
+    normalZ: 0,
+    contactX: 0,
+    contactZ: 0,
+  };
+  if (obstacles.length === 0) return hit;
+
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    // Allow high airborne lobs/jumps to clear over the top of the obstacle!
+    if (pos.y > ICE_Y + obs.height + radius * 0.65) continue;
+
+    const dx = pos.x - obs.x;
+    const dz = pos.z - obs.z;
+    const minSep = obs.radius + radius;
+    const distSq = dx * dx + dz * dz;
+    if (distSq >= minSep * minSep) continue;
+
+    const dist = Math.sqrt(distSq);
+    const nx = dist > 1e-4 ? dx / dist : 1;
+    const nz = dist > 1e-4 ? dz / dist : 0;
+    pos.x = obs.x + nx * minSep;
+    pos.z = obs.z + nz * minSep;
+
+    const vn = vel.x * nx + vel.z * nz;
+    if (vn < 0) {
+      const impact = -vn;
+      const rest = isPuck ? obs.puckRestitution : obs.skaterRestitution;
+      vel.x -= (1 + rest) * vn * nx;
+      vel.z -= (1 + rest) * vn * nz;
+
+      // Extra arcade pinball kick on sleigh-bell bumpers & aurora prisms for lively feel
+      if (isPuck && (obs.kind === 'bell' || obs.kind === 'prism') && impact > 2.2) {
+        const kick = obs.kind === 'bell' ? 3.2 : 2.2;
+        vel.x += nx * kick;
+        vel.z += nz * kick;
+      }
+
+      // Slight erratic deflection angle on Troll Moss-Rock boulders
+      if (isPuck && obs.randomDeflect > 0 && impact > 1.5) {
+        const ang = (Math.random() - 0.5) * 2 * obs.randomDeflect;
+        const cs = Math.cos(ang);
+        const sn = Math.sin(ang);
+        const vx = vel.x;
+        const vz = vel.z;
+        vel.x = vx * cs - vz * sn;
+        vel.z = vx * sn + vz * cs;
+      }
+
+      if (impact > hit.impactSpeed) {
+        hit.hit = true;
+        hit.obstacleId = obs.id;
+        hit.kind = obs.kind;
+        hit.impactSpeed = impact;
+        hit.normalX = nx;
+        hit.normalZ = nz;
+        hit.contactX = obs.x + nx * obs.radius;
+        hit.contactZ = obs.z + nz * obs.radius;
+      }
+    } else if (!hit.hit) {
+      hit.hit = true;
+      hit.obstacleId = obs.id;
+      hit.kind = obs.kind;
+      hit.normalX = nx;
+      hit.normalZ = nz;
+      hit.contactX = obs.x + nx * obs.radius;
+      hit.contactZ = obs.z + nz * obs.radius;
+    }
+  }
+
+  return hit;
+}
+
+/**
+ * Evaluates whether a skater or puck is crossing a jump kicker / ramp / spring pad.
+ * Returns ramp elevation and launch impulse when conditions are met.
+ */
+export function sampleKickerContact(
+  pos: THREE.Vector3,
+  vel: THREE.Vector3,
+  radius: number,
+  kickers: readonly WorldKicker[],
+  isPuck: boolean,
+  canTriggerLaunch: boolean
+): KickerContactResult {
+  const out: KickerContactResult = {
+    onRamp: false,
+    rampY: ICE_Y,
+    triggerLaunch: false,
+    launchVy: 0,
+    boostX: 0,
+    boostZ: 0,
+    kickerId: null,
+    kickerKind: null,
+  };
+  if (kickers.length === 0) return out;
+
+  for (let i = 0; i < kickers.length; i++) {
+    const k = kickers[i];
+    const relX = pos.x - k.x;
+    const relZ = pos.z - k.z;
+    // Transform into kicker local space: localF along facing dir, localS sideways
+    const localF = relX * k.dirX + relZ * k.dirZ;
+    const localS = -relX * k.dirZ + relZ * k.dirX;
+    const halfL = k.length * 0.5 + radius * 0.45;
+    const halfW = k.width * 0.5 + radius * 0.45;
+    if (Math.abs(localF) > halfL || Math.abs(localS) > halfW) continue;
+
+    // Progress along ramp from entry (-halfL) to lip (+halfL)
+    const prog = THREE.MathUtils.clamp((localF + k.length * 0.5) / k.length, 0, 1);
+    const isFlatPad = k.kind === 'spring_pad';
+    const rampHeight = isFlatPad ? k.height : prog * k.height;
+    const rampY = ICE_Y + rampHeight;
+
+    out.onRamp = true;
+    out.rampY = Math.max(out.rampY, rampY);
+    out.kickerId = k.id;
+    out.kickerKind = k.kind;
+
+    if (!canTriggerLaunch) continue;
+
+    const hSpeed = Math.hypot(vel.x, vel.z);
+    const forwardSpeed = vel.x * k.dirX + vel.z * k.dirZ;
+    const minSpeed = isFlatPad ? 1.2 : isPuck ? 3.2 : 2.6;
+    const eruptionBoost = k.eruptionActive ? 1.48 : 1.0;
+
+    // Erupting geyser launches even stationary/slow players passing over it!
+    if (k.eruptionActive && k.kind === 'geyser') {
+      out.triggerLaunch = true;
+      out.launchVy = (isPuck ? k.puckLaunchVy : k.skaterLaunchVy) * eruptionBoost;
+      out.boostX = k.dirX * k.forwardBoost * 0.7;
+      out.boostZ = k.dirZ * k.forwardBoost * 0.7;
+      return out;
+    }
+
+    if (isFlatPad) {
+      if (hSpeed >= minSpeed || isPuck) {
+        out.triggerLaunch = true;
+        out.launchVy = isPuck ? k.puckLaunchVy : k.skaterLaunchVy;
+        out.boostX = k.dirX * k.forwardBoost;
+        out.boostZ = k.dirZ * k.forwardBoost;
+        return out;
+      }
+    } else if (prog >= 0.45 && (forwardSpeed >= minSpeed || (k.kind === 'aurora_ridge' && hSpeed >= minSpeed))) {
+      const speedScale = THREE.MathUtils.clamp(hSpeed / 12.0, 0.72, 1.32);
+      out.triggerLaunch = true;
+      out.launchVy = (isPuck ? k.puckLaunchVy : k.skaterLaunchVy) * speedScale * eruptionBoost;
+      out.boostX = k.dirX * k.forwardBoost;
+      out.boostZ = k.dirZ * k.forwardBoost;
+      return out;
+    }
+  }
+
+  return out;
 }
 
 /**
@@ -412,11 +783,15 @@ export function constrainStickTipWorld(
   iceFloorY: number,
   ownerId?: string,
   obstacles?: readonly StickObstacle[],
-  excludeId2?: string
+  excludeId2?: string,
+  shape?: MatchRinkShape
 ): void {
+  const effShape = shape ?? activeStickBoundShape;
+  const halfWAtHand =
+    effShape && !effShape.isStandard ? sampleRinkHalfWidthAtX(handPos.x, effShape) : RINK_DIMENSIONS.width / 2;
   const handInsideRink =
     Math.abs(handPos.x) <= RINK_DIMENSIONS.length / 2 - 0.05 &&
-    Math.abs(handPos.z) <= RINK_DIMENSIONS.width / 2 - 0.05;
+    Math.abs(handPos.z) <= halfWAtHand - 0.05;
   const handInSouthPenaltyBox = !handInsideRink && handPos.z > RINK_DIMENSIONS.width / 2;
   let blockedHoriz = false;
 
@@ -433,7 +808,7 @@ export function constrainStickTipWorld(
     if (handInsideRink) {
       const bx0 = tipPos.x;
       const bz0 = tipPos.z;
-      resolveRinkBounds(tipPos, tmpStickVel, 0.1, 0, false);
+      resolveRinkBounds(tipPos, tmpStickVel, 0.1, 0, false, effShape);
       if ((tipPos.x - bx0) * (tipPos.x - bx0) + (tipPos.z - bz0) * (tipPos.z - bz0) > 1e-6) {
         blockedHoriz = true;
       }
@@ -495,7 +870,7 @@ export function constrainStickTipWorld(
     if (handInsideRink) {
       const bx0 = tipPos.x;
       const bz0 = tipPos.z;
-      resolveRinkBounds(tipPos, tmpStickVel, 0.1, 0, false);
+      resolveRinkBounds(tipPos, tmpStickVel, 0.1, 0, false, effShape);
       if ((tipPos.x - bx0) * (tipPos.x - bx0) + (tipPos.z - bz0) * (tipPos.z - bz0) > 1e-6) {
         blockedHoriz = true;
       }

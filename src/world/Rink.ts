@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RINK_DIMENSIONS } from '../config/settings';
+import type { MatchRinkShape } from '../config/modifiers';
 import type { AssetFactory } from '../core/AssetFactory';
+import { buildRinkContourPoints } from '../game/Physics';
 
 function createRoundedRectShape(length: number, width: number, radius: number): THREE.Shape {
   const hw = length / 2;
@@ -116,6 +118,7 @@ export interface RinkHandle {
   updateScoreboard: (state: ScoreboardState) => void;
   triggerGoalLight: (netSide: 'west' | 'east', duration?: number) => void;
   setPropsVisible: (visible: boolean) => void;
+  applyRinkShape: (shape: MatchRinkShape | null) => void;
   update: (delta: number) => void;
 }
 
@@ -467,18 +470,10 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
   const hw = length / 2;
   const hh = width / 2;
 
-  // 1. Base Ice Layer with Exact Regulation Markings
-  const iceShape = createRoundedRectShape(length, width, cornerRadius);
-  const baseIceGeo = new THREE.ShapeGeometry(iceShape, 28);
-  baseIceGeo.rotateX(-Math.PI / 2);
-
-  const posAttr = baseIceGeo.attributes.position;
-  const uvAttr = baseIceGeo.attributes.uv;
-  for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i);
-    const z = posAttr.getZ(i);
-    uvAttr.setXY(i, (x + hw) / length, 1 - (z + hh) / width);
-  }
+  // 1–5. Dynamic Rink Surface, Dasher Boards, Garland & End Glass (rebuilt cleanly when shape modifiers change)
+  const boardThickness = 0.26;
+  const surfaceGroup = new THREE.Group();
+  group.add(surfaceGroup);
 
   const baseIceMat = new THREE.MeshStandardMaterial({
     map: assets.textures.rinkLinesColor,
@@ -486,13 +481,6 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     metalness: 0.02,
     envMapIntensity: 0.42,
   });
-  const baseIceMesh = new THREE.Mesh(baseIceGeo, baseIceMat);
-  baseIceMesh.position.y = iceY - 0.04;
-  baseIceMesh.receiveShadow = true;
-  group.add(baseIceMesh);
-
-  // 2. Frosted Skate-Scratched Clearcoat Surface Ice Layer (balanced sheen without blinding glare)
-  const topIceGeo = baseIceGeo.clone();
   const topIceMat = new THREE.MeshPhysicalMaterial({
     color: '#d8f0ff',
     roughness: 0.9,
@@ -508,22 +496,6 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     opacity: 0.22,
     depthWrite: false,
   });
-  const topIceMesh = new THREE.Mesh(topIceGeo, topIceMat);
-  topIceMesh.position.y = iceY;
-  topIceMesh.receiveShadow = true;
-  group.add(topIceMesh);
-
-  // 3. Continuous Rounded Dasher Boards (regulation 1.07m height, 8.5m corner radius)
-  const boardThickness = 0.26;
-  const innerPoints = iceShape.getSpacedPoints(140);
-  const outerShape = createRoundedRectShape(
-    length + boardThickness * 2,
-    width + boardThickness * 2,
-    cornerRadius + boardThickness
-  );
-  const outerPoints = outerShape.getSpacedPoints(140);
-
-  const innerWallGeo = buildExtrudedWallAlongPoints(innerPoints, 0.02, boardHeight, true, true);
   const innerBoardMat = new THREE.MeshStandardMaterial({
     map: assets.textures.boardWoodColor,
     normalMap: assets.textures.boardWoodNormal,
@@ -531,12 +503,6 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     roughness: 0.42,
     metalness: 0.06,
   });
-  const innerWallMesh = new THREE.Mesh(innerWallGeo, innerBoardMat);
-  innerWallMesh.castShadow = true;
-  innerWallMesh.receiveShadow = true;
-  group.add(innerWallMesh);
-
-  const outerWallGeo = buildExtrudedWallAlongPoints(outerPoints, 0.0, boardHeight, true, false);
   const outerBoardMat = new THREE.MeshStandardMaterial({
     map: assets.textures.timberColor,
     normalMap: assets.textures.timberNormal,
@@ -545,64 +511,19 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     color: '#885d3c',
     roughness: 0.85,
   });
-  const outerWallMesh = new THREE.Mesh(outerWallGeo, outerBoardMat);
-  outerWallMesh.castShadow = true;
-  outerWallMesh.receiveShadow = true;
-  group.add(outerWallMesh);
-
-  const capShape = createRoundedRectShape(
-    length + boardThickness * 2.15,
-    width + boardThickness * 2.15,
-    cornerRadius + boardThickness * 1.1
-  );
-  const capHole = createRoundedRectShape(length - 0.04, width - 0.04, cornerRadius - 0.04);
-  capShape.holes.push(capHole);
-  const capGeo = new THREE.ExtrudeGeometry(capShape, { depth: 0.08, bevelEnabled: false, curveSegments: 28 });
-  capGeo.rotateX(-Math.PI / 2);
   const capMat = new THREE.MeshStandardMaterial({
     color: '#9c2832',
     roughness: 0.5,
   });
-  const capMesh = new THREE.Mesh(capGeo, capMat);
-  capMesh.position.y = boardHeight;
-  capMesh.castShadow = true;
-  capMesh.receiveShadow = true;
-  group.add(capMesh);
-
-  // 4. Festive Pine Garland & Mini Warm Fairy Lights draped around the 160m exterior boards
-  const garlandPoints3D = outerPoints.map((p, i) => {
-    const sag = Math.abs(Math.sin(i * 0.42)) * 0.14;
-    return new THREE.Vector3(p.x * 1.004, boardHeight - 0.16 - sag, p.y * 1.008);
-  });
-  const garlandCurve = new THREE.CatmullRomCurve3(garlandPoints3D, true);
-  const garlandGeo = new THREE.TubeGeometry(garlandCurve, 220, 0.085, 7, true);
   const garlandMat = new THREE.MeshStandardMaterial({
     color: '#1b472b',
     roughness: 0.92,
   });
-  const garlandMesh = new THREE.Mesh(garlandGeo, garlandMat);
-  garlandMesh.castShadow = true;
-  group.add(garlandMesh);
-
   const bulbCount = 176;
   const bulbGeo = new THREE.SphereGeometry(0.048, 6, 6);
   const bulbMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color('#ffcf78').multiplyScalar(2.3),
   });
-  const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, bulbCount);
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < bulbCount; i++) {
-    const pt = garlandCurve.getPointAt(i / bulbCount);
-    const outDir = new THREE.Vector3(pt.x, 0, pt.z).normalize();
-    dummy.position.copy(pt).addScaledVector(outDir, 0.08);
-    dummy.scale.setScalar(0.85 + (i % 3) * 0.14);
-    dummy.updateMatrix();
-    bulbInst.setMatrixAt(i, dummy.matrix);
-  }
-  bulbInst.instanceMatrix.needsUpdate = true;
-  group.add(bulbInst);
-
-  // 5. Regulation End-Zone Protective Glass & Stanchions wrapping smoothly around both 8.5m curved ends
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: '#cbe8ff',
     roughness: 0.12,
@@ -623,65 +544,318 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
   });
   const stanchionGeo = new THREE.BoxGeometry(0.065, glassHeight + 0.08, 0.065);
 
-  const buildEndGlass = (sign: 1 | -1) => {
-    const endPts: THREE.Vector2[] = [];
-    const r = cornerRadius + 0.1;
-    const straightHalfZ = hh - cornerRadius; // 5.5m
-    const cornerCenterX = sign * (hw - cornerRadius); // ±21.5m
+  const sharedMats = new Set<THREE.Material>([
+    baseIceMat,
+    topIceMat,
+    innerBoardMat,
+    outerBoardMat,
+    capMat,
+    garlandMat,
+    bulbMat,
+    glassMat,
+    stanchionMat,
+  ]);
+  const sharedGeos = new Set<THREE.BufferGeometry>([bulbGeo, stanchionGeo]);
 
-    // Build exact smooth arc: south corner -> straight end wall -> north corner
-    const cornerSteps = 14;
-    // South rounded corner (from side wall to end wall)
-    for (let i = 0; i <= cornerSteps; i++) {
-      const a = (i / cornerSteps) * (Math.PI / 2); // 0 = side wall (z=+hh), PI/2 = end wall (x=±hw)
-      const px = cornerCenterX + sign * Math.sin(a) * r;
-      const pz = straightHalfZ + Math.cos(a) * r;
-      endPts.push(new THREE.Vector2(px, pz));
-    }
-    // Straight end boards behind the goal
-    const endSteps = 8;
-    for (let i = 1; i < endSteps; i++) {
-      const t = i / endSteps;
-      const pz = THREE.MathUtils.lerp(straightHalfZ, -straightHalfZ, t);
-      endPts.push(new THREE.Vector2(sign * (hw + 0.1), pz));
-    }
-    // North rounded corner (from end wall to side wall)
-    for (let i = 0; i <= cornerSteps; i++) {
-      const a = (i / cornerSteps) * (Math.PI / 2);
-      const px = cornerCenterX + sign * Math.cos(a) * r;
-      const pz = -straightHalfZ - Math.sin(a) * r;
-      endPts.push(new THREE.Vector2(px, pz));
-    }
+  let currentShapeKey = '';
 
-    const glassGeo = buildExtrudedWallAlongPoints(
-      endPts,
-      boardHeight + 0.06,
-      boardHeight + 0.06 + glassHeight,
-      false,
-      sign > 0
-    );
-    const glassMesh = new THREE.Mesh(glassGeo, glassMat);
-    group.add(glassMesh);
-
-    const stanchionMatrices: THREE.Matrix4[] = [];
-    const sDummy = new THREE.Object3D();
-    for (let i = 0; i < endPts.length; i += 3) {
-      const pt = endPts[i];
-      sDummy.position.set(pt.x, boardHeight + 0.06 + glassHeight / 2, pt.y);
-      sDummy.lookAt(cornerCenterX, sDummy.position.y, 0);
-      sDummy.updateMatrix();
-      stanchionMatrices.push(sDummy.matrix.clone());
-    }
-    const stanchionInst = new THREE.InstancedMesh(stanchionGeo, stanchionMat, stanchionMatrices.length);
-    for (let i = 0; i < stanchionMatrices.length; i++) {
-      stanchionInst.setMatrixAt(i, stanchionMatrices[i]);
-    }
-    stanchionInst.instanceMatrix.needsUpdate = true;
-    group.add(stanchionInst);
+  const disposeSurfaceGroup = () => {
+    surfaceGroup.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry && !sharedGeos.has(mesh.geometry)) {
+          mesh.geometry.dispose();
+        }
+        const m = mesh.material;
+        if (m && !Array.isArray(m) && !sharedMats.has(m)) {
+          m.dispose();
+        }
+      }
+    });
+    surfaceGroup.clear();
   };
 
-  buildEndGlass(1);
-  buildEndGlass(-1);
+  const makeShapeFromContour = (pts: THREE.Vector2[]): THREE.Shape => {
+    const s = new THREE.Shape();
+    for (let i = 0; i < pts.length; i++) {
+      // ShapeGeometry rotated -PI/2 around X maps (x, y) -> (x, 0, -y), so pass (x, -z)
+      if (i === 0) s.moveTo(pts[i].x, -pts[i].y);
+      else s.lineTo(pts[i].x, -pts[i].y);
+    }
+    s.closePath();
+    return s;
+  };
+
+  const buildHalfTrimAccent = (
+    innerPts: THREE.Vector2[],
+    signX: -1 | 1,
+    colorHex: string,
+    kind: string
+  ) => {
+    const isBouncy = kind === 'pinball_corners' || kind === 'toy_track_oval';
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: kind === 'aurora_pinch' ? 0.65 : isBouncy ? 0.42 : 0.28,
+      roughness: kind === 'cave_alcoves' ? 0.85 : 0.3,
+      metalness: kind === 'pinball_corners' ? 0.72 : 0.18,
+    });
+    // Build a continuous bumper/trim rail hugging every contiguous segment belonging to this half
+    const segs: THREE.Vector2[][] = [];
+    let current: THREE.Vector2[] = [];
+    const n = innerPts.length;
+    for (let i = 0; i <= n; i++) {
+      const p = innerPts[i % n];
+      const insideHalf = signX < 0 ? p.x <= 0.4 : p.x >= -0.4;
+      if (insideHalf) {
+        current.push(p);
+      } else if (current.length > 1) {
+        segs.push(current);
+        current = [];
+      } else {
+        current = [];
+      }
+    }
+    if (current.length > 1) segs.push(current);
+
+    for (const seg of segs) {
+      const railGeo = buildExtrudedWallAlongPoints(
+        seg,
+        boardHeight - 0.14,
+        boardHeight + 0.11,
+        false,
+        true
+      );
+      const railMesh = new THREE.Mesh(railGeo, trimMat);
+      surfaceGroup.add(railMesh);
+      // Add subtle lower glow band right above ice for clear rebound readability
+      const lowGeo = buildExtrudedWallAlongPoints(
+        seg,
+        iceY + 0.04,
+        iceY + 0.2,
+        false,
+        true
+      );
+      const lowMesh = new THREE.Mesh(lowGeo, trimMat);
+      surfaceGroup.add(lowMesh);
+    }
+  };
+
+  const rebuildRinkSurface = (shape: MatchRinkShape | null) => {
+    const key =
+      shape && !shape.isStandard ? `${shape.home.kind}_${shape.away.kind}` : 'standard_standard';
+    if (key === currentShapeKey) return;
+    currentShapeKey = key;
+    disposeSurfaceGroup();
+
+    const useCustom = shape && !shape.isStandard;
+    const innerPoints = useCustom
+      ? buildRinkContourPoints(shape, 0)
+      : createRoundedRectShape(length, width, cornerRadius).getSpacedPoints(140);
+    const outerPoints = useCustom
+      ? buildRinkContourPoints(shape, boardThickness)
+      : createRoundedRectShape(
+          length + boardThickness * 2,
+          width + boardThickness * 2,
+          cornerRadius + boardThickness
+        ).getSpacedPoints(140);
+
+    // 1. Base ice & top clearcoat ice with world-anchored UVs so painted lines never distort
+    const iceShape = useCustom
+      ? makeShapeFromContour(innerPoints)
+      : createRoundedRectShape(length, width, cornerRadius);
+    const baseIceGeo = new THREE.ShapeGeometry(iceShape, useCustom ? 1 : 28);
+    baseIceGeo.rotateX(-Math.PI / 2);
+
+    const posAttr = baseIceGeo.attributes.position;
+    const uvAttr = baseIceGeo.attributes.uv;
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const z = posAttr.getZ(i);
+      uvAttr.setXY(i, (x + hw) / length, 1 - (z + hh) / width);
+    }
+    const baseIceMesh = new THREE.Mesh(baseIceGeo, baseIceMat);
+    baseIceMesh.position.y = iceY - 0.04;
+    baseIceMesh.receiveShadow = true;
+    surfaceGroup.add(baseIceMesh);
+
+    const topIceGeo = baseIceGeo.clone();
+    const topIceMesh = new THREE.Mesh(topIceGeo, topIceMat);
+    topIceMesh.position.y = iceY;
+    topIceMesh.receiveShadow = true;
+    surfaceGroup.add(topIceMesh);
+
+    // 2. Inner & outer dasher walls
+    const innerWallGeo = buildExtrudedWallAlongPoints(innerPoints, 0.02, boardHeight, true, true);
+    const innerWallMesh = new THREE.Mesh(innerWallGeo, innerBoardMat);
+    innerWallMesh.castShadow = true;
+    innerWallMesh.receiveShadow = true;
+    surfaceGroup.add(innerWallMesh);
+
+    const outerWallGeo = buildExtrudedWallAlongPoints(outerPoints, 0.0, boardHeight, true, false);
+    const outerWallMesh = new THREE.Mesh(outerWallGeo, outerBoardMat);
+    outerWallMesh.castShadow = true;
+    outerWallMesh.receiveShadow = true;
+    surfaceGroup.add(outerWallMesh);
+
+    // 3. Dasher cap rail
+    const capOuterPts = useCustom
+      ? buildRinkContourPoints(shape, boardThickness * 1.15)
+      : null;
+    const capInnerPts = useCustom
+      ? buildRinkContourPoints(shape, -0.04)
+      : null;
+    const capShape = capOuterPts
+      ? makeShapeFromContour(capOuterPts)
+      : createRoundedRectShape(
+          length + boardThickness * 2.15,
+          width + boardThickness * 2.15,
+          cornerRadius + boardThickness * 1.1
+        );
+    const capHole = capInnerPts
+      ? makeShapeFromContour(capInnerPts)
+      : createRoundedRectShape(length - 0.04, width - 0.04, cornerRadius - 0.04);
+    capShape.holes.push(capHole);
+    const capGeo = new THREE.ExtrudeGeometry(capShape, {
+      depth: 0.08,
+      bevelEnabled: false,
+      curveSegments: useCustom ? 1 : 28,
+    });
+    capGeo.rotateX(-Math.PI / 2);
+    const capMesh = new THREE.Mesh(capGeo, capMat);
+    capMesh.position.y = boardHeight;
+    capMesh.castShadow = true;
+    capMesh.receiveShadow = true;
+    surfaceGroup.add(capMesh);
+
+    // Accent trim on any modified half boards
+    if (useCustom && shape) {
+      if (shape.home.kind !== 'standard') {
+        buildHalfTrimAccent(innerPoints, -1, shape.home.trimColor, shape.home.kind);
+      }
+      if (shape.away.kind !== 'standard') {
+        buildHalfTrimAccent(innerPoints, 1, shape.away.trimColor, shape.away.kind);
+      }
+    }
+
+    // 4. Festive pine garland & fairy lights following the exact outer contour
+    const garlandPoints3D = outerPoints.map((p, i) => {
+      const sag = Math.abs(Math.sin(i * 0.42)) * 0.14;
+      const prev = outerPoints[(i - 1 + outerPoints.length) % outerPoints.length];
+      const next = outerPoints[(i + 1) % outerPoints.length];
+      const tx = next.x - prev.x;
+      const tz = next.y - prev.y;
+      const tLen = Math.hypot(tx, tz) || 1;
+      // Outward offset (~0.12m) along CCW contour normal
+      const nx = -tz / tLen;
+      const nz = tx / tLen;
+      const sign = nx * p.x + nz * p.y >= 0 ? 1 : -1;
+      return new THREE.Vector3(
+        p.x + nx * sign * 0.12,
+        boardHeight - 0.16 - sag,
+        p.y + nz * sign * 0.12
+      );
+    });
+    const garlandCurve = new THREE.CatmullRomCurve3(garlandPoints3D, true);
+    const garlandGeo = new THREE.TubeGeometry(garlandCurve, 220, 0.085, 7, true);
+    const garlandMesh = new THREE.Mesh(garlandGeo, garlandMat);
+    garlandMesh.castShadow = true;
+    surfaceGroup.add(garlandMesh);
+
+    const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, bulbCount);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < bulbCount; i++) {
+      const pt = garlandCurve.getPointAt(i / bulbCount);
+      const outDir = new THREE.Vector3(pt.x, 0, pt.z).normalize();
+      dummy.position.copy(pt).addScaledVector(outDir, 0.08);
+      dummy.scale.setScalar(0.85 + (i % 3) * 0.14);
+      dummy.updateMatrix();
+      bulbInst.setMatrixAt(i, dummy.matrix);
+    }
+    bulbInst.instanceMatrix.needsUpdate = true;
+    surfaceGroup.add(bulbInst);
+
+    // 5. End-zone protective glass & stanchions wrapping cleanly around both ends
+    const buildEndGlass = (sign: 1 | -1) => {
+      const endPts: THREE.Vector2[] = [];
+      const halfSpec = useCustom && shape ? (sign < 0 ? shape.home : shape.away) : null;
+
+      if (halfSpec && halfSpec.chamferSize > 0) {
+        const c = halfSpec.chamferSize + 0.04;
+        const ox = hw + 0.1;
+        const oz = hh + 0.1;
+        endPts.push(
+          new THREE.Vector2(sign * (ox - c), oz),
+          new THREE.Vector2(sign * ox, oz - c),
+          new THREE.Vector2(sign * ox, -oz + c),
+          new THREE.Vector2(sign * (ox - c), -oz)
+        );
+      } else {
+        const rBase = halfSpec ? halfSpec.cornerRadius : cornerRadius;
+        const r = rBase + 0.1;
+        const straightHalfZ = Math.max(0.2, hh - rBase);
+        const cornerCenterX = sign * (hw - rBase);
+
+        const cornerSteps = 14;
+        for (let i = 0; i <= cornerSteps; i++) {
+          const a = (i / cornerSteps) * (Math.PI / 2);
+          endPts.push(
+            new THREE.Vector2(cornerCenterX + sign * Math.sin(a) * r, straightHalfZ + Math.cos(a) * r)
+          );
+        }
+        const endSteps = 8;
+        for (let i = 1; i < endSteps; i++) {
+          const t = i / endSteps;
+          endPts.push(
+            new THREE.Vector2(sign * (hw + 0.1), THREE.MathUtils.lerp(straightHalfZ, -straightHalfZ, t))
+          );
+        }
+        for (let i = 0; i <= cornerSteps; i++) {
+          const a = (i / cornerSteps) * (Math.PI / 2);
+          endPts.push(
+            new THREE.Vector2(cornerCenterX + sign * Math.cos(a) * r, -straightHalfZ - Math.sin(a) * r)
+          );
+        }
+      }
+
+      const glassGeo = buildExtrudedWallAlongPoints(
+        endPts,
+        boardHeight + 0.06,
+        boardHeight + 0.06 + glassHeight,
+        false,
+        sign > 0
+      );
+      const glassMesh = new THREE.Mesh(glassGeo, glassMat);
+      surfaceGroup.add(glassMesh);
+
+      const stanchionMatrices: THREE.Matrix4[] = [];
+      const sDummy = new THREE.Object3D();
+      const step = endPts.length <= 6 ? 1 : 3;
+      const lookX = sign * (hw - 8.5);
+      for (let i = 0; i < endPts.length; i += step) {
+        const pt = endPts[i];
+        sDummy.position.set(pt.x, boardHeight + 0.06 + glassHeight / 2, pt.y);
+        sDummy.lookAt(lookX, sDummy.position.y, 0);
+        sDummy.updateMatrix();
+        stanchionMatrices.push(sDummy.matrix.clone());
+      }
+      const stanchionInst = new THREE.InstancedMesh(
+        stanchionGeo,
+        stanchionMat,
+        stanchionMatrices.length
+      );
+      for (let i = 0; i < stanchionMatrices.length; i++) {
+        stanchionInst.setMatrixAt(i, stanchionMatrices[i]);
+      }
+      stanchionInst.instanceMatrix.needsUpdate = true;
+      surfaceGroup.add(stanchionInst);
+    };
+
+    buildEndGlass(1);
+    buildEndGlass(-1);
+  };
+
+  rebuildRinkSurface(null);
 
   // 6. Two Regulation Hockey Goals seated EXACTLY on the 4.0m goal lines (x = ±26.0m)
   const netTex = createNetTexture();
@@ -935,6 +1109,9 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     },
     setPropsVisible(visible: boolean) {
       propsGroup.visible = visible;
+    },
+    applyRinkShape(shape: MatchRinkShape | null) {
+      rebuildRinkSurface(shape);
     },
     update(delta: number) {
       lampPulse += delta * 15;
