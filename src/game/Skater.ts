@@ -496,9 +496,9 @@ export class Skater implements PuckOwnerRef {
     this.trickShotType = type;
     this.trickShotDir = dir >= 0 ? 1 : -1;
     this.trickShotDuration =
-      type === 'spinorama' ? 0.58 : type === 'michigan' ? 0.58 : type === 'between_legs' ? 0.5 : 0.48;
+      type === 'spinorama' ? 0.76 : type === 'michigan' ? 0.78 : type === 'between_legs' ? 0.68 : 0.65;
     this.trickShotTimer = this.trickShotDuration;
-    this.shotFollowThrough = Math.max(this.shotFollowThrough, 0.34);
+    this.shotFollowThrough = Math.max(this.shotFollowThrough, 0.42);
   }
 
   public startTrick(type: TrickType, dir = 1): boolean {
@@ -1158,27 +1158,27 @@ export class Skater implements PuckOwnerRef {
 
       if (this.trickShotType === 'spinorama') {
         trickShotRotY = easeOut * Math.PI * 2 * d;
-        trickShotRotX = bell * 0.16;
-        trickShotRotZ = bell * 0.24 * d;
-        trickShotLiftY = bell * 0.14;
-        trickShotAnim = 'spin';
+        trickShotRotX = bell * 0.22;
+        trickShotRotZ = bell * 0.32 * d;
+        trickShotLiftY = bell * 0.34;
+        trickShotAnim = 'shoot';
       } else if (this.trickShotType === 'between_legs') {
-        trickShotRotY = bell * 1.28 * d;
-        trickShotRotX = bell * 0.34;
-        trickShotRotZ = -bell * 0.18 * d;
-        trickShotLiftY = bell * 0.28;
+        trickShotRotY = bell * 1.65 * d;
+        trickShotRotX = bell * 0.42;
+        trickShotRotZ = -bell * 0.28 * d;
+        trickShotLiftY = bell * 0.42;
         trickShotAnim = d >= 0 ? 'dodge_right' : 'dodge_left';
       } else if (this.trickShotType === 'michigan') {
-        trickShotRotY = easeOut * Math.PI * 1.2 * d;
-        trickShotRotX = -bell * 0.22;
-        trickShotRotZ = bell * 0.38 * d;
-        trickShotLiftY = bell * 0.52;
+        trickShotRotY = easeOut * Math.PI * 1.45 * d;
+        trickShotRotX = -bell * 0.3;
+        trickShotRotZ = bell * 0.48 * d;
+        trickShotLiftY = bell * 0.78;
         trickShotAnim = 'shoot';
       } else if (this.trickShotType === 'toedrag_flip') {
-        trickShotRotY = Math.sin(p * Math.PI * 1.5) * 1.15 * d;
-        trickShotRotX = bell * 0.2;
-        trickShotRotZ = bell * 0.34 * d;
-        trickShotLiftY = bell * 0.24;
+        trickShotRotY = Math.sin(p * Math.PI * 1.5) * 1.45 * d;
+        trickShotRotX = bell * 0.26;
+        trickShotRotZ = bell * 0.42 * d;
+        trickShotLiftY = bell * 0.38;
         trickShotAnim = p < 0.45 ? (d >= 0 ? 'dodge_right' : 'dodge_left') : 'shoot';
       }
     }
@@ -1235,7 +1235,7 @@ export class Skater implements PuckOwnerRef {
       alignStickToIce = false;
     } else if (trickShotAnim) {
       anim = trickShotAnim;
-      speedScale = trickShotAnim === 'spin' ? 1.6 : 1.25;
+      speedScale = 1.35;
       alignStickToIce = false;
     } else if (this.trickType === 'spin' || this.isRibbonSpinActive || this.slipSpinTimer > 0) {
       anim = 'spin';

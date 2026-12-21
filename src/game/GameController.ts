@@ -1756,11 +1756,12 @@ export class GameController {
     for (const opp of opps) {
       if (opp.inPenaltyBox || opp.knockdownTimer > 0) continue;
       const oppProg = opp.pos.x * attackDir;
-      // Opposing field skater closer to their own net (or right beside shooter blocking the break)
-      if (oppProg > skaterProg + 1.2) {
+      const dz = Math.abs(opp.pos.z - skater.pos.z);
+      // Only count defenders actually in the lane between shooter and the goal!
+      if (oppProg > skaterProg + 1.0 && dz < 6.2) {
         return false;
       }
-      if (oppProg > skaterProg - 0.8 && Math.abs(opp.pos.z - skater.pos.z) < 2.2) {
+      if (oppProg > skaterProg - 0.5 && dz < 2.1) {
         return false;
       }
     }
@@ -1780,12 +1781,12 @@ export class GameController {
       const dx = opp.pos.x * attackDir - carrierProg;
       const dz = Math.abs(opp.pos.z - carrier.pos.z);
 
-      if (dx > 0.25 && dx < 3.4 && dz < 3.8) {
+      if (dx > 0.1 && dx < 5.0 && dz < 6.0) {
         carrier.defendersAheadIds.add(opp.id);
-      } else if (carrier.defendersAheadIds.has(opp.id) && dx < -0.15 && dx > -4.5 && dz < 4.5) {
+      } else if (carrier.defendersAheadIds.has(opp.id) && dx <= 0.25 && dx > -5.5 && dz < 6.5) {
         carrier.defendersAheadIds.delete(opp.id);
-        carrier.beatDefenderTimer = 2.6;
-      } else if (dz > 6.5 || dx < -6.5) {
+        carrier.beatDefenderTimer = 3.2;
+      } else if (dz > 8.5 || dx < -8.0) {
         carrier.defendersAheadIds.delete(opp.id);
       }
     }
@@ -1858,15 +1859,17 @@ export class GameController {
     const distToNet = Math.hypot(targetNetX - skater.pos.x, aimCornerZ - skater.pos.z);
     let desiredHeight = isSlapShot ? 0.62 + charge * 0.34 : 0.35 + Math.random() * 0.42;
 
-    // 50% stylized Trick Shot on a breakaway against goalie OR right after beating a defenseman!
+    // 50%+ stylized Trick Shot on a breakaway/breakthrough OR right after beating a defenseman!
+    const onBreakaway = this.isOnBreakaway(skater);
+    const beatDefender = skater.beatDefenderTimer > 0;
     const trickEligible =
       inFrontOfTargetNet &&
-      distToNet > 1.8 &&
-      distToNet < 16.5 &&
+      distToNet > 1.5 &&
+      distToNet < 19.5 &&
       !skater.isBoulderRolling &&
       skater.owlLeapTimer <= 0 &&
-      (this.isOnBreakaway(skater) || skater.beatDefenderTimer > 0);
-    if (trickEligible && Math.random() < 0.5) {
+      (onBreakaway || beatDefender);
+    if (trickEligible && Math.random() < 0.55) {
       const variants = ['spinorama', 'between_legs', 'michigan', 'toedrag_flip'] as const;
       const chosen = variants[Math.floor(Math.random() * variants.length)];
       const sideSign = skater.pos.z >= 0 ? -1 : 1;
@@ -1881,6 +1884,14 @@ export class GameController {
             : chosen === 'michigan'
               ? '#ffbf47'
               : '#6ef7c8';
+      const label =
+        chosen === 'spinorama'
+          ? 'SPIN-O-RAMA!'
+          : chosen === 'between_legs'
+            ? 'BETWEEN THE LEGS!'
+            : chosen === 'michigan'
+              ? 'MICHIGAN SCOOP!'
+              : 'TOE-DRAG SNIPE!';
 
       if (chosen === 'spinorama') {
         speed *= 1.1;
@@ -1896,11 +1907,12 @@ export class GameController {
       }
 
       this.sound.playTrickShot(skater.pos.x / 30);
-      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, fxColor, 2.8, 0.44, 2);
-      this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.65, skater.pos.z, fxColor, 14, 6.0);
-      this.cameraRig.addShake(0.22);
-      this.coachManager.addMeter(skater.side, 3);
-      this.crowd.boostExcitement(0.5);
+      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, fxColor, 3.8, 0.55, 2);
+      this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.75, skater.pos.z, fxColor, 22, 7.2);
+      this.cameraRig.addShake(0.26);
+      this.coachManager.addMeter(skater.side, 4);
+      this.crowd.boostExcitement(0.58);
+      this.showBanner(label, `#${skater.spec.number} ${skater.spec.name}`, fxColor, 1.05);
     }
 
     const flightTime = distToNet / Math.max(speed, 12);
