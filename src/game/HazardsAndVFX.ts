@@ -126,6 +126,7 @@ interface RingBurst {
   maxScale: number;
   startOpacity: number;
   delay: number;
+  follow?: THREE.Vector3;
 }
 
 interface EnergyBeam {
@@ -1004,7 +1005,8 @@ export class HazardsAndVFX {
     maxScale = 4.2,
     life = 0.55,
     count = 1,
-    yOffset = 0.038
+    yOffset = 0.038,
+    follow?: THREE.Vector3
   ): void {
     this.recordEmit({ kind: 'ring_burst', x, z, color, maxScale, life, count, yOffset });
     for (let i = 0; i < count; i++) {
@@ -1027,6 +1029,7 @@ export class HazardsAndVFX {
         maxScale: maxScale * (1 - i * 0.14),
         startOpacity: 0.92,
         delay: i * 0.09,
+        follow,
       });
     }
   }
@@ -1697,7 +1700,7 @@ export class HazardsAndVFX {
               const hitApplied = onReindeerHit(s);
               if (hitApplied !== false) {
                 this.reindeerHitCooldown.set(s.id, elapsed + 0.65);
-                this.spawnRingBurst(s.pos.x, s.pos.z, '#64ffd6', 3.4, 0.45);
+                this.spawnRingBurst(s.pos.x, s.pos.z, '#64ffd6', 3.4, 0.45, 1, 0.038, s.pos);
               }
             } else {
               s.speedBuffTimer = Math.max(s.speedBuffTimer, 1.5);
@@ -1849,6 +1852,10 @@ export class HazardsAndVFX {
     // 8. Expanding Rings
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const r = this.rings[i];
+      if (r.follow) {
+        r.mesh.position.x = r.follow.x;
+        r.mesh.position.z = r.follow.z;
+      }
       if (r.delay > 0) {
         r.delay -= delta;
         if (r.delay <= 0) r.mesh.visible = true;

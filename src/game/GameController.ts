@@ -1282,14 +1282,14 @@ export class GameController {
       }
       if (slipSpun) {
         this.sound.playIceScrape();
-        this.hazards.spawnRingBurst(s.pos.x, s.pos.z, '#b8f5ff', 1.9, 0.35);
+        this.hazards.spawnRingBurst(s.pos.x, s.pos.z, '#b8f5ff', 1.9, 0.35, 1, 0.038, s.pos);
         this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.25, s.pos.z, '#c4ff52', 8, 4.4);
       }
       if (hitBoardHard) {
         if (s.isBoulderRolling) {
           this.sound.playQuakeBoom();
           this.cameraRig.addShake(0.4);
-          this.hazards.spawnRingBurst(s.pos.x, s.pos.z, '#9cf52c', 3.6, 0.45);
+          this.hazards.spawnRingBurst(s.pos.x, s.pos.z, '#9cf52c', 3.6, 0.45, 1, 0.038, s.pos);
           this.hazards.spawnSparks(s.pos.x, RINK_DIMENSIONS.iceY + 0.7, s.pos.z, '#d4f6ff', 12, 6.2);
         } else {
           this.sound.playBoardHit(0.75);
@@ -1417,7 +1417,7 @@ export class GameController {
         this.coachManager.addMeter(goalie.side, 8);
         this.hazards.spawnSparks(goalie.pos.x, RINK_DIMENSIONS.iceY + 0.6, goalie.pos.z, '#8ce8ff', 10, 5.2);
         if (gOut.caught) {
-          this.hazards.spawnRingBurst(goalie.pos.x, goalie.pos.z, '#6ef7c8', 2.4, 0.4, 1);
+          this.hazards.spawnRingBurst(goalie.pos.x, goalie.pos.z, '#6ef7c8', 2.4, 0.4, 1, 0.038, goalie.pos);
           const isHumanGoalie = goalie.side === 'home' || this.awayInput.isConnected();
           if (isHumanGoalie) {
             this.showBanner(
@@ -1458,7 +1458,7 @@ export class GameController {
         this.sound.playBelch();
         const belchYaw = goalie.forwardDirX > 0 ? Math.PI / 2 : -Math.PI / 2;
         this.hazards.spawnDirectionalCone(goalie.pos.x, goalie.pos.z, belchYaw, '#94f530', 6.8, 3.8, 0.78);
-        this.hazards.spawnRingBurst(goalie.pos.x, goalie.pos.z, '#94f530', 6.5, 0.7, 2);
+        this.hazards.spawnRingBurst(goalie.pos.x, goalie.pos.z, '#94f530', 6.5, 0.7, 2, 0.038, goalie.pos);
         this.hazards.spawnSteamCloud(goalie.pos.x + goalie.forwardDirX * 2.2, goalie.pos.z, 2.2, 7, '#a8ff47');
         this.cameraRig.addShake(0.32);
 
@@ -1908,7 +1908,7 @@ export class GameController {
       }
 
       this.sound.playTrickShot(skater.pos.x / 30);
-      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, fxColor, 3.8, 0.55, 2);
+      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, fxColor, 3.8, 0.55, 2, 0.038, skater.pos);
       this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.75, skater.pos.z, fxColor, 22, 7.2);
       this.cameraRig.addShake(0.26);
       this.coachManager.addMeter(skater.side, 4);
@@ -1936,7 +1936,7 @@ export class GameController {
       this.puck.ricochetTimer = 4.6;
       skater.ricochetShotReady = false;
       this.sound.playSlimeSplat();
-      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#a6ff38', 3.4, 0.45, 2);
+      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#a6ff38', 3.4, 0.45, 2, 0.038, skater.pos);
       this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.5, skater.pos.z, '#a6ff38', 16, 6.5);
     }
     if (skater.owlSwoopReady || aura.auroraCurveActive) {
@@ -1947,13 +1947,13 @@ export class GameController {
         liftY = 3.1;
         skater.owlSwoopReady = false;
         this.sound.playBlinkShimmer();
-        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#a882ff', 3.8, 0.48, 2);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#a882ff', 3.8, 0.48, 2, 0.038, skater.pos);
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.9, skater.pos.z, '#b894ff', 16, 6.2);
       }
     }
     if (this.puck.cometTimer > 0 && (!this.puck.cometSide || this.puck.cometSide === skater.side)) {
       speed *= 1.3;
-      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffaa38', 3.6, 0.45);
+      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffaa38', 3.6, 0.45, 1, 0.038, skater.pos);
       this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.5, skater.pos.z, '#ffba42', 14, 7.2);
     }
 
@@ -2124,7 +2124,7 @@ export class GameController {
     const fx = Math.sin(skater.yaw);
     const fz = Math.cos(skater.yaw);
 
-    this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, sk.color, 4.8, 0.58, 2);
+    this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, sk.color, 4.8, 0.58, 2, 0.038, skater.pos);
     this.coachManager.addMeter(skater.side, 5);
 
     switch (sk.id) {
@@ -2133,7 +2133,7 @@ export class GameController {
         this.sound.playSteamBurst();
         this.hazards.meltEnemyPatches(skater.side, skater.pos.x, skater.pos.z, 7.2);
         this.hazards.spawnSteamCloud(skater.pos.x, skater.pos.z, 3.2, 12, '#fff0db');
-        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffae52', 6.4, 0.68, 3);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffae52', 6.4, 0.68, 3, 0.038, skater.pos);
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.9, skater.pos.z, '#ffcf8f', 22, 7.2);
         this.cameraRig.addShake(0.28);
         for (const opp of opps) {
@@ -2196,7 +2196,7 @@ export class GameController {
       case 'sisu_rally':
         this.sound.playHornBlast();
         this.hazards.spawnEnergyPillar(skater.pos.x, skater.pos.z, '#ffd166', 1.15, 6.5, 0.78);
-        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffd166', 9.5, 0.72, 3);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffd166', 9.5, 0.72, 3, 0.038, skater.pos);
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 1.0, skater.pos.z, '#ffe48a', 20, 6.8);
         for (const m of mates) {
           if (m.inPenaltyBox) continue;
@@ -2207,7 +2207,7 @@ export class GameController {
             m.unTrippableTimer = Math.max(m.unTrippableTimer, 5.2);
             if (m.id !== skater.id) {
               this.hazards.spawnTether(skater.pos, m.pos, '#ffd466', 0.55, 0.065, false);
-              this.hazards.spawnRingBurst(m.pos.x, m.pos.z, '#ffd466', 2.8, 0.45);
+              this.hazards.spawnRingBurst(m.pos.x, m.pos.z, '#ffd466', 2.8, 0.45, 1, 0.038, m.pos);
             }
           }
         }
@@ -2261,7 +2261,7 @@ export class GameController {
 
       case 'harmonic_pulse':
         this.sound.playJingleChime();
-        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#52e8ff', 7.4, 0.72, 3);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#52e8ff', 7.4, 0.72, 3, 0.038, skater.pos);
         this.hazards.spawnEnergyPillar(skater.pos.x, skater.pos.z, '#46f2b5', 1.1, 4.8, 0.65);
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.85, skater.pos.z, '#6efce0', 22, 6.4, 3.0);
         for (const opp of opps) {
@@ -2272,7 +2272,7 @@ export class GameController {
             opp.pokeTimer = 0;
             opp.sweepTripTimer = 0;
             opp.pokeCooldown = Math.max(opp.pokeCooldown, 2.5);
-            this.hazards.spawnRingBurst(opp.pos.x, opp.pos.z, '#52e8ff', 2.2, 0.42);
+            this.hazards.spawnRingBurst(opp.pos.x, opp.pos.z, '#52e8ff', 2.2, 0.42, 1, 0.038, opp.pos);
           }
         }
         break;
@@ -2336,7 +2336,7 @@ export class GameController {
         this.hazards.spawnAfterimage(startPos.x, startPos.z, skater.yaw, '#46f2b5');
         this.hazards.spawnTether(startPos, skater.pos, '#46f2b5', 0.48, 0.11, false);
         this.hazards.spawnEnergyPillar(skater.pos.x, skater.pos.z, '#46f2b5', 0.85, 5.4, 0.52);
-        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#7cffd8', 3.8, 0.48, 2);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#7cffd8', 3.8, 0.48, 2, 0.038, skater.pos);
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.8, skater.pos.z, '#52ffd0', 20, 6.8);
         break;
       }
@@ -2347,7 +2347,7 @@ export class GameController {
         skater.owlLeapTimer = 0.72; // Graceful aerial glide right over ice puddles!
         skater.vel.x = fx * Math.max(skater.maxSpeed * 1.25, Math.hypot(skater.vel.x, skater.vel.z) + 3.2);
         skater.vel.z = fz * Math.max(skater.maxSpeed * 1.25, Math.hypot(skater.vel.x, skater.vel.z) + 3.2);
-        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#9b7dff', 4.2, 0.52, 2);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#9b7dff', 4.2, 0.52, 2, 0.038, skater.pos);
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.9, skater.pos.z, '#b894ff', 18, 6.2, 3.0);
         break;
 
@@ -2361,13 +2361,13 @@ export class GameController {
       case 'jingle_bell_ring':
         this.sound.playJingleChime();
         this.hazards.spawnJingleBells(skater.pos.x, skater.pos.z, 6);
-        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffd857', 6.2, 0.65, 3);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ffd857', 6.2, 0.65, 3, 0.038, skater.pos);
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 1.0, skater.pos.z, '#ffe878', 22, 6.8);
         for (const opp of opps) {
           if (opp.inPenaltyBox) continue;
           if (Math.hypot(opp.pos.x - skater.pos.x, opp.pos.z - skater.pos.z) < 5.4) {
             opp.stunTimer = Math.max(opp.stunTimer, 1.45);
-            this.hazards.spawnRingBurst(opp.pos.x, opp.pos.z, '#ffe464', 2.2, 0.42);
+            this.hazards.spawnRingBurst(opp.pos.x, opp.pos.z, '#ffe464', 2.2, 0.42, 1, 0.038, opp.pos);
             if (this.puck.owner?.id === opp.id) {
               this.puck.releaseWithImpulse((Math.random() - 0.5) * 6, 1.8, (Math.random() - 0.5) * 6, opp.side, opp.id, 0.35);
             }
@@ -2381,7 +2381,7 @@ export class GameController {
         skater.unTrippableTimer = Math.max(skater.unTrippableTimer, 2.0);
         skater.trickCooldown = 0;
         skater.startTrick('spin');
-        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ff4d72', 4.6, 0.55, 2);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#ff4d72', 4.6, 0.55, 2, 0.038, skater.pos);
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.85, skater.pos.z, '#ffe066', 18, 6.4);
         break;
 
@@ -2419,7 +2419,7 @@ export class GameController {
         skater.vel.x = fx * 10.4;
         skater.vel.z = fz * 10.4;
         this.cameraRig.addShake(0.28);
-        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#8ed438', 5.2, 0.58, 2);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#8ed438', 5.2, 0.58, 2, 0.038, skater.pos);
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.7, skater.pos.z, '#c8f4ff', 20, 6.8);
         break;
 
@@ -2456,7 +2456,7 @@ export class GameController {
       case 'ricochet_boulder_slap':
         this.sound.playSlimeSplat();
         skater.ricochetShotReady = true;
-        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#b8ff47', 4.4, 0.52, 2);
+        this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, '#b8ff47', 4.4, 0.52, 2, 0.038, skater.pos);
         this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.7, skater.pos.z, '#b8ff47', 18, 6.5);
         break;
     }
@@ -2499,7 +2499,7 @@ export class GameController {
           m.stamina = 1.0;
           m.slowDebuffTimer = 0;
           m.speedBuffTimer = Math.max(m.speedBuffTimer, 8.0);
-          this.hazards.spawnRingBurst(m.pos.x, m.pos.z, '#ffae52', 3.4, 0.55);
+          this.hazards.spawnRingBurst(m.pos.x, m.pos.z, '#ffae52', 3.4, 0.55, 1, 0.038, m.pos);
         }
         break;
 
@@ -2524,7 +2524,7 @@ export class GameController {
       case 'drumbeat_cadence':
         this.sound.playJingleChime();
         for (const m of mates) {
-          this.hazards.spawnRingBurst(m.pos.x, m.pos.z, '#f2bd3d', 3.5, 0.55, 2);
+          this.hazards.spawnRingBurst(m.pos.x, m.pos.z, '#f2bd3d', 3.5, 0.55, 2, 0.038, m.pos);
         }
         break;
 
@@ -2543,7 +2543,7 @@ export class GameController {
       case 'nice_list_charm':
         this.sound.playJingleChime();
         this.referee.charmBySanta(side, 10.0);
-        this.hazards.spawnRingBurst(this.referee.pos.x, this.referee.pos.z, '#ffe078', 4.5, 0.65, 2);
+        this.hazards.spawnRingBurst(this.referee.pos.x, this.referee.pos.z, '#ffe078', 4.5, 0.65, 2, 0.038, this.referee.pos);
         this.hazards.spawnSparks(this.referee.pos.x, RINK_DIMENSIONS.iceY + 1.5, this.referee.pos.z, '#ffe878', 18, 5.5);
         break;
 
@@ -2585,7 +2585,7 @@ export class GameController {
         this.hazards.spawnQuakeEffects(0, 0);
         for (const opp of opps) {
           if (!opp.inPenaltyBox && opp.applyTrip(1.7)) {
-            this.hazards.spawnRingBurst(opp.pos.x, opp.pos.z, '#c4ff4d', 3.0, 0.45);
+            this.hazards.spawnRingBurst(opp.pos.x, opp.pos.z, '#c4ff4d', 3.0, 0.45, 1, 0.038, opp.pos);
             if (this.puck.owner?.id === opp.id) {
               this.puck.releaseWithImpulse((Math.random() - 0.5) * 8, 3.2, (Math.random() - 0.5) * 8, opp.side, opp.id, 0.35);
             }
@@ -2818,7 +2818,7 @@ export class GameController {
       attacker.vel.z = -nz * 6.5;
       attacker.checkLungeTimer = 0;
       this.sound.playJingleChime();
-      this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#ff6b8b', 3.0, 0.36);
+      this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#ff6b8b', 3.0, 0.36, 1, 0.038, victim.pos);
       this.hazards.spawnSparks(victim.pos.x, RINK_DIMENSIONS.iceY + 0.85, victim.pos.z, '#ffe066', 12, 5.8);
       return;
     }
@@ -2847,13 +2847,13 @@ export class GameController {
           attacker.shockCheckReady = false;
           attacker.shockCheckTimer = 0;
           this.sound.playQuakeBoom();
-          this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#7cc8ff', 5.8, 0.58, 3);
+          this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#7cc8ff', 5.8, 0.58, 3, 0.038, victim.pos);
           this.hazards.spawnEnergyPillar(victim.pos.x, victim.pos.z, '#7cc8ff', 0.9, 4.8, 0.55);
           this.hazards.spawnSparks(victim.pos.x, RINK_DIMENSIONS.iceY + 0.9, victim.pos.z, '#b8f2ff', 20, 7.2);
         } else if (isBoulder) {
-          this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#9cf52c', 4.6, 0.48, 2);
+          this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#9cf52c', 4.6, 0.48, 2, 0.038, victim.pos);
         } else if (isStag) {
-          this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#6bf7ce', 4.4, 0.46, 2);
+          this.hazards.spawnRingBurst(victim.pos.x, victim.pos.z, '#6bf7ce', 4.4, 0.46, 2, 0.038, victim.pos);
         }
 
         if (this.puck.owner?.id === victim.id) {
