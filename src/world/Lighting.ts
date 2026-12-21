@@ -1,10 +1,33 @@
 import * as THREE from 'three';
 import { QUALITY_PRESETS, type QualityLevel } from '../config/settings';
 
+export interface LightingThemeConfig {
+  duskHemiSky: string;
+  blueHemiSky: string;
+  nightHemiSky: string;
+  duskHemiGround: string;
+  blueHemiGround: string;
+  nightHemiGround: string;
+  duskDirColor: string;
+  blueDirColor: string;
+  nightDirColor: string;
+  duskFogColor: string;
+  blueFogColor: string;
+  nightFogColor: string;
+  fogDensity: number;
+  auroraLightColor: string;
+  rinkLightColor: string;
+  landmarkLightColor: string;
+  landmarkLightIntensity: number;
+  brazierLightColorA: string;
+  brazierLightColorB: string;
+}
+
 export interface LightingSystem {
   group: THREE.Group;
   moonLight: THREE.DirectionalLight;
   setQuality: (level: QualityLevel) => void;
+  setTheme: (cfg: LightingThemeConfig, scene: THREE.Scene) => void;
   update: (
     elapsed: number,
     auroraIntensity: number,
@@ -84,6 +107,7 @@ export function createLightingSystem(): LightingSystem {
   const duskFogColor = new THREE.Color('#4d465c');
   const blueFogColor = new THREE.Color('#192846');
   const nightFogColor = new THREE.Color('#081326');
+  let landmarkBaseIntensity = 46;
 
   const tmpColor = new THREE.Color();
 
@@ -96,6 +120,31 @@ export function createLightingSystem(): LightingSystem {
         moonLight.shadow.mapSize.set(size, size);
         moonLight.shadow.map?.dispose();
         moonLight.shadow.map = null;
+      }
+    },
+    setTheme(cfg: LightingThemeConfig, scene: THREE.Scene) {
+      duskHemiSky.set(cfg.duskHemiSky);
+      blueHemiSky.set(cfg.blueHemiSky);
+      nightHemiSky.set(cfg.nightHemiSky);
+      duskHemiGround.set(cfg.duskHemiGround);
+      blueHemiGround.set(cfg.blueHemiGround);
+      nightHemiGround.set(cfg.nightHemiGround);
+      duskDirColor.set(cfg.duskDirColor);
+      blueDirColor.set(cfg.blueDirColor);
+      nightDirColor.set(cfg.nightDirColor);
+      duskFogColor.set(cfg.duskFogColor);
+      blueFogColor.set(cfg.blueFogColor);
+      nightFogColor.set(cfg.nightFogColor);
+      auroraLight.color.set(cfg.auroraLightColor);
+      rinkLightWest.color.set(cfg.rinkLightColor);
+      rinkLightCenter.color.set(cfg.rinkLightColor);
+      rinkLightEast.color.set(cfg.rinkLightColor);
+      treeLight.color.set(cfg.landmarkLightColor);
+      landmarkBaseIntensity = cfg.landmarkLightIntensity;
+      brazierLightA.color.set(cfg.brazierLightColorA);
+      brazierLightB.color.set(cfg.brazierLightColorB);
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.density = cfg.fogDensity;
       }
     },
     update(
@@ -135,7 +184,7 @@ export function createLightingSystem(): LightingSystem {
       rinkLightWest.intensity = 56 * lampScale;
       rinkLightCenter.intensity = 60 * lampScale;
       rinkLightEast.intensity = 56 * lampScale;
-      treeLight.intensity = 46 * lampScale;
+      treeLight.intensity = landmarkBaseIntensity * lampScale;
 
       // Subtle aurora pulsing tint on snow and ice (strongest in polar night)
       const auroraNightVis = THREE.MathUtils.smoothstep(nightFactor, 0.18, 0.82);

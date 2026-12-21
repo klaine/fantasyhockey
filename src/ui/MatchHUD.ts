@@ -6,6 +6,7 @@ import {
   type ArenaModifierId,
 } from '../config/modifiers';
 import { TEAMS, TEAM_ORDER, type TeamId } from '../config/teams';
+import { ARENA_THEMES } from '../world/ArenaThemes';
 import type { HostBridgeStatus, PhoneHostBridge } from '../controller/PhoneHostBridge';
 import { buildControllerUrl } from '../controller/protocol';
 import type { DifficultyLevel, GameController, MatchHUDSnapshot } from '../game/GameController';
@@ -238,7 +239,7 @@ export class MatchHUD {
               <div class="team-card-body" id="home-team-summary"></div>
               <div class="mod-picker" id="home-mod-picker">
                 <div class="mod-picker-head">
-                  <span class="mod-picker-label">ARENA MODIFIER · WEST HALF</span>
+                  <span class="mod-picker-label" id="home-arena-label">HOME · Korvatunturi Square</span>
                   <span class="mod-picker-active" id="home-mod-active-name">Classic Ice</span>
                 </div>
                 <div class="mod-chip-row" id="home-mod-grid"></div>
@@ -848,6 +849,7 @@ export class MatchHUD {
             this.selectedHome = id;
             this.selectedHomeModifier = 'none';
             if (!this.awayModifierManual) this.selectedAwayModifier = 'none';
+            this.controller.previewHomeTeam(id);
           } else {
             this.selectedAway = id;
             this.selectedAwayModifier = 'none';
@@ -1594,6 +1596,10 @@ export class MatchHUD {
 
     syncCol('home-picker-col', 'home-team-grid', 'home-team-summary', this.selectedHome);
     syncCol('away-picker-col', 'away-team-grid', 'away-team-summary', this.selectedAway);
+    const homeArenaEl = document.getElementById('home-arena-label');
+    if (homeArenaEl) {
+      homeArenaEl.textContent = `HOME · ${ARENA_THEMES[this.selectedHome].arenaName}`;
+    }
 
     const renderModPicker = (
       side: 'home' | 'away',

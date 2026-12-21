@@ -168,6 +168,7 @@ export class GameController {
   public phase: MatchPhase = 'menu';
   public onHapticEvent: ((kind: 'goal' | 'hit' | 'whistle') => void) | null = null;
   public onRinkGeometryChanged: (() => void) | null = null;
+  public onHomeTeamChanged: ((teamId: TeamId) => void) | null = null;
   private pausedPhase: ResumableMatchPhase | null = null;
   private pausedCameraMode: 'broadcast' | 'action' = 'broadcast';
   private replayReturnPhase: MatchPhase = 'playing';
@@ -307,6 +308,11 @@ export class GameController {
       `${this.homeTeam.shortName} vs ${this.awayTeam.shortName}`,
       modText ? `1ST PERIOD · ${modText}` : '1ST PERIOD FACEOFF'
     );
+  }
+
+  /** Live-previews the selected home team's surrounding arena theme on the main menu. */
+  public previewHomeTeam(teamId: TeamId): void {
+    this.onHomeTeamChanged?.(teamId);
   }
 
   /** Live-previews selected arena modifiers on the background rink while on the main menu. */
@@ -725,6 +731,7 @@ export class GameController {
     this.awaySkaters = [];
 
     this.homeTeam = TEAMS[cfg.homeTeamId];
+    this.onHomeTeamChanged?.(cfg.homeTeamId);
     const baseAway = TEAMS[cfg.awayTeamId];
     this.awayTeam = { ...baseAway, ...baseAway.awayKit };
     this.crowd.setTeamColors(this.homeTeam.primaryColor, this.awayTeam.primaryColor);

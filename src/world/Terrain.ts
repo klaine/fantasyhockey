@@ -69,7 +69,21 @@ function createGraniteBoulderGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-export function createTerrain(assets: AssetFactory): THREE.Group {
+export interface TerrainThemeConfig {
+  snowTint: string;
+  cobbleTint: string;
+  cobbleCreepColor: string;
+  boulderTint: string;
+  boulderCapColor: string;
+  sparkleColor: string;
+}
+
+export interface TerrainSystem {
+  group: THREE.Group;
+  setTheme: (cfg: TerrainThemeConfig) => void;
+}
+
+export function createTerrain(assets: AssetFactory): TerrainSystem {
   const group = new THREE.Group();
 
   // 1. Main Lapland snow terrain mesh (460m x 460m, crisp vertex detail)
@@ -114,12 +128,18 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
     metalness: 0.02,
   });
 
+  const sparkleColorUniform = { value: new THREE.Color(0.85, 0.95, 1.0) };
+  const snowCreepColorUniform = { value: new THREE.Color(0.84, 0.9, 0.97) };
+  const boulderCapColorUniform = { value: new THREE.Color(0.85, 0.91, 0.98) };
+
   // View-dependent crystalline snow sparkle glints as the camera orbits
   snowMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSparkleColor = sparkleColorUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec3 uSparkleColor;
         varying vec3 vSnowWorldPos;`
       )
       .replace(
@@ -132,6 +152,7 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec3 uSparkleColor;
         varying vec3 vSnowWorldPos;
         float snowHash21(vec2 p) {
           p = fract(p * vec2(127.1, 311.7));
@@ -150,7 +171,7 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
         vec3 facetNormal = normalize(vec3((h1 - 0.5) * 1.4, 1.0, (h2 - 0.5) * 1.4));
         float align = max(dot(facetNormal, normalize(viewDirSnow + vec3(0.36, 0.46, -0.82))), 0.0);
         float sparkle = step(0.968, h1) * smoothstep(0.986, 0.9985, align) * distFade;
-        gl_FragColor.rgb += vec3(0.85, 0.95, 1.0) * sparkle * 0.72;
+        gl_FragColor.rgb += uSparkleColor * sparkle * 0.72;
         #include <fog_fragment>`
       );
   };
@@ -209,10 +230,12 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
 
   // Noise-dithered organic snow feathering along outer plaza edges + frosty snow patches across cobbles
   cobbleMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCreepColor = snowCreepColorUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec3 uCreepColor;
         varying vec3 vCobbleWorldPos;`
       )
       .replace(
@@ -225,6 +248,7 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec3 uCreepColor;
         varying vec3 vCobbleWorldPos;
         float cobbleHash(vec2 p) {
           p = fract(p * vec2(234.34, 435.345));
@@ -251,7 +275,7 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
         float snowCreep = smoothstep(0.68, 1.04, ellipDist + (nBig - 0.5) * 0.34 + (nSmall - 0.5) * 0.14);
         // Subtle wind-blown snow patches even across the walkway stones
         float snowPatch = smoothstep(0.58, 0.82, nBig * 0.72 + nSmall * 0.28) * 0.45;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.90, 0.97), max(snowCreep * 0.55, snowPatch));
+        diffuseColor.rgb = mix(diffuseColor.rgb, uCreepColor, max(snowCreep * 0.55, snowPatch));
         diffuseColor.a *= (1.0 - snowCreep);`
       );
   };
@@ -273,10 +297,12 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
 
   // Top-down snow cap shader on granite boulders
   boulderMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCapColor = boulderCapColorUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec3 uCapColor;
         varying vec3 vBoulderNormal;`
       )
       .replace(
@@ -299,13 +325,14 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec3 uCapColor;
         varying vec3 vBoulderNormal;`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         float topSnow = smoothstep(0.45, 0.78, vBoulderNormal.y);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.91, 0.98), topSnow * 0.92);`
+        diffuseColor.rgb = mix(diffuseColor.rgb, uCapColor, topSnow * 0.92);`
       );
   };
 
@@ -346,5 +373,15 @@ export function createTerrain(assets: AssetFactory): THREE.Group {
   boulderInst.instanceMatrix.needsUpdate = true;
   group.add(boulderInst);
 
-  return group;
+  return {
+    group,
+    setTheme(cfg: TerrainThemeConfig) {
+      snowMat.color.set(cfg.snowTint);
+      cobbleMat.color.set(cfg.cobbleTint);
+      snowCreepColorUniform.value.set(cfg.cobbleCreepColor);
+      boulderMat.color.set(cfg.boulderTint);
+      boulderCapColorUniform.value.set(cfg.boulderCapColor);
+      sparkleColorUniform.value.set(cfg.sparkleColor);
+    },
+  };
 }

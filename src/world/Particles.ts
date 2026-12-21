@@ -2,9 +2,20 @@ import * as THREE from 'three';
 import { QUALITY_PRESETS, type QualityLevel } from '../config/settings';
 import type { AssetFactory } from '../core/AssetFactory';
 
+export interface ParticleThemeConfig {
+  snowColor: string;
+  smokeColor: string;
+  emberColor: string;
+  steamColor: string;
+  chimneyTops: THREE.Vector3[];
+  brazierPositions: THREE.Vector3[];
+  steamSources: THREE.Vector3[];
+}
+
 export interface ParticleSystems {
   group: THREE.Group;
   setQuality: (level: QualityLevel) => void;
+  setTheme: (cfg: ParticleThemeConfig) => void;
   update: (elapsed: number, delta: number, snowIntensity: number) => void;
 }
 
@@ -43,6 +54,7 @@ const SNOW_VERTEX = /* glsl */ `
 
 const SNOW_FRAGMENT = /* glsl */ `
   uniform sampler2D uSprite;
+  uniform vec3 uColor;
   varying float vAlpha;
 
   void main() {
@@ -50,7 +62,7 @@ const SNOW_FRAGMENT = /* glsl */ `
     vec4 tex = texture2D(uSprite, gl_PointCoord);
     float alpha = tex.a * vAlpha;
     if (alpha < 0.02) discard;
-    gl_FragColor = vec4(vec3(0.92, 0.96, 1.0), alpha);
+    gl_FragColor = vec4(uColor, alpha);
   }
 `;
 
@@ -96,6 +108,7 @@ export function createParticleSystems(
       uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
       uHeight: { value: volumeH },
       uOpacity: { value: 0.78 },
+      uColor: { value: new THREE.Color(0.92, 0.96, 1.0) },
       uSprite: { value: assets.textures.snowflakeSprite },
     },
     transparent: true,
@@ -209,21 +222,21 @@ export function createParticleSystems(
   };
 
   // 2. Cozy Rising Chimney Smoke Wisps (GPU-animated, zero popping!)
-  const smokeGeo = buildGpuPlume(chimneyTops, 12, 4.5, 7.0);
+  let smokeGeo = buildGpuPlume(chimneyTops, 12, 4.5, 7.0);
   const smokeMat = makePlumeMat(assets.textures.snowflakeSprite, '#a8bdd8', 0.24, 1.35, 3.1, 5.8, 0.95, 0.65, 1.4);
   const smokePoints = new THREE.Points(smokeGeo, smokeMat);
   smokePoints.frustumCulled = false;
   group.add(smokePoints);
 
   // 3. Brazier Floating Glowing Embers (GPU-animated additive sparks!)
-  const emberGeo = buildGpuPlume(brazierPositions, 18, 1.6, 3.0);
+  let emberGeo = buildGpuPlume(brazierPositions, 18, 1.6, 3.0);
   const emberMat = makePlumeMat(assets.textures.softGlowSprite, '#ff9d3b', 0.95, 0.42, 0.14, 2.6, 0.34, 0.34, 0.1, true);
   const emberPoints = new THREE.Points(emberGeo, emberMat);
   emberPoints.frustumCulled = false;
   group.add(emberPoints);
 
   // 4. Delicate Hot-Cocoa / Glögi Steam Wisps rising from the market stall urns
-  const steamGeo = buildGpuPlume(steamSources, 10, 2.2, 3.3);
+  let steamGeo = buildGpuPlume(steamSources, 10, 2.2, 3.3);
   const steamMat = makePlumeMat(assets.textures.snowflakeSprite, '#e8f1ff', 0.28, 0.42, 0.98, 1.65, 0.22, 0.22, 0.08);
   const steamPoints = new THREE.Points(steamGeo, steamMat);
   steamPoints.frustumCulled = false;
@@ -241,6 +254,27 @@ export function createParticleSystems(
       smokeMat.uniforms.uPixelRatio.value = pr;
       emberMat.uniforms.uPixelRatio.value = pr;
       steamMat.uniforms.uPixelRatio.value = pr;
+    },
+    setTheme(cfg: ParticleThemeConfig) {
+      snowMat.uniforms.uColor.value.set(cfg.snowColor);
+      smokeMat.uniforms.uColor.value.set(cfg.smokeColor);
+      emberMat.uniforms.uColor.value.set(cfg.emberColor);
+      steamMat.uniforms.uColor.value.set(cfg.steamColor);
+
+      const nextSmoke = buildGpuPlume(cfg.chimneyTops, 12, 4.5, 7.0);
+      smokePoints.geometry = nextSmoke;
+      smokeGeo.dispose();
+      smokeGeo = nextSmoke;
+
+      const nextEmber = buildGpuPlume(cfg.brazierPositions, 18, 1.6, 3.0);
+      emberPoints.geometry = nextEmber;
+      emberGeo.dispose();
+      emberGeo = nextEmber;
+
+      const nextSteam = buildGpuPlume(cfg.steamSources, 10, 2.2, 3.3);
+      steamPoints.geometry = nextSteam;
+      steamGeo.dispose();
+      steamGeo = nextSteam;
     },
     update(elapsed: number, _delta: number, snowIntensity: number) {
       const drawCount = Math.floor(

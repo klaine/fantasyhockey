@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 
+export interface AuroraPalette {
+  bottomColor: string;
+  midColor: string;
+  topColor: string;
+  intensityMult: number;
+}
+
 export interface AuroraSystem {
   group: THREE.Group;
+  setPalette: (palette: AuroraPalette) => void;
   update: (elapsed: number, intensity: number) => void;
 }
 
@@ -31,6 +39,9 @@ const AURORA_FRAGMENT = /* glsl */ `
   uniform float uTime;
   uniform float uIntensity;
   uniform float uSeed;
+  uniform vec3 uColorBottom;
+  uniform vec3 uColorMid;
+  uniform vec3 uColorTop;
 
   varying vec2 vUv;
 
@@ -85,13 +96,9 @@ const AURORA_FRAGMENT = /* glsl */ `
     float curtain = smoothstep(0.18, 0.86, largeCurtain * 0.68 + fineStreaks * 0.36);
 
     // Emerald green base -> luminous arctic cyan mid -> soft violet/magenta crown
-    vec3 colGreen = vec3(0.12, 0.94, 0.58);
-    vec3 colTeal = vec3(0.10, 0.74, 0.88);
-    vec3 colViolet = vec3(0.56, 0.24, 0.95);
-
     float colorWave = fbm(vec2(vUv.x * 4.5 - uTime * 0.035, vUv.y * 1.8 + uSeed));
-    vec3 col = mix(colGreen, colTeal, smoothstep(0.16, 0.52, vUv.y + colorWave * 0.14));
-    col = mix(col, colViolet, smoothstep(0.46, 0.88, vUv.y + colorWave * 0.12));
+    vec3 col = mix(uColorBottom, uColorMid, smoothstep(0.16, 0.52, vUv.y + colorWave * 0.14));
+    col = mix(col, uColorTop, smoothstep(0.46, 0.88, vUv.y + colorWave * 0.12));
 
     // Keep radiance refined so aurora shimmers crisply without washing into white bloom blobs
     float alpha = edgeFade * verticalProfile * curtain * 0.46 * uIntensity;
@@ -188,6 +195,9 @@ export function createAuroraSystem(): AuroraSystem {
         uTime: { value: 0 },
         uIntensity: { value: 1.05 },
         uSeed: { value: cfg.seed },
+        uColorBottom: { value: new THREE.Color(0.12, 0.94, 0.58) },
+        uColorMid: { value: new THREE.Color(0.10, 0.74, 0.88) },
+        uColorTop: { value: new THREE.Color(0.56, 0.24, 0.95) },
       },
       transparent: true,
       depthWrite: false,
@@ -202,12 +212,23 @@ export function createAuroraSystem(): AuroraSystem {
     materials.push(mat);
   }
 
+  let intensityMult = 1.0;
+
   return {
     group,
+    setPalette(palette: AuroraPalette) {
+      intensityMult = palette.intensityMult;
+      for (const mat of materials) {
+        mat.uniforms.uColorBottom.value.set(palette.bottomColor);
+        mat.uniforms.uColorMid.value.set(palette.midColor);
+        mat.uniforms.uColorTop.value.set(palette.topColor);
+      }
+    },
     update(elapsed: number, intensity: number) {
+      const scaled = intensity * intensityMult;
       for (const mat of materials) {
         mat.uniforms.uTime.value = elapsed;
-        mat.uniforms.uIntensity.value = intensity;
+        mat.uniforms.uIntensity.value = scaled;
       }
     },
   };

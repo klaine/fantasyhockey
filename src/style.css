@@ -361,6 +361,34 @@ body.in-match-mouse #scene-canvas:active {
   color: #ffd78d;
 }
 
+.arena-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 3px;
+  border-radius: 12px;
+}
+
+.a-btn {
+  border: none;
+  background: transparent;
+  color: #adc2de;
+  font-family: inherit;
+  font-size: 0.66rem;
+  font-weight: 500;
+  padding: 3px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.a-btn.active {
+  background: rgba(110, 247, 200, 0.22);
+  color: #8fffd9;
+}
+
 .controls-perf {
   display: flex;
   flex-direction: column;

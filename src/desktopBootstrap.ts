@@ -13,6 +13,7 @@ import { createChristmasTree } from './world/ChristmasTree';
 import { createDecorations } from './world/Decorations';
 import { createForest } from './world/Forest';
 import { createParticleSystems } from './world/Particles';
+import { ArenaThemeManager } from './world/ArenaThemes';
 import { CrowdSystem } from './visuals/CrowdSystem';
 import { GameController } from './game/GameController';
 import { Overlay } from './ui/Overlay';
@@ -78,20 +79,59 @@ export async function bootstrapDesktop(): Promise<void> {
   });
   game.onHapticEvent = (kind) => phoneBridge.sendHaptic(kind);
 
+  const santaGroup = new THREE.Group();
+  santaGroup.add(village.group, christmasTree.group, decorations.group);
+
+  const titleEyebrowEl = document.querySelector<HTMLElement>('.title-eyebrow');
+  const titleMainEl = document.querySelector<HTMLElement>('.title-main');
+
+  const arenaThemes = new ArenaThemeManager({
+    scene: engine.scene,
+    assets,
+    sky,
+    aurora,
+    lighting,
+    terrain,
+    forest,
+    particles,
+    santaGroup,
+    santaSources: {
+      chimneyTops: village.chimneyTops,
+      brazierPositions: decorations.brazierPositions,
+      steamSources: village.steamSources,
+    },
+    onThemeChanged: (meta) => {
+      if (titleEyebrowEl) titleEyebrowEl.textContent = meta.eyebrow;
+      if (titleMainEl) titleMainEl.textContent = meta.arenaName;
+      engine.markShadowsDirty();
+    },
+  });
+
+  // Track whether the user manually overrode the arena theme in the Atmosphere panel
+  let arenaThemeOverride: 'auto' | 'santa' | 'nordic' | 'sami' | 'trolls' = 'auto';
+  let currentHomeTeam: 'santa' | 'nordic' | 'sami' | 'trolls' = 'santa';
+  const syncArenaTheme = () => {
+    arenaThemes.setTheme(arenaThemeOverride === 'auto' ? currentHomeTeam : arenaThemeOverride);
+  };
+
   engine.scene.add(
     sky.group,
     aurora.group,
     lighting.group,
-    terrain,
+    terrain.group,
     rink.group,
-    village.group,
-    christmasTree.group,
-    decorations.group,
+    santaGroup,
+    arenaThemes.group,
     forest.group,
     particles.group,
     crowd.group,
     game.group
   );
+
+  game.onHomeTeamChanged = (teamId) => {
+    currentHomeTeam = teamId;
+    syncArenaTheme();
+  };
 
   // Runtime atmosphere state
   let timeOfDay = 0.92;
@@ -118,6 +158,10 @@ export async function bootstrapDesktop(): Promise<void> {
     },
     onAutoOrbitToggle: (enabled) => cameraRig.setAutoOrbit(enabled),
     onQualityChange: setQuality,
+    onArenaThemeChange: (mode) => {
+      arenaThemeOverride = mode;
+      syncArenaTheme();
+    },
   });
 
   let isExportingReplay = false;
@@ -135,8 +179,12 @@ export async function bootstrapDesktop(): Promise<void> {
     sky.update(elapsed, effectiveAurora, timeOfDay);
     aurora.update(elapsed, effectiveAurora);
     lighting.update(elapsed, boostedAurora, timeOfDay, engine.scene);
-    christmasTree.update(elapsed);
-    decorations.update(elapsed);
+    if (arenaThemes.getActiveTheme() === 'santa') {
+      christmasTree.update(elapsed);
+      decorations.update(elapsed);
+    } else {
+      arenaThemes.update(elapsed);
+    }
     forest.update(elapsed);
     particles.update(elapsed, dt, effectiveSnow);
   };

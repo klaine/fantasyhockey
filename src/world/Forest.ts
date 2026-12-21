@@ -2,8 +2,18 @@ import * as THREE from 'three';
 import type { AssetFactory } from '../core/AssetFactory';
 import { getSquareNormalizedRadius, getTerrainHeight } from './Terrain';
 
+export interface ForestThemeConfig {
+  trunkColor: string;
+  palette: [string, string, string, string];
+  snowAmount: number;
+  snowTintA: string;
+  snowTintB: string;
+  showDistantCabins: boolean;
+}
+
 export interface ForestSystem {
   group: THREE.Group;
+  setTheme: (cfg: ForestThemeConfig) => void;
   update: (elapsed: number) => void;
 }
 
@@ -118,11 +128,17 @@ export function createShaggySpruceCrownGeometry(whorlCount = 7, height = 7.4, ba
 export function applySpruceSnowAndWindShader(
   mat: THREE.MeshStandardMaterial,
   timeUniform: { value: number },
-  snowAmount = 0.62
+  snowAmount: number | { value: number } = 0.62,
+  snowTintAUniform: { value: THREE.Color } = { value: new THREE.Color(0.76, 0.85, 0.96) },
+  snowTintBUniform: { value: THREE.Color } = { value: new THREE.Color(0.92, 0.96, 1.0) }
 ): void {
+  const snowAmountUniform =
+    typeof snowAmount === 'number' ? { value: snowAmount } : snowAmount;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = timeUniform;
-    shader.uniforms.uSnowAmount = { value: snowAmount };
+    shader.uniforms.uSnowAmount = snowAmountUniform;
+    shader.uniforms.uSnowTintA = snowTintAUniform;
+    shader.uniforms.uSnowTintB = snowTintBUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -169,6 +185,8 @@ export function applySpruceSnowAndWindShader(
         '#include <common>',
         `#include <common>
         uniform float uSnowAmount;
+        uniform vec3 uSnowTintA;
+        uniform vec3 uSnowTintB;
         varying vec3 vSpruceWorldPos;
         varying vec3 vSpruceWorldNormal;
         float spruceHash(vec2 p) {
@@ -195,7 +213,7 @@ export function applySpruceSnowAndWindShader(
         float upDot = vSpruceWorldNormal.y;
         float snowThreshold = 1.0 - uSnowAmount;
         float snowMask = smoothstep(snowThreshold - 0.16, snowThreshold + 0.22, upDot + (nSnow - 0.45) * 0.36 + (nFine - 0.5) * 0.14);
-        vec3 snowTint = mix(vec3(0.76, 0.85, 0.96), vec3(0.92, 0.96, 1.0), nFine);
+        vec3 snowTint = mix(uSnowTintA, uSnowTintB, nFine);
         diffuseColor.rgb = mix(diffuseColor.rgb, snowTint, snowMask * 0.92);`
       )
       .replace(
@@ -284,7 +302,10 @@ export function createForest(assets: AssetFactory): ForestSystem {
     roughness: 0.88,
     metalness: 0.03,
   });
-  applySpruceSnowAndWindShader(crownMat, windTimeUniform, 0.64);
+  const snowAmountUniform = { value: 0.64 };
+  const snowTintAUniform = { value: new THREE.Color(0.76, 0.85, 0.96) };
+  const snowTintBUniform = { value: new THREE.Color(0.92, 0.96, 1.0) };
+  applySpruceSnowAndWindShader(crownMat, windTimeUniform, snowAmountUniform, snowTintAUniform, snowTintBUniform);
 
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
   const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, count);
@@ -340,6 +361,7 @@ export function createForest(assets: AssetFactory): ForestSystem {
     roughness: 0.3,
   });
 
+  const cabinsGroup = new THREE.Group();
   for (const [dx, dz, rotY] of distantCabins) {
     const dy = getTerrainHeight(dx, dz);
     const cabin = new THREE.Group();
@@ -355,11 +377,33 @@ export function createForest(assets: AssetFactory): ForestSystem {
     win.position.set(0, 1.35, 1.62);
 
     cabin.add(body, roof, win);
-    group.add(cabin);
+    cabinsGroup.add(cabin);
   }
+  group.add(cabinsGroup);
+
+  const tmpPaletteColors = [
+    new THREE.Color(),
+    new THREE.Color(),
+    new THREE.Color(),
+    new THREE.Color(),
+  ];
 
   return {
     group,
+    setTheme(cfg: ForestThemeConfig) {
+      trunkMat.color.set(cfg.trunkColor);
+      snowAmountUniform.value = cfg.snowAmount;
+      snowTintAUniform.value.set(cfg.snowTintA);
+      snowTintBUniform.value.set(cfg.snowTintB);
+      cabinsGroup.visible = cfg.showDistantCabins;
+      for (let p = 0; p < 4; p++) {
+        tmpPaletteColors[p].set(cfg.palette[p]);
+      }
+      for (let i = 0; i < count; i++) {
+        crownInst.setColorAt(i, tmpPaletteColors[i % 4]);
+      }
+      if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+    },
     update(elapsed: number) {
       windTimeUniform.value = elapsed;
     },

@@ -1,4 +1,7 @@
 import type { CameraPresetId, QualityLevel } from '../config/settings';
+import type { ArenaThemeId } from '../world/ArenaThemes';
+
+export type ArenaThemeMode = 'auto' | ArenaThemeId;
 
 export interface OverlayCallbacks {
   onPresetSelect: (preset: CameraPresetId) => void;
@@ -7,6 +10,7 @@ export interface OverlayCallbacks {
   onSnowChange: (value: number) => void;
   onAutoOrbitToggle: (enabled: boolean) => void;
   onQualityChange: (level: QualityLevel) => void;
+  onArenaThemeChange: (mode: ArenaThemeMode) => void;
 }
 
 export class Overlay {
@@ -96,6 +100,17 @@ export class Overlay {
         if (!level) return;
         this.setQualityUI(level);
         callbacks.onQualityChange(level);
+      });
+    });
+
+    // Arena theme selector buttons
+    const arenaButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.a-btn'));
+    arenaButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.arena as ArenaThemeMode | undefined;
+        if (!mode) return;
+        arenaButtons.forEach((b) => b.classList.toggle('active', b === btn));
+        callbacks.onArenaThemeChange(mode);
       });
     });
   }

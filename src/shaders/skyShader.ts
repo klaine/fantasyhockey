@@ -1,7 +1,22 @@
 import * as THREE from 'three';
 
+export interface SkyPalette {
+  duskHorizon: string;
+  duskMid: string;
+  duskZenith: string;
+  blueHorizon: string;
+  blueMid: string;
+  blueZenith: string;
+  nightHorizon: string;
+  nightMid: string;
+  nightZenith: string;
+  auroraGlowTint: string;
+  moonHaloTint: string;
+}
+
 export interface SkySystem {
   group: THREE.Group;
+  setPalette: (palette: SkyPalette) => void;
   update: (elapsed: number, auroraIntensity: number, nightFactor: number) => void;
 }
 
@@ -21,6 +36,17 @@ const SKY_FRAGMENT = /* glsl */ `
   uniform float uNight; // 0.0 = Arctic Kaamos Dusk, 0.5 = Blue Hour, 1.0 = Deep Polar Night
   uniform vec3 uMoonDir;
   uniform vec3 uSunDir;
+  uniform vec3 uDuskHorizon;
+  uniform vec3 uDuskMid;
+  uniform vec3 uDuskZenith;
+  uniform vec3 uBlueHorizon;
+  uniform vec3 uBlueMid;
+  uniform vec3 uBlueZenith;
+  uniform vec3 uNightHorizon;
+  uniform vec3 uNightMid;
+  uniform vec3 uNightZenith;
+  uniform vec3 uAuroraGlowTint;
+  uniform vec3 uMoonHaloTint;
 
   varying vec3 vWorldDir;
 
@@ -50,19 +76,19 @@ const SKY_FRAGMENT = /* glsl */ `
     float h = clamp(dir.y, 0.0, 1.0);
 
     // 1. Arctic Kaamos Dusk palette (0.0)
-    vec3 duskHorizon = vec3(0.68, 0.38, 0.32);
-    vec3 duskMid = vec3(0.22, 0.28, 0.48);
-    vec3 duskZenith = vec3(0.08, 0.16, 0.34);
+    vec3 duskHorizon = uDuskHorizon;
+    vec3 duskMid = uDuskMid;
+    vec3 duskZenith = uDuskZenith;
 
     // 2. Nordic Blue Hour palette (0.5)
-    vec3 blueHorizon = vec3(0.18, 0.24, 0.42);
-    vec3 blueMid = vec3(0.065, 0.125, 0.28);
-    vec3 blueZenith = vec3(0.022, 0.048, 0.13);
+    vec3 blueHorizon = uBlueHorizon;
+    vec3 blueMid = uBlueMid;
+    vec3 blueZenith = uBlueZenith;
 
     // 3. Deep Polar Night palette (1.0)
-    vec3 nightHorizon = vec3(0.055, 0.11, 0.21);
-    vec3 nightMid = vec3(0.025, 0.052, 0.125);
-    vec3 nightZenith = vec3(0.008, 0.015, 0.042);
+    vec3 nightHorizon = uNightHorizon;
+    vec3 nightMid = uNightMid;
+    vec3 nightZenith = uNightZenith;
 
     float t1 = smoothstep(0.0, 0.5, uNight);
     float t2 = smoothstep(0.5, 1.0, uNight);
@@ -89,7 +115,7 @@ const SKY_FRAGMENT = /* glsl */ `
     float nightVis = smoothstep(0.18, 0.82, uNight);
     float northFactor = smoothstep(-0.2, 0.95, -dir.z);
     float horizonBand = exp(-abs(h - 0.14) * 6.5);
-    col += vec3(0.02, 0.11, 0.10) * northFactor * horizonBand * uAuroraGlow * 0.55 * nightVis;
+    col += uAuroraGlowTint * northFactor * horizonBand * uAuroraGlow * 0.55 * nightVis;
 
     // Subtle winter Milky Way haze ribbon
     float galacticDot = dot(dir, normalize(vec3(0.58, 0.35, -0.73)));
@@ -120,8 +146,8 @@ const SKY_FRAGMENT = /* glsl */ `
 
     float crater = 0.88 + 0.12 * sin(dir.x * 260.0) * cos(dir.y * 230.0);
     col += vec3(0.92, 0.96, 1.0) * moonDisc * 1.05 * crater * moonVis;
-    col += vec3(0.52, 0.74, 1.0) * moonInnerHalo * moonVis;
-    col += vec3(0.20, 0.38, 0.68) * moonOuterHalo * moonVis;
+    col += uMoonHaloTint * moonInnerHalo * moonVis;
+    col += uMoonHaloTint * 0.42 * moonOuterHalo * moonVis;
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -138,6 +164,17 @@ export function createSkySystem(): SkySystem {
     uNight: { value: 0.92 },
     uMoonDir: { value: moonDir },
     uSunDir: { value: sunDir },
+    uDuskHorizon: { value: new THREE.Color(0.68, 0.38, 0.32) },
+    uDuskMid: { value: new THREE.Color(0.22, 0.28, 0.48) },
+    uDuskZenith: { value: new THREE.Color(0.08, 0.16, 0.34) },
+    uBlueHorizon: { value: new THREE.Color(0.18, 0.24, 0.42) },
+    uBlueMid: { value: new THREE.Color(0.065, 0.125, 0.28) },
+    uBlueZenith: { value: new THREE.Color(0.022, 0.048, 0.13) },
+    uNightHorizon: { value: new THREE.Color(0.055, 0.11, 0.21) },
+    uNightMid: { value: new THREE.Color(0.025, 0.052, 0.125) },
+    uNightZenith: { value: new THREE.Color(0.008, 0.015, 0.042) },
+    uAuroraGlowTint: { value: new THREE.Color(0.02, 0.11, 0.10) },
+    uMoonHaloTint: { value: new THREE.Color(0.52, 0.74, 1.0) },
   };
 
   const skyGeo = new THREE.SphereGeometry(360, 48, 32);
@@ -155,6 +192,19 @@ export function createSkySystem(): SkySystem {
 
   return {
     group,
+    setPalette(palette: SkyPalette) {
+      uniforms.uDuskHorizon.value.set(palette.duskHorizon);
+      uniforms.uDuskMid.value.set(palette.duskMid);
+      uniforms.uDuskZenith.value.set(palette.duskZenith);
+      uniforms.uBlueHorizon.value.set(palette.blueHorizon);
+      uniforms.uBlueMid.value.set(palette.blueMid);
+      uniforms.uBlueZenith.value.set(palette.blueZenith);
+      uniforms.uNightHorizon.value.set(palette.nightHorizon);
+      uniforms.uNightMid.value.set(palette.nightMid);
+      uniforms.uNightZenith.value.set(palette.nightZenith);
+      uniforms.uAuroraGlowTint.value.set(palette.auroraGlowTint);
+      uniforms.uMoonHaloTint.value.set(palette.moonHaloTint);
+    },
     update(elapsed: number, auroraIntensity: number, nightFactor: number) {
       uniforms.uTime.value = elapsed;
       uniforms.uAuroraGlow.value = auroraIntensity;
