@@ -1105,6 +1105,13 @@ export class GameController {
       if (awayAura.knockdownImmune) s.knockdownImmuneTimer = Math.max(s.knockdownImmuneTimer, 0.25);
     }
 
+    // Track puck carrier beating a defenseman for stylized trick-shot opportunities
+    if (this.puck.owner) {
+      const ownerList = this.puck.owner.side === 'home' ? this.homeSkaters : this.awaySkaters;
+      const carrier = ownerList.find((s) => s.id === this.puck.owner?.id);
+      if (carrier) this.updateBeatDefenderWindow(carrier);
+    }
+
     // 1. Update Controlled Player Inputs (P1 Home + optional P2 Away)
     if (this.oneTimerBuffer.home.timer > 0) {
       this.oneTimerBuffer.home.timer = Math.max(0, this.oneTimerBuffer.home.timer - delta);
@@ -1700,6 +1707,48 @@ export class GameController {
     }
   }
 
+  private isOnBreakaway(skater: Skater): boolean {
+    const attackDir = skater.side === 'home' ? 1 : -1;
+    const opps = skater.side === 'home' ? this.awaySkaters : this.homeSkaters;
+    const skaterProg = skater.pos.x * attackDir;
+    for (const opp of opps) {
+      if (opp.inPenaltyBox || opp.knockdownTimer > 0) continue;
+      const oppProg = opp.pos.x * attackDir;
+      // Opposing field skater closer to their own net (or right beside shooter blocking the break)
+      if (oppProg > skaterProg + 1.2) {
+        return false;
+      }
+      if (oppProg > skaterProg - 0.8 && Math.abs(opp.pos.z - skater.pos.z) < 2.2) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private updateBeatDefenderWindow(carrier: Skater): void {
+    const attackDir = carrier.side === 'home' ? 1 : -1;
+    const opps = carrier.side === 'home' ? this.awaySkaters : this.homeSkaters;
+    const carrierProg = carrier.pos.x * attackDir;
+
+    for (const opp of opps) {
+      if (opp.inPenaltyBox || opp.knockdownTimer > 0) {
+        carrier.defendersAheadIds.delete(opp.id);
+        continue;
+      }
+      const dx = opp.pos.x * attackDir - carrierProg;
+      const dz = Math.abs(opp.pos.z - carrier.pos.z);
+
+      if (dx > 0.25 && dx < 3.4 && dz < 3.8) {
+        carrier.defendersAheadIds.add(opp.id);
+      } else if (carrier.defendersAheadIds.has(opp.id) && dx < -0.15 && dx > -4.5 && dz < 4.5) {
+        carrier.defendersAheadIds.delete(opp.id);
+        carrier.beatDefenderTimer = 2.6;
+      } else if (dz > 6.5 || dx < -6.5) {
+        carrier.defendersAheadIds.delete(opp.id);
+      }
+    }
+  }
+
   private fireShot(
     skater: Skater,
     aimX: number,
@@ -1765,8 +1814,54 @@ export class GameController {
 
     // Keep elevation cleanly under the 1.22m crossbar so well-aimed shots bury top-shelf instead of sailing over!
     const distToNet = Math.hypot(targetNetX - skater.pos.x, aimCornerZ - skater.pos.z);
+    let desiredHeight = isSlapShot ? 0.62 + charge * 0.34 : 0.35 + Math.random() * 0.42;
+
+    // 50% stylized Trick Shot on a breakaway against goalie OR right after beating a defenseman!
+    const trickEligible =
+      inFrontOfTargetNet &&
+      distToNet > 1.8 &&
+      distToNet < 16.5 &&
+      !skater.isBoulderRolling &&
+      skater.owlLeapTimer <= 0 &&
+      (this.isOnBreakaway(skater) || skater.beatDefenderTimer > 0);
+    if (trickEligible && Math.random() < 0.5) {
+      const variants = ['spinorama', 'between_legs', 'michigan', 'toedrag_flip'] as const;
+      const chosen = variants[Math.floor(Math.random() * variants.length)];
+      const sideSign = skater.pos.z >= 0 ? -1 : 1;
+      skater.startTrickShot(chosen, sideSign);
+      skater.beatDefenderTimer = 0;
+
+      const fxColor =
+        chosen === 'spinorama'
+          ? '#5cf2ff'
+          : chosen === 'between_legs'
+            ? '#ff7ad9'
+            : chosen === 'michigan'
+              ? '#ffbf47'
+              : '#6ef7c8';
+
+      if (chosen === 'spinorama') {
+        speed *= 1.1;
+      } else if (chosen === 'between_legs') {
+        speed *= 1.12;
+        desiredHeight = Math.max(desiredHeight, 0.86);
+      } else if (chosen === 'michigan') {
+        speed *= 1.14;
+        desiredHeight = 0.96;
+      } else {
+        speed *= 1.09;
+        desiredHeight = Math.max(desiredHeight, 0.78);
+      }
+
+      this.sound.playTrickShot(skater.pos.x / 30);
+      this.hazards.spawnRingBurst(skater.pos.x, skater.pos.z, fxColor, 2.8, 0.44, 2);
+      this.hazards.spawnSparks(skater.pos.x, RINK_DIMENSIONS.iceY + 0.65, skater.pos.z, fxColor, 14, 6.0);
+      this.cameraRig.addShake(0.22);
+      this.coachManager.addMeter(skater.side, 3);
+      this.crowd.boostExcitement(0.5);
+    }
+
     const flightTime = distToNet / Math.max(speed, 12);
-    const desiredHeight = isSlapShot ? 0.62 + charge * 0.34 : 0.35 + Math.random() * 0.42;
     let liftY = THREE.MathUtils.clamp(
       (desiredHeight + 0.5 * 14.5 * flightTime * flightTime) / Math.max(flightTime, 0.16),
       1.2,
@@ -1951,6 +2046,7 @@ export class GameController {
       const opps = skater.side === 'home' ? this.awaySkaters : this.homeSkaters;
       for (const opp of opps) {
         if (!opp.inPenaltyBox && Math.hypot(opp.pos.x - skater.pos.x, opp.pos.z - skater.pos.z) < 3.4) {
+          skater.beatDefenderTimer = 2.6;
           this.coachManager.addMeter(skater.side, 8);
           this.crowd.boostExcitement(0.62);
           break;

@@ -194,6 +194,30 @@ export class SoundEngine {
     noise.stop(now + 0.1);
   }
 
+  public playTrickShot(pan = 0): void {
+    if (!this.allowPlay('trickshot', 140)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.outputNode(ctx, pan);
+
+    // Bright ascending swoosh + crisp sparkle chime layered over the shot crack
+    const freqs = [520, 780, 1040];
+    freqs.forEach((f, idx) => {
+      const t = now + idx * 0.042;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx === 2 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.28, t + 0.13);
+      g.gain.setValueAtTime(0.095, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.2);
+    });
+  }
+
   public playPostPing(pan = 0): void {
     if (!this.allowPlay('post', 90)) return;
     const ctx = this.ensureContext();

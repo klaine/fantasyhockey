@@ -6,6 +6,7 @@ import { resolveRinkBounds, resolveSkaterGoalCageCollision, type StickObstacle }
 import type { PuckOwnerRef } from './Puck';
 
 export type TrickType = 'none' | 'toedrag_left' | 'toedrag_right' | 'spin' | 'airflip';
+export type TrickShotType = 'none' | 'spinorama' | 'between_legs' | 'michigan' | 'toedrag_flip';
 
 export const SKATER_VFX_FLAG = {
   BOULDER: 1 << 0,
@@ -333,11 +334,17 @@ export class Skater implements PuckOwnerRef {
   private boulderRollAngle = 0;
   private ribbonSpinAngle = 0;
 
-  // Tricks
+  // Tricks & Stylized Trick Shots
   public trickType: TrickType = 'none';
   public trickTimer = 0;
   public trickCooldown = 0;
   public trickDir = 1;
+  public trickShotType: TrickShotType = 'none';
+  public trickShotTimer = 0;
+  public trickShotDuration = 0.52;
+  public trickShotDir = 1;
+  public beatDefenderTimer = 0;
+  public readonly defendersAheadIds = new Set<string>();
 
   // Buffs & penalties
   public speedBuffTimer = 0;
@@ -437,6 +444,10 @@ export class Skater implements PuckOwnerRef {
     this.sweepTripTimer = 0;
     this.trickTimer = 0;
     this.trickType = 'none';
+    this.trickShotTimer = 0;
+    this.trickShotType = 'none';
+    this.beatDefenderTimer = 0;
+    this.defendersAheadIds.clear();
     this.slipSpinTimer = 0;
     this.slipSpinImmunity = 0;
     this.slowDebuffTimer = 0;
@@ -479,6 +490,15 @@ export class Skater implements PuckOwnerRef {
       while (diff < -Math.PI) diff += Math.PI * 2;
       this.yaw += diff * 0.45;
     }
+  }
+
+  public startTrickShot(type: Exclude<TrickShotType, 'none'>, dir = 1): void {
+    this.trickShotType = type;
+    this.trickShotDir = dir >= 0 ? 1 : -1;
+    this.trickShotDuration =
+      type === 'spinorama' ? 0.58 : type === 'michigan' ? 0.58 : type === 'between_legs' ? 0.5 : 0.48;
+    this.trickShotTimer = this.trickShotDuration;
+    this.shotFollowThrough = Math.max(this.shotFollowThrough, 0.34);
   }
 
   public startTrick(type: TrickType, dir = 1): boolean {
@@ -541,6 +561,10 @@ export class Skater implements PuckOwnerRef {
     this.sweepTripTimer = 0;
     this.trickTimer = 0;
     this.trickType = 'none';
+    this.trickShotTimer = 0;
+    this.trickShotType = 'none';
+    this.beatDefenderTimer = 0;
+    this.defendersAheadIds.clear();
     this.slipSpinTimer = 0;
     this.owlLeapTimer = 0;
     return true;
@@ -555,6 +579,10 @@ export class Skater implements PuckOwnerRef {
     this.pokeTimer = 0;
     this.sweepTripTimer = 0;
     this.trickTimer = 0;
+    this.trickShotTimer = 0;
+    this.trickShotType = 'none';
+    this.beatDefenderTimer = 0;
+    this.defendersAheadIds.clear();
     this.slipSpinTimer = 0;
     this.owlLeapTimer = 0;
     return true;
@@ -690,6 +718,13 @@ export class Skater implements PuckOwnerRef {
     if (this.trickTimer > 0) {
       this.trickTimer = Math.max(0, this.trickTimer - delta);
       if (this.trickTimer <= 0) this.trickType = 'none';
+    }
+    if (this.trickShotTimer > 0) {
+      this.trickShotTimer = Math.max(0, this.trickShotTimer - delta);
+      if (this.trickShotTimer <= 0) this.trickShotType = 'none';
+    }
+    if (this.beatDefenderTimer > 0) {
+      this.beatDefenderTimer = Math.max(0, this.beatDefenderTimer - delta);
     }
 
     if (this.inPenaltyBox) {
@@ -1110,23 +1145,70 @@ export class Skater implements PuckOwnerRef {
     }
 
     // Shortest-path smooth upright recovery after boulder roll + carving pitch/roll lean
+    let trickShotRotY = 0;
+    let trickShotRotX = 0;
+    let trickShotRotZ = 0;
+    let trickShotLiftY = 0;
+    let trickShotAnim: RigAnimState | null = null;
+    if (this.trickShotTimer > 0 && this.trickShotType !== 'none') {
+      const p = THREE.MathUtils.clamp(1 - this.trickShotTimer / Math.max(0.1, this.trickShotDuration), 0, 1);
+      const bell = Math.sin(p * Math.PI);
+      const easeOut = 1 - Math.pow(1 - p, 2.6);
+      const d = this.trickShotDir;
+
+      if (this.trickShotType === 'spinorama') {
+        trickShotRotY = easeOut * Math.PI * 2 * d;
+        trickShotRotX = bell * 0.16;
+        trickShotRotZ = bell * 0.24 * d;
+        trickShotLiftY = bell * 0.14;
+        trickShotAnim = 'spin';
+      } else if (this.trickShotType === 'between_legs') {
+        trickShotRotY = bell * 1.28 * d;
+        trickShotRotX = bell * 0.34;
+        trickShotRotZ = -bell * 0.18 * d;
+        trickShotLiftY = bell * 0.28;
+        trickShotAnim = d >= 0 ? 'dodge_right' : 'dodge_left';
+      } else if (this.trickShotType === 'michigan') {
+        trickShotRotY = easeOut * Math.PI * 1.2 * d;
+        trickShotRotX = -bell * 0.22;
+        trickShotRotZ = bell * 0.38 * d;
+        trickShotLiftY = bell * 0.52;
+        trickShotAnim = 'shoot';
+      } else if (this.trickShotType === 'toedrag_flip') {
+        trickShotRotY = Math.sin(p * Math.PI * 1.5) * 1.15 * d;
+        trickShotRotX = bell * 0.2;
+        trickShotRotZ = bell * 0.34 * d;
+        trickShotLiftY = bell * 0.24;
+        trickShotAnim = p < 0.45 ? (d >= 0 ? 'dodge_right' : 'dodge_left') : 'shoot';
+      }
+    }
+
     if (Math.abs(this.boulderRollAngle) > 0.001) {
       let wrapped = this.boulderRollAngle % (Math.PI * 2);
       if (wrapped > Math.PI) wrapped -= Math.PI * 2;
       this.boulderRollAngle = THREE.MathUtils.lerp(wrapped, 0, 1 - Math.exp(-delta * 16));
       if (Math.abs(this.boulderRollAngle) < 0.01) this.boulderRollAngle = 0;
       r.modelRoot.rotation.x = this.boulderRollAngle;
+      r.modelRoot.rotation.y = 0;
       r.modelRoot.rotation.z = 0;
+    } else if (this.trickShotTimer > 0) {
+      r.modelRoot.rotation.x = this.leanPitch + trickShotRotX;
+      r.modelRoot.rotation.y = trickShotRotY;
+      r.modelRoot.rotation.z = this.leanRoll + trickShotRotZ;
     } else {
       r.modelRoot.rotation.x = this.leanPitch;
+      r.modelRoot.rotation.y = THREE.MathUtils.lerp(r.modelRoot.rotation.y, 0, 1 - Math.exp(-delta * 18));
+      if (Math.abs(r.modelRoot.rotation.y) < 0.005) r.modelRoot.rotation.y = 0;
       r.modelRoot.rotation.z = this.leanRoll;
     }
 
-    // Owl-Swoop graceful airborne leap arc vs grounded skating + subtle fatigue/breathing stance
+    // Owl-Swoop graceful airborne leap arc vs trick-shot hop vs grounded skating + fatigue/breathing stance
     if (this.owlLeapTimer > 0) {
       const t = 1 - this.owlLeapTimer / 0.72;
       const leapH = Math.sin(THREE.MathUtils.clamp(t, 0, 1) * Math.PI) * 0.88;
       r.modelRoot.position.y = leapH;
+    } else if (trickShotLiftY > 0.001) {
+      r.modelRoot.position.y = trickShotLiftY;
     } else {
       const fatigueCrouch = this.canAct && this.stamina < 0.28 ? -0.055 * (1 - this.stamina / 0.28) : 0;
       const idleBob = speed < 0.5 && this.canAct ? Math.sin(this.idlePhase) * 0.012 : 0;
@@ -1150,6 +1232,10 @@ export class Skater implements PuckOwnerRef {
       alignStickToIce = false;
     } else if (this.stunTimer > 0) {
       anim = 'stun';
+      alignStickToIce = false;
+    } else if (trickShotAnim) {
+      anim = trickShotAnim;
+      speedScale = trickShotAnim === 'spin' ? 1.6 : 1.25;
       alignStickToIce = false;
     } else if (this.trickType === 'spin' || this.isRibbonSpinActive || this.slipSpinTimer > 0) {
       anim = 'spin';
