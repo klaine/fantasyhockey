@@ -628,9 +628,10 @@ export class AssetFactory {
     };
 
     const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.5, 80, W * 0.5, H * 0.5, W * 0.62);
-    bgGrad.addColorStop(0, '#dae9f5');
-    bgGrad.addColorStop(0.7, '#c8dfef');
-    bgGrad.addColorStop(1, '#b6cfe4');
+    // Whiter towards the ends, where the arena light is weaker, so the whole sheet looks evenly floodlit
+    bgGrad.addColorStop(0, '#dfe9f1');
+    bgGrad.addColorStop(0.5, '#e8f0f6');
+    bgGrad.addColorStop(1, '#fafcff');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
@@ -640,14 +641,14 @@ export class AssetFactory {
       const y = rand() * H;
       const r = 45 + rand() * 145;
       const g = ctx.createRadialGradient(x, y, 4, x, y, r);
-      g.addColorStop(0, rand() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(130,174,212,0.15)');
+      g.addColorStop(0, rand() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(150,186,216,0.12)');
       g.addColorStop(1, 'rgba(205,228,245,0)');
       ctx.fillStyle = g;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
     }
 
-    const redLine = 'rgba(182, 32, 46, 0.9)';
-    const blueLine = 'rgba(26, 82, 174, 0.88)';
+    const redLine = 'rgba(188, 18, 34, 0.96)';
+    const blueLine = 'rgba(14, 66, 172, 0.95)';
     const creaseFill = 'rgba(84, 162, 224, 0.58)';
 
     const goalX = L / 2 - goalLineOffset;

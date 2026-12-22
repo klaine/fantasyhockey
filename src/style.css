@@ -1603,6 +1603,7 @@ body.is-touch-device .opt-touch-only {
 
 .sb-pp {
   color: #ff9c42;
+  white-space: nowrap;
   font-weight: 700;
 }
 
@@ -1874,6 +1875,189 @@ body.is-touch-device .event-banner.banner-compact {
   white-space: nowrap;
 }
 
+.trick-chip {
+  position: fixed;
+  bottom: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--trick, #6ef7c8);
+  background: rgba(7, 15, 32, 0.88);
+  color: var(--trick, #6ef7c8);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.trick-chip.hidden {
+  display: none;
+}
+
+.trick-chip b {
+  color: #fff;
+  font-size: 0.72rem;
+}
+
+/* Tutorial: the lesson card takes the place of banners, the scorebug and match tools */
+.tutorial-card {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 24px));
+  padding: 12px 18px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 216, 120, 0.4);
+  background: rgba(7, 15, 32, 0.9);
+  color: #e8f2ff;
+  pointer-events: auto;
+  transition: border-color 0.2s ease;
+}
+
+.tutorial-card.hidden {
+  display: none;
+}
+
+.tutorial-card.passed {
+  border-color: #6ef7c8;
+}
+
+.tutorial-card.passed .tut-title {
+  color: #6ef7c8;
+}
+
+.tut-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tut-step {
+  font-size: 0.74rem;
+  color: #a9c6e8;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tut-title {
+  font-size: 1.05rem;
+  color: #ffe296;
+}
+
+.tut-pips {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.tut-pips i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid #ffd466;
+}
+
+.tut-pips i.on {
+  background: #6ef7c8;
+  border-color: #6ef7c8;
+}
+
+.tut-how,
+.tut-hint {
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.tut-hint {
+  color: #ffc08a;
+}
+
+.tut-hint:empty {
+  display: none;
+}
+
+.tut-how kbd {
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 226, 150, 0.5);
+  background: rgba(255, 226, 150, 0.12);
+  color: #ffe296;
+  font: 700 0.8rem/1.4 inherit;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.tut-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.tut-actions button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+body.in-tutorial .scorebug,
+body.in-tutorial .mtc-rotate-hint {
+  display: none !important;
+}
+
+/* Side cards sit at the top in short windows; keep the lesson between them */
+@media (max-height: 520px) {
+  body.in-tutorial:not(.is-touch-device) .tutorial-card {
+    top: 8px;
+    width: min(560px, calc(100vw - 400px));
+    padding: 8px 14px 6px;
+  }
+
+  body.in-tutorial:not(.is-touch-device) .tut-how {
+    font-size: 0.8rem;
+  }
+}
+
+.btn-tutorial.is-new {
+  border-color: rgba(255, 216, 120, 0.6);
+  color: #ffe296;
+}
+
+body.is-touch-device .tutorial-card {
+  top: max(6px, env(safe-area-inset-top));
+  padding: 7px 12px 6px;
+}
+
+body.is-touch-device .tut-how,
+body.is-touch-device .tut-hint {
+  margin-top: 3px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.trick-ready .mtc-shoot {
+  box-shadow: 0 0 0 3px #ffe08a, 0 0 22px rgba(255, 224, 138, 0.7);
+}
+
+.trick-guide-title {
+  margin: 18px 0 4px;
+  font-size: 1rem;
+  color: #ffe296;
+}
+
+.trick-guide-note {
+  margin: 0 0 10px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #a9c6e8;
+}
+
 .hud-keys-strip b {
   color: #ffe296;
 }
@@ -1968,6 +2152,14 @@ body.is-touch-device .event-banner.banner-compact {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.66rem;
   color: #ffd875;
+}
+
+/* Below this width the key legend and Atmosphere button collide with the cards and scorebug during play */
+@media (max-width: 1310px) {
+  .hud-keys-strip,
+  body:has(.match-hud:not(.hidden)) .controls-panel {
+    display: none;
+  }
 }
 
 @media (max-width: 1120px) {
@@ -2090,6 +2282,72 @@ body.is-touch-device .event-banner.banner-compact {
   flex-direction: column;
   justify-content: space-between;
   padding: 16px;
+}
+
+/* Automatic goal replay: title and skip only */
+.replay-auto-bar {
+  display: none;
+}
+
+.replay-hud.auto .replay-dock,
+.replay-hud.auto .replay-clips-bar {
+  display: none;
+}
+
+.replay-hud.auto .replay-auto-bar {
+  display: flex;
+  gap: 10px;
+  align-self: flex-end;
+}
+
+.replay-auto-bar button {
+  pointer-events: auto;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(164, 212, 255, 0.3);
+  background: rgba(7, 15, 32, 0.88);
+  color: #eaf4ff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.replay-auto-bar button:hover {
+  background: rgba(30, 54, 96, 0.92);
+}
+
+.replay-auto-bar .rp-key {
+  display: inline-block;
+  width: auto;
+  height: auto;
+  padding: 1px 6px;
+  margin-left: 8px;
+  opacity: 0.65;
+}
+
+.replay-wipe {
+  position: fixed;
+  inset: 0 -30vw;
+  z-index: 29;
+  pointer-events: none;
+  visibility: hidden;
+  background: linear-gradient(100deg, transparent 0 8%, var(--wipe, #6ef7c8) 8% 12%, #0b1730 12% 88%, var(--wipe, #6ef7c8) 88% 92%, transparent 92%);
+}
+
+.replay-wipe.run {
+  animation: replay-wipe 0.55s cubic-bezier(0.5, 0, 0.8, 0.4);
+}
+
+@keyframes replay-wipe {
+  from {
+    visibility: visible;
+    transform: none;
+  }
+  to {
+    visibility: visible;
+    transform: translateX(130vw);
+  }
 }
 
 .replay-topbar {
@@ -4642,6 +4900,13 @@ input:focus-visible,
   font-variant-numeric: tabular-nums;
 }
 
+.bs-scorer {
+  margin-top: 4px;
+  text-align: center;
+  font-size: 0.78rem;
+  color: #ffe9b0;
+}
+
 /* Sustained Low-FPS Suggestion Toast */
 .perf-toast {
   position: fixed;
@@ -4769,4 +5034,14 @@ input:focus-visible,
   line-height: 1.28;
   color: #b5cbe4;
   min-height: 1.7em;
+}
+
+/* Desktop scorebug is taller than the touch one: keep callouts and the FPS prompt clear of it */
+body:not(.is-touch-device) .event-banner.banner-compact,
+body:not(.is-touch-device):has(.match-hud:not(.hidden)) .perf-toast {
+  top: 94px;
+}
+
+body:not(.is-touch-device) #app:has(.perf-toast) .event-banner.banner-compact {
+  top: 134px;
 }

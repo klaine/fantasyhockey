@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
 import { resolveRinkBounds, resolveSkaterGoalCageCollision, type StickObstacle } from './Physics';
 import type { IceModifierSample, Skater } from './Skater';
+import { SnowSpray } from './SnowSpray';
 
 export type IcePatchKind = 'frost_ribbon' | 'molasses' | 'mucus' | 'snot_slush' | 'stink_cloud';
 
@@ -84,6 +85,7 @@ export type ReplayVfxEvent =
       speed: number;
       gravity: number;
     }
+  | { kind: 'snow'; x: number; z: number; dx: number; dz: number; count: number; power: number }
   | { kind: 'goal_light'; netSide: 'west' | 'east'; duration: number };
 
 export interface ActiveCoachVfxContext {
@@ -393,13 +395,7 @@ export class HazardsAndVFX {
   private readonly sparkMatCache = new Map<string, THREE.MeshBasicMaterial>();
   private readonly sparkMatSet = new Set<THREE.Material>();
   private readonly reindeerHitCooldown = new Map<string, number>();
-  private readonly iceCarveGeo = (() => {
-    const g = new THREE.PlaneGeometry(0.11, 1.0);
-    g.rotateX(-Math.PI / 2);
-    return g;
-  })();
-  private readonly iceCarves: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; age: number; life: number }[] = [];
-  private iceCarveCursor = 0;
+  private readonly snow = new SnowSpray();
   private readonly tmpIceSample: IceModifierSample = {
     speedMult: 1.0,
     gripMult: 1.0,
@@ -428,8 +424,8 @@ export class HazardsAndVFX {
       this.ringGeo,
       this.discGeo,
       this.bellGeo,
-      this.iceCarveGeo,
     ]);
+    this.group.add(this.snow.points);
     this.sleighGroup = buildMiniSantaSleigh();
     this.sleighGroup.visible = false;
     this.group.add(this.sleighGroup);
@@ -592,10 +588,7 @@ export class HazardsAndVFX {
     this.refCharmHalo.visible = false;
     for (const w of this.windStreaks) w.mesh.visible = false;
     for (const c of this.auroraCurtains) c.visible = false;
-    for (const sc of this.iceCarves) {
-      sc.age = sc.life;
-      sc.mesh.visible = false;
-    }
+    this.snow.clear();
     if (this.decoy) {
       this.group.remove(this.decoy.group);
       this.disposeObjectTree(this.decoy.group);
@@ -1335,36 +1328,10 @@ export class HazardsAndVFX {
     }
   }
 
-  /**
-   * Stamps a thin fading white skate-cut mark onto the ice using a bounded 48-decal ring buffer.
-   */
-  public spawnIceCarve(x: number, z: number, yaw: number, length = 1.15): void {
-    const MAX_CARVES = 48;
-    const life = 3.2;
-    let slot: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; age: number; life: number };
-    if (this.iceCarves.length < MAX_CARVES) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: '#eef8ff',
-        transparent: true,
-        opacity: 0.34,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(this.iceCarveGeo, mat);
-      mesh.position.y = RINK_DIMENSIONS.iceY + 0.005;
-      this.group.add(mesh);
-      slot = { mesh, mat, age: 0, life };
-      this.iceCarves.push(slot);
-    } else {
-      slot = this.iceCarves[this.iceCarveCursor % MAX_CARVES];
-      this.iceCarveCursor = (this.iceCarveCursor + 1) % MAX_CARVES;
-      slot.age = 0;
-      slot.life = life;
-    }
-    slot.mesh.position.set(x, RINK_DIMENSIONS.iceY + 0.005, z);
-    slot.mesh.rotation.y = yaw;
-    slot.mesh.scale.set(1, 1, THREE.MathUtils.clamp(length, 0.5, 2.1));
-    slot.mat.opacity = 0.34;
-    slot.mesh.visible = true;
+  /** Shaved ice thrown up by blades, along world direction (dx, dz). Power is roughly metres per second. */
+  public spawnSnow(x: number, z: number, dx: number, dz: number, count: number, power: number): void {
+    this.recordEmit({ kind: 'snow', x, z, dx, dz, count, power });
+    this.snow.emit(x, z, dx, dz, count, power);
   }
 
   public isPointInStinkCloud(x: number, z: number): boolean {
@@ -1549,6 +1516,9 @@ export class HazardsAndVFX {
       case 'sparks':
         this.spawnSparks(ev.x, ev.y, ev.z, ev.color, ev.count, ev.speed, ev.gravity);
         break;
+      case 'snow':
+        this.snow.emit(ev.x, ev.z, ev.dx, ev.dz, ev.count, ev.power);
+        break;
       case 'goal_light':
         break;
     }
@@ -1718,16 +1688,6 @@ export class HazardsAndVFX {
     }
 
     // 4. Santa's Sleigh Flyby (rich golden stardust rain!)
-    for (let i = 0; i < this.iceCarves.length; i++) {
-      const sc = this.iceCarves[i];
-      if (!sc.mesh.visible) continue;
-      sc.age += delta;
-      if (sc.age >= sc.life) {
-        sc.mesh.visible = false;
-      } else {
-        sc.mat.opacity = 0.34 * (1 - sc.age / sc.life);
-      }
-    }
     if (this.sleighTimer > 0) {
       this.sleighTimer -= delta;
       this.sleighGroup.position.x += this.sleighDir * 22 * delta;
@@ -1967,7 +1927,9 @@ export class HazardsAndVFX {
       }
     }
 
-    // 13. Sparks & ice spray
+    this.snow.update(delta);
+
+    // 13. Sparks
     for (let i = this.sparks.length - 1; i >= 0; i--) {
       const sp = this.sparks[i];
       sp.age += delta;

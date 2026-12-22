@@ -3,6 +3,13 @@ import { RINK_DIMENSIONS } from '../config/settings';
 import { buildRefereeRig, type ArticulatedRig } from '../visuals/CharacterBuilder';
 import { resolveRinkBounds, resolveSkaterGoalCageCollision } from './Physics';
 
+export type FoulKind =
+  | 'TRIPPING'
+  | 'BOARDING'
+  | 'SLASHING'
+  | 'INTERFERENCE'
+  | 'GOALIE INTERFERENCE';
+
 export type RefSignal = 'none' | 'faceoff_drop' | 'delayed_penalty' | 'delayed_offside' | 'goal' | 'distracted';
 
 export class Referee {
@@ -88,7 +95,7 @@ export class Referee {
   }
 
   /**
-   * Evaluates whether the Referee spots and calls a Tripping or Boarding foul!
+   * Evaluates whether the Referee spots and calls a foul!
    * Accounts for Stinky Fish distraction, Stink-Cloud blindness, and Santa's Nice List charm.
    */
   public evaluateFoul(
@@ -96,7 +103,7 @@ export class Referee {
     offenderId: string,
     foulX: number,
     foulZ: number,
-    reason: 'TRIPPING' | 'BOARDING',
+    reason: FoulKind,
     inStinkCloud: boolean,
     rulesEnabled: boolean
   ): { called: boolean; ignoredReason?: string } {
@@ -210,6 +217,12 @@ export class Referee {
     } else {
       this.rig.setAnimState('coach_idle');
     }
+    const body = this.rig.body;
+    if (body) {
+      const ease = 1 - Math.exp(-delta * 6);
+      body.motion.speed += (speed - body.motion.speed) * ease;
+      body.motion.effort += ((speed > 0.8 ? 0.7 : 0) - body.motion.effort) * ease;
+    }
     this.rig.updateAnimation(delta, false);
 
     this.sync();
@@ -231,6 +244,11 @@ export class Referee {
     this.group.position.set(x, y, z);
     this.group.rotation.y = yaw;
     this.rig.setAnimState(anim);
+    const motion = this.rig.body?.motion;
+    if (motion) {
+      motion.speed = anim === 'skate' ? 4 : 0;
+      motion.effort = anim === 'skate' ? 0.7 : 0;
+    }
     this.rig.updateAnimation(animDelta, false);
   }
 

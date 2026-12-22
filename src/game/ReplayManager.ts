@@ -1,3 +1,4 @@
+import type { BodyMotionSample, SkatingPose } from '../visuals/SkatingPose';
 import * as THREE from 'three';
 import type { RigAnimState } from '../visuals/CharacterBuilder';
 import type { CoachManager } from './CoachManager';
@@ -32,9 +33,13 @@ export interface ReplaySkaterSample {
   vfxFlags: number;
   orbColor: string;
   hasPuck: boolean;
+  modelRotY: number;
+  modelRotZ: number;
+  motion: BodyMotionSample;
 }
 
 export interface ReplayGoalieSample {
+  motion: BodyMotionSample;
   x: number;
   y: number;
   z: number;
@@ -50,6 +55,7 @@ export interface ReplayGoalieSample {
   missSideSign?: number;
   missHigh?: boolean;
   missGlove?: boolean;
+  reach?: { x: number; y: number; z: number; glove: boolean };
 }
 
 export interface ReplayFrame {
@@ -155,6 +161,9 @@ const MAX_STORED_GOALS = 20;
 const NOOP_GIFT = () => {};
 const NOOP_REINDEER = () => {};
 
+const captureBody = (body: SkatingPose | null): BodyMotionSample =>
+  body ? body.captureMotion() : { action: 'none', values: [] };
+
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = b - a;
   while (diff > Math.PI) diff -= Math.PI * 2;
@@ -185,6 +194,7 @@ export class ReplayManager {
 
   // Active playback state
   public active = false;
+  private loop = true;
   private playbackFrames: ReplayFrame[] = [];
   private playbackEvents: TimestampedVfxEvent[] = [];
   private playbackEventCursor = 0;
@@ -512,7 +522,23 @@ export class ReplayManager {
     return true;
   }
 
+  /** Plays part of the clip once and then holds the last frame. */
+  public playOnce(fromSec: number, toSec: number): void {
+    const dur = this.getPlaybackDuration();
+    this.trimStartSec = THREE.MathUtils.clamp(fromSec, 0, dur);
+    this.trimEndSec = THREE.MathUtils.clamp(toSec, this.trimStartSec, dur);
+    this.loop = false;
+    this.seekTo(this.trimStartSec);
+  }
+
+  /** Back to the whole clip on repeat. */
+  public playLooped(): void {
+    this.loop = true;
+    this.resetTrim();
+  }
+
   public stopReplay(): void {
+    this.loop = true;
     this.active = false;
     this.playbackFrames = [];
     this.playbackEvents = [];
@@ -701,7 +727,9 @@ export class ReplayManager {
       );
     } else if (this.playing) {
       this.playheadSec += delta * this.speed;
-      if (this.playheadSec < rangeStart || this.playheadSec >= rangeEnd) {
+      if (!this.loop) {
+        this.playheadSec = THREE.MathUtils.clamp(this.playheadSec, rangeStart, rangeEnd);
+      } else if (this.playheadSec < rangeStart || this.playheadSec >= rangeEnd) {
         this.playheadSec = rangeStart;
         this.needsTrailReset = true;
         this.needsVfxRebuild = true;
@@ -751,7 +779,7 @@ export class ReplayManager {
             this.tmpReplayShotPos,
             Math.hypot(puckVxPre, puckVzPre) > 1.0 ? puckVxPre : Math.sin(lerpAngle(a.yaw, b.yaw, alpha)),
             Math.hypot(puckVxPre, puckVzPre) > 1.0 ? puckVzPre : Math.cos(lerpAngle(a.yaw, b.yaw, alpha)),
-            a.windup > 0.2
+            b.motion.action === 'none' ? 'wrist' : b.motion.action
           );
         }
       }
@@ -770,7 +798,14 @@ export class ReplayManager {
         use.orbColor,
         use.hasPuck,
         animDelta,
-        stickObstacles
+        stickObstacles,
+        {
+          a: a.motion,
+          b: b.motion,
+          alpha,
+          rotY: lerpAngle(a.modelRotY, b.modelRotY, alpha),
+          rotZ: lerpAngle(a.modelRotZ, b.modelRotZ, alpha),
+        }
       );
     }
 
@@ -803,7 +838,9 @@ export class ReplayManager {
         missPhase,
         use.missSideSign ?? 1,
         use.missHigh ?? false,
-        use.missGlove ?? true
+        use.missGlove ?? true,
+        use.reach,
+        { a: a.motion, b: b.motion, alpha }
       );
     }
 
@@ -976,6 +1013,9 @@ export class ReplayManager {
         vfxFlags: vfxState.vfxFlags,
         orbColor: vfxState.orbColor,
         hasPuck: puck.owner?.id === s.id,
+        modelRotY: s.rig.modelRoot.rotation.y,
+        modelRotZ: s.rig.modelRoot.rotation.z,
+        motion: captureBody(s.rig.body),
       };
     }
 
@@ -1003,6 +1043,8 @@ export class ReplayManager {
         missSideSign: extras.missSideSign,
         missHigh: extras.missHigh,
         missGlove: extras.missGlove,
+        reach: extras.reach,
+        motion: captureBody(g.rig.body),
       };
     }
 

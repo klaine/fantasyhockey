@@ -26,6 +26,8 @@ export interface LightingThemeConfig {
 export interface LightingSystem {
   group: THREE.Group;
   moonLight: THREE.DirectionalLight;
+  /** Arena light over centre ice; its shadows follow the players. */
+  playLight: THREE.SpotLight;
   setQuality: (level: QualityLevel) => void;
   setTheme: (cfg: LightingThemeConfig, scene: THREE.Scene) => void;
   update: (
@@ -35,6 +37,10 @@ export interface LightingSystem {
     scene: THREE.Scene
   ) => void;
 }
+
+/** Much above this the ice under the light starts to glow and hazes over the players. The play light carries most of the brightness on the ice, or its shadows would wash out. */
+const PLAY_LIGHT = 74;
+const RINK_FILL = 7;
 
 export function createLightingSystem(): LightingSystem {
   const group = new THREE.Group();
@@ -64,18 +70,23 @@ export function createLightingSystem(): LightingSystem {
   auroraLight.position.set(12, 42, -75);
   group.add(auroraLight);
 
-  // 4. Three balanced warm stadium light pools spanning the full 60m regulation ice sheet
-  const rinkLightWest = new THREE.PointLight('#ffbe6b', 56, 50, 1.45);
-  rinkLightWest.position.set(-20.0, 11.2, 0);
-  group.add(rinkLightWest);
+  // 4. Arena light over the full 60m regulation ice sheet
+  // High enough to cover the whole sheet, and south of centre so shadows fall away from the broadcast camera
+  const playLight = new THREE.SpotLight('#ffe2b8', PLAY_LIGHT, 110, 1.15, 0.28, 1);
+  playLight.position.set(0, 25, 9);
+  playLight.target.position.set(0, 0, -1.5);
+  playLight.castShadow = true;
+  playLight.shadow.mapSize.set(4096, 2048);
+  playLight.shadow.focus = 0.55;
+  playLight.shadow.camera.near = 12;
+  playLight.shadow.bias = -0.0004;
+  playLight.shadow.normalBias = 0.02;
+  group.add(playLight, playLight.target);
 
-  const rinkLightCenter = new THREE.PointLight('#ffc878', 60, 52, 1.45);
-  rinkLightCenter.position.set(0.0, 11.8, 0);
-  group.add(rinkLightCenter);
-
-  const rinkLightEast = new THREE.PointLight('#ffbe6b', 56, 50, 1.45);
-  rinkLightEast.position.set(20.0, 11.2, 0);
-  group.add(rinkLightEast);
+  // One soft fill for all of it: every extra light is paid for by every pixel on screen
+  const rinkFill = new THREE.PointLight('#ffc878', RINK_FILL, 80, 0.9);
+  rinkFill.position.set(0, 12.5, 0);
+  group.add(rinkFill);
 
   // 5. Giant Christmas Tree warm golden glow
   const treeLight = new THREE.PointLight('#ffad4a', 46, 28, 1.55);
@@ -110,16 +121,24 @@ export function createLightingSystem(): LightingSystem {
   let landmarkBaseIntensity = 46;
 
   const tmpColor = new THREE.Color();
+  const white = new THREE.Color('#ffffff');
 
   return {
     group,
     moonLight,
+    playLight,
     setQuality(level: QualityLevel) {
       const size = QUALITY_PRESETS[level].shadowMapSize;
       if (moonLight.shadow.mapSize.width !== size) {
         moonLight.shadow.mapSize.set(size, size);
         moonLight.shadow.map?.dispose();
         moonLight.shadow.map = null;
+      }
+      const wide = level === 'high' ? 4096 : level === 'medium' ? 2048 : 256;
+      if (playLight.shadow.mapSize.width !== wide) {
+        playLight.shadow.mapSize.set(wide, wide / 2);
+        playLight.shadow.map?.dispose();
+        playLight.shadow.map = null;
       }
     },
     setTheme(cfg: LightingThemeConfig, scene: THREE.Scene) {
@@ -136,9 +155,8 @@ export function createLightingSystem(): LightingSystem {
       blueFogColor.set(cfg.blueFogColor);
       nightFogColor.set(cfg.nightFogColor);
       auroraLight.color.set(cfg.auroraLightColor);
-      rinkLightWest.color.set(cfg.rinkLightColor);
-      rinkLightCenter.color.set(cfg.rinkLightColor);
-      rinkLightEast.color.set(cfg.rinkLightColor);
+      playLight.color.set(cfg.rinkLightColor).lerp(white, 0.45);
+      rinkFill.color.set(cfg.rinkLightColor);
       treeLight.color.set(cfg.landmarkLightColor);
       landmarkBaseIntensity = cfg.landmarkLightIntensity;
       brazierLightA.color.set(cfg.brazierLightColorA);
@@ -181,9 +199,8 @@ export function createLightingSystem(): LightingSystem {
 
       // Warm village & rink stadium lights glow softly in dusk and shine brilliantly as night falls
       const lampScale = THREE.MathUtils.lerp(0.55, 1.0, THREE.MathUtils.smoothstep(nightFactor, 0.1, 0.75));
-      rinkLightWest.intensity = 56 * lampScale;
-      rinkLightCenter.intensity = 60 * lampScale;
-      rinkLightEast.intensity = 56 * lampScale;
+      playLight.intensity = PLAY_LIGHT * lampScale;
+      rinkFill.intensity = RINK_FILL * lampScale;
       treeLight.intensity = landmarkBaseIntensity * lampScale;
 
       // Subtle aurora pulsing tint on snow and ice (strongest in polar night)

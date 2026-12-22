@@ -15,12 +15,19 @@ import { createForest } from './world/Forest';
 import { createParticleSystems } from './world/Particles';
 import { ArenaThemeManager } from './world/ArenaThemes';
 import { CrowdSystem } from './visuals/CrowdSystem';
+import { mergeStatic } from './core/mergeStatic';
+import { setContactShadow } from './visuals/CharacterBuilder';
+import { IceMirror, REFLECT_LAYER, SkateMarks } from './world/IceSurface';
 import { GameController } from './game/GameController';
 import { Overlay } from './ui/Overlay';
 import { MatchHUD } from './ui/MatchHUD';
 import { PhoneHostBridge } from './controller/PhoneHostBridge';
 import type { ReplayExportHooks } from './game/ReplayExporter';
 import type { QualityLevel } from './config/settings';
+
+/** Longest stretch simulated in one frame; anything longer (tab switch, hitch) is skipped. */
+const MAX_FRAME_SEC = 0.125;
+const MAX_SIM_STEP_SEC = 1 / 60;
 
 export async function bootstrapDesktop(): Promise<void> {
   const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement | null;
@@ -73,6 +80,20 @@ export async function bootstrapDesktop(): Promise<void> {
   const game = new GameController(rink, cameraRig, crowd, canvas, engine.camera);
   game.onRinkGeometryChanged = () => engine.markShadowsDirty();
 
+  // Living ice: skate marks, reflections and player shadows
+  const skateMarks = new SkateMarks();
+  const iceMirror = new IceMirror();
+  let iceDelta = 0;
+  game.onIceResurfaced = (sweeping) => skateMarks.resurface(sweeping);
+  engine.setPlayShadows(lighting.playLight, game.group);
+  engine.beforeRender = () => {
+    engine.withoutShadowPass(() => {
+      skateMarks.render(engine.renderer, iceDelta);
+      iceMirror.render(engine.renderer, engine.scene, engine.camera);
+    });
+    iceDelta = 0;
+  };
+
   // Serverless WebRTC 2P Phone Controller bridge (Trystero — supports Home P1 & Away P2!)
   const phoneBridge = new PhoneHostBridge((side, remoteState) => {
     game.setPhoneInput(side, remoteState);
@@ -81,6 +102,10 @@ export async function bootstrapDesktop(): Promise<void> {
 
   const santaGroup = new THREE.Group();
   santaGroup.add(village.group, christmasTree.group, decorations.group);
+  mergeStatic(santaGroup, (t) => {
+    christmasTree.update(t);
+    decorations.update(t);
+  });
 
   const titleEyebrowEl = document.querySelector<HTMLElement>('.title-eyebrow');
   const titleMainEl = document.querySelector<HTMLElement>('.title-main');
@@ -127,6 +152,9 @@ export async function bootstrapDesktop(): Promise<void> {
     crowd.group,
     game.group
   );
+  engine.scene.traverse((o) => {
+    if ((o as THREE.Light).isLight) o.layers.enable(REFLECT_LAYER);
+  });
 
   game.onHomeTeamChanged = (teamId) => {
     currentHomeTeam = teamId;
@@ -138,11 +166,15 @@ export async function bootstrapDesktop(): Promise<void> {
   let auroraIntensity = 1.05;
   let snowIntensity = 0.85;
 
+  engine.onPixelRatio = (ratio) => particles.setPixelRatio(ratio);
   const setQuality = (level: QualityLevel) => {
     engine.setQuality(level);
     lighting.setQuality(level);
     particles.setQuality(level);
     crowd.setQuality(level);
+    skateMarks.setResolution(level === 'high' ? 4096 : level === 'medium' ? 2048 : 1024);
+    iceMirror.setEnabled(level === 'high');
+    setContactShadow(level === 'low' ? 1 : 0.6);
   };
 
   const overlay = new Overlay({
@@ -245,6 +277,7 @@ export async function bootstrapDesktop(): Promise<void> {
     }, 220);
   });
 
+  const cutIce = skateMarks.cut.bind(skateMarks);
   const clock = new THREE.Clock();
   let firstFrameDone = false;
   let frameCount = 0;
@@ -260,25 +293,37 @@ export async function bootstrapDesktop(): Promise<void> {
     }
 
     const rawDelta = clock.getDelta();
-    const delta = Math.min(rawDelta, 0.05);
-    elapsed += delta;
+    const delta = Math.min(rawDelta, MAX_FRAME_SEC);
 
-    // Step fantasy hockey match, skaters, goalies, puck, referee, coaches, hazards & crowd
-    game.update(delta, elapsed);
+    // Split long frames into steps of at most 1/60 s: the match keeps real-time speed at low frame rates,
+    // and physics never sees a larger step than the one gameplay is tuned for.
+    const gameDelta = game.warpTime(delta);
+    const steps = Math.max(1, Math.ceil(gameDelta / MAX_SIM_STEP_SEC - 0.05));
+    for (let i = 0; i < steps; i++) {
+      elapsed += gameDelta / steps;
+      game.update(gameDelta / steps, elapsed);
+    }
+    game.updateAmbience(delta);
+    rink.setNearTowersFaded(
+      engine.camera.position.z > 11 && !['menu', 'showcase', 'lineup'].includes(game.phase)
+    );
     updateWorld(delta);
+    iceDelta = delta;
     engine.render();
+    game.traceSkates(cutIce);
 
     // Sync HUD snapshot & live phone controller telemetry
     const hudSnapshot = game.getHUDSnapshot();
     matchHud.sync(hudSnapshot);
     phoneBridge.syncHUD(hudSnapshot);
 
+    engine.tuneResolution(rawDelta);
     frameCount++;
     fpsAccum += rawDelta;
     if (fpsAccum >= 0.5) {
       const fps = frameCount / fpsAccum;
       overlay.setPerfStats(fps);
-      if (firstFrameDone && !fpsPromptShown && engine.getQuality() !== 'low') {
+      if (firstFrameDone && !fpsPromptShown && !engine.canTuneResolution && engine.getQuality() !== 'low') {
         if (fps < 26) {
           lowFpsTicks++;
           if (lowFpsTicks >= 8) {

@@ -82,7 +82,11 @@ export class CrowdSystem {
   private readonly dummy = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
   private activeCount = 340;
-  private excitement = 0.14;
+  /** How worked up each side's fans are right now, 0..1. */
+  private readonly heat = { home: 0.14, away: 0.14 };
+  /** Which way the match is swinging: -1 away .. 1 home. */
+  private momentum = 0;
+  private tension = 0;
   private waveTimer = 0;
 
   // Continuous integrated animation phases (prevents frequency-modulation strobing/flicker!)
@@ -286,11 +290,48 @@ export class CrowdSystem {
     this.armRInst.count = this.activeCount;
   }
 
-  public boostExcitement(amount: number, triggerWave = false): void {
-    this.excitement = Math.min(1.0, Math.max(this.excitement, amount));
-    if (triggerWave) {
-      this.waveTimer = 4.5;
+  /** Excites the stands. With a side, the other side's fans react much less. */
+  public boostExcitement(amount: number, triggerWave = false, side?: 'home' | 'away'): void {
+    for (const fans of ['home', 'away'] as const) {
+      const share = side && side !== fans ? amount * 0.35 : amount;
+      this.heat[fans] = Math.min(1, Math.max(this.heat[fans], share));
     }
+    if (triggerWave) this.waveTimer = 4.5;
+  }
+
+  /** Something went well for a side: its fans stay livelier for the next half minute or so. */
+  public swingMomentum(side: 'home' | 'away', amount: number): void {
+    this.momentum = THREE.MathUtils.clamp(this.momentum + (side === 'home' ? amount : -amount), -1, 1);
+  }
+
+  /** Takes the air out of one side's fans. */
+  public deflate(side: 'home' | 'away'): void {
+    this.heat[side] = 0;
+  }
+
+  /** 0..1 how much is at stake in the current play. */
+  public setTension(tension: number): void {
+    this.tension = tension;
+  }
+
+  public getMomentum(): number {
+    return this.momentum;
+  }
+
+  /** 0..1 loudness of the stands; the home side has more voices. */
+  public getEnergy(): number {
+    return this.heat.home * 0.65 + this.heat.away * 0.35;
+  }
+
+  public resetMood(): void {
+    this.momentum = 0;
+    this.tension = 0;
+    this.heat.home = this.heat.away = 0.3;
+  }
+
+  private restingHeat(side: 'home' | 'away'): number {
+    const swing = side === 'home' ? this.momentum : -this.momentum;
+    return THREE.MathUtils.clamp(0.14 + swing * (swing > 0 ? 0.26 : 0.1) + this.tension * 0.2, 0.03, 0.6);
   }
 
   private applyColors(): void {
@@ -318,10 +359,14 @@ export class CrowdSystem {
   }
 
   public update(_elapsed: number, delta: number): void {
-    this.excitement = THREE.MathUtils.lerp(this.excitement, 0.14, Math.min(1, delta * 0.65));
+    this.momentum *= Math.exp(-delta * 0.03);
+    for (const side of ['home', 'away'] as const) {
+      this.heat[side] = THREE.MathUtils.lerp(this.heat[side], this.restingHeat(side), Math.min(1, delta * 0.65));
+    }
     if (this.waveTimer > 0) this.waveTimer = Math.max(0, this.waveTimer - delta);
 
-    const ex = this.excitement;
+    const ex = Math.max(this.heat.home, this.heat.away);
+    const neutralHeat = (this.heat.home + this.heat.away) / 2;
 
     // Smoothly integrate animation phases (never multiply elapsed by a changing frequency!)
     this.hopPhase += delta * (2.2 + ex * 5.6);
@@ -346,7 +391,8 @@ export class CrowdSystem {
       const waveDist = Math.abs(s.baseX - waveX);
       const waveBoost = waveDist < 6.0 ? Math.cos((waveDist / 6.0) * (Math.PI / 2)) : 0;
 
-      const energy = Math.min(1.0, ex + waveBoost * 0.85);
+      const own = s.allegiance === 'neutral' ? neutralHeat : this.heat[s.allegiance];
+      const energy = Math.min(1.0, own + waveBoost * 0.85);
       const hop = Math.max(0, Math.sin(this.hopPhase + s.phase)) * (0.03 + energy * 0.28);
       const sway = Math.sin(this.swayPhase + s.phase) * 0.05;
 

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { RINK_DIMENSIONS } from '../config/settings';
 import type { MatchRinkShape } from '../config/modifiers';
 import type { AssetFactory } from '../core/AssetFactory';
+import { mergeStatic } from '../core/mergeStatic';
+import { applyIceBaseShader, applyIceSurfaceShader, showInIce } from './IceSurface';
 import { buildRinkContourPoints } from '../game/Physics';
 
 function createRoundedRectShape(length: number, width: number, radius: number): THREE.Shape {
@@ -119,6 +121,8 @@ export interface RinkHandle {
   triggerGoalLight: (netSide: 'west' | 'east', duration?: number) => void;
   setPropsVisible: (visible: boolean) => void;
   applyRinkShape: (shape: MatchRinkShape | null) => void;
+  /** Fades the light towers between the broadcast camera and the ice so they never cover play. */
+  setNearTowersFaded: (faded: boolean) => void;
   update: (delta: number) => void;
 }
 
@@ -477,6 +481,7 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
 
   const baseIceMat = new THREE.MeshStandardMaterial({
     map: assets.textures.rinkLinesColor,
+    color: '#e4e8ec',
     roughness: 0.62,
     metalness: 0.02,
     envMapIntensity: 0.42,
@@ -493,9 +498,11 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     reflectivity: 0.42,
     envMapIntensity: 0.42,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.15,
     depthWrite: false,
   });
+  applyIceBaseShader(baseIceMat);
+  applyIceSurfaceShader(topIceMat);
   const innerBoardMat = new THREE.MeshStandardMaterial({
     map: assets.textures.boardWoodColor,
     normalMap: assets.textures.boardWoodNormal,
@@ -690,6 +697,7 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     const innerWallMesh = new THREE.Mesh(innerWallGeo, innerBoardMat);
     innerWallMesh.castShadow = true;
     innerWallMesh.receiveShadow = true;
+    showInIce(innerWallMesh);
     surfaceGroup.add(innerWallMesh);
 
     const outerWallGeo = buildExtrudedWallAlongPoints(outerPoints, 0.0, boardHeight, true, false);
@@ -726,6 +734,7 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     capMesh.position.y = boardHeight;
     capMesh.castShadow = true;
     capMesh.receiveShadow = true;
+    showInIce(capMesh);
     surfaceGroup.add(capMesh);
 
     // Accent trim on any modified half boards
@@ -863,11 +872,15 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
 
   const westGoal = buildHockeyGoal(netTex);
   westGoal.position.set(-goalLineX, iceY, 0);
+  mergeStatic(westGoal);
+  showInIce(westGoal);
   group.add(westGoal);
 
   const eastGoal = buildHockeyGoal(netTex);
   eastGoal.position.set(goalLineX, iceY, 0);
   eastGoal.rotation.y = Math.PI;
+  mergeStatic(eastGoal);
+  showInIce(eastGoal);
   group.add(eastGoal);
 
   // 6b. Red Rotating Goal Lamps mounted behind both nets
@@ -887,12 +900,13 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     });
     const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.24, 12), domeMat);
     dome.position.y = 0.12;
-    const glow = new THREE.PointLight('#ff2233', 0, 16, 1.5);
-    glow.position.set(0, 0.3, 0);
-    lampGroup.add(stand, dome, glow);
+    lampGroup.add(stand, dome);
     group.add(lampGroup);
-    return { domeMat, glow, timer: 0 };
+    return { domeMat, timer: 0 };
   };
+  // Only one lamp flashes at a time, so both share a light that moves to the net that was scored on
+  const lampGlow = new THREE.PointLight('#ff2233', 0, 16, 1.5);
+  group.add(lampGlow);
   const westLamp = buildGoalLamp(-hw - 0.16);
   const eastLamp = buildGoalLamp(hw + 0.16);
 
@@ -955,11 +969,37 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     { pos: [0.0, 15.8], aimX: 0.0 },
     { pos: [21.5, 15.4], aimX: 17.5 },
   ];
+  // South towers stand between the broadcast camera and the ice, so they get their own fadeable materials
+  const fadeable = <M extends THREE.Material>(mat: M): M => {
+    const clone = mat.clone() as M;
+    clone.transparent = true;
+    return clone;
+  };
+  const nearTower: SharedTowerAssets = {
+    ...sharedTower,
+    poleMat: fadeable(sharedTower.poleMat),
+    ironMat: fadeable(sharedTower.ironMat),
+    bulbMat: fadeable(sharedTower.bulbMat),
+    snowMat: fadeable(sharedTower.snowMat),
+    stoneMat: fadeable(sharedTower.stoneMat),
+    haloMat: fadeable(sharedTower.haloMat),
+  };
+  const nearTowerMats: { mat: THREE.Material; base: number }[] = [
+    nearTower.poleMat,
+    nearTower.ironMat,
+    nearTower.bulbMat,
+    nearTower.snowMat,
+    nearTower.stoneMat,
+    nearTower.haloMat,
+  ].map((mat) => ({ mat, base: mat.opacity }));
+  let nearTowerFade = 1;
+  let nearTowerFadeTarget = 1;
   for (const { pos: [tx, tz], aimX } of towerConfigs) {
-    const tower = buildFloodlightTower(sharedTower, beamMat);
+    const tower = buildFloodlightTower(tz > 0 ? nearTower : sharedTower, beamMat);
     tower.position.set(tx, 0, tz);
     // Aim local +Z directly inward toward each tower's zone on the ice
     tower.lookAt(aimX, 0, 0);
+    if (tz > 0) mergeStatic(tower, undefined, true);
     group.add(tower);
   }
 
@@ -1096,6 +1136,10 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
   propsGroup.add(stick3);
   group.add(propsGroup);
 
+  // Benches, towers and scoreboard never move; the ice, boards and hideable props are rebuilt or toggled on their own
+  for (const part of [surfaceGroup, propsGroup, westGoal, eastGoal]) part.userData.keepSeparate = true;
+  mergeStatic(group);
+
   let lampPulse = 0;
 
   return {
@@ -1104,8 +1148,9 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
       scoreboard.draw(state);
     },
     triggerGoalLight(netSide: 'west' | 'east', duration = 3.5) {
-      if (netSide === 'west') westLamp.timer = duration;
-      else eastLamp.timer = duration;
+      const side = netSide === 'west' ? -1 : 1;
+      (side < 0 ? westLamp : eastLamp).timer = duration;
+      lampGlow.position.set(side * (hw + 0.16), boardHeight + 0.62, 0);
     },
     setPropsVisible(visible: boolean) {
       propsGroup.visible = visible;
@@ -1113,17 +1158,25 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
     applyRinkShape(shape: MatchRinkShape | null) {
       rebuildRinkSurface(shape);
     },
+    setNearTowersFaded(faded: boolean) {
+      nearTowerFadeTarget = faded ? 0.1 : 1;
+    },
     update(delta: number) {
+      if (nearTowerFade !== nearTowerFadeTarget) {
+        nearTowerFade = THREE.MathUtils.lerp(nearTowerFade, nearTowerFadeTarget, 1 - Math.exp(-delta * 5));
+        if (Math.abs(nearTowerFade - nearTowerFadeTarget) < 0.005) nearTowerFade = nearTowerFadeTarget;
+        for (const { mat, base } of nearTowerMats) mat.opacity = base * nearTowerFade;
+      }
       lampPulse += delta * 15;
+      lampGlow.intensity = 0;
       for (const lamp of [westLamp, eastLamp]) {
         if (lamp.timer > 0) {
           lamp.timer = Math.max(0, lamp.timer - delta);
           const flash = 0.55 + 0.45 * Math.sin(lampPulse);
           lamp.domeMat.emissiveIntensity = 0.8 + flash * 5.0;
-          lamp.glow.intensity = 14 + flash * 38;
+          lampGlow.intensity = 14 + flash * 38;
         } else {
           lamp.domeMat.emissiveIntensity = 0.15;
-          lamp.glow.intensity = 0;
         }
       }
     },

@@ -950,3 +950,14 @@ export function hasSkaterTaggedUp(skaterX: number, side: 'home' | 'away'): boole
   const dir = side === 'home' ? 1 : -1;
   return skaterX * dir <= BLUE_LINE_X + BLUE_LINE_HALF_WIDTH + SKATER_TAGUP_MARGIN;
 }
+
+const nearBoardsPos = new THREE.Vector3();
+const nearBoardsVel = new THREE.Vector3();
+
+/** True when (x, z) is within `margin` meters of the boards, corners and custom rink shapes included. */
+export function isNearBoards(x: number, z: number, margin: number, shape?: MatchRinkShape): boolean {
+  nearBoardsPos.set(x, ICE_Y, z);
+  nearBoardsVel.set(0, 0, 0);
+  resolveRinkBounds(nearBoardsPos, nearBoardsVel, margin, 0, false, shape);
+  return Math.abs(nearBoardsPos.x - x) > 1e-4 || Math.abs(nearBoardsPos.z - z) > 1e-4;
+}

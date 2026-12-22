@@ -11,6 +11,7 @@ npm install        # Install dependencies
 npm run dev        # Start Vite dev server (port 5173, host: true for LAN testing)
 npm run build      # Type-check (`tsc --noEmit`) + production bundle (`vite build` -> dist/)
 npm run preview    # Serve production build locally
+npm run simulate   # Play AI-vs-AI matches without a browser and print shot/save/pass stats (-- 6 pro 1 [--arenas] [--shootout])
 ```
 
 - **Required gate:** Always run `npm run build` before finishing changes. There is no unit test suite, ESLint, or Prettier configured in this repo, so strict TypeScript compilation plus a clean Vite bundle is the primary automated check.
@@ -38,8 +39,8 @@ npm run preview    # Serve production build locally
 | `src/config/settings.ts` | `QUALITY_PRESETS`, `CAMERA_PRESETS`, `RINK_DIMENSIONS` (IIHF 60×28 m), and `MATCH_CONFIG`. |
 | `src/config/teams.ts` | All 4 teams (`nordic`, `sami`, `santa`, `trolls`), 24 skaters/goalies, stats, appearances, `SkillId`, and `CoachSpellId` specs. |
 | `src/core/` | `Engine.ts` (WebGLRenderer, EffectComposer/UnrealBloomPass, procedural HDR PMREM env map, software-GPU detection), `CameraRig.ts` (OrbitControls + Broadcast/Action match cams + 6 replay cams + camera shake), `AssetFactory.ts` (seeded procedural PBR canvas textures + Sobel normal maps), `ModelLibrary.ts` (GLTF loader + `SkeletonUtils.clone` cache). |
-| `src/game/` | `GameController.ts` (match state machine, pause/resume, rules, faceoffs, offsides, penalties, skills, scoring, HUD snapshot), `ReplayManager.ts` (30s rolling recorder & goal highlight clips), `Physics.ts` (rounded-rink bounds, goal cage/post/net collisions, offside checks, stick anti-clipping), `Skater.ts`, `Goalie.ts`, `Puck.ts`, `Referee.ts`, `CoachManager.ts`, `HazardsAndVFX.ts`, `AIController.ts`, `InputManager.ts` (`InputManager` for P1 + `RemotePlayerInput` for P2). |
-| `src/visuals/` | `CharacterBuilder.ts` (KayKit skeletal rigs + procedural headgear/hair/sticks/jerseys + animation state map), `CrowdSystem.ts` (instanced spectators & south bleachers), `RinkMarkers.ts` (under-skater indicator rings/arrows), `LineupGallery.ts` (character showcase pose gallery). |
+| `src/game/` | `GameController.ts` (match state machine, pause/resume, rules, faceoffs, offsides, penalties, skills, scoring, HUD snapshot), `ReplayManager.ts` (30s rolling recorder & goal highlight clips), `Physics.ts` (rounded-rink bounds, goal cage/post/net collisions, offside checks, stick anti-clipping), `Skater.ts`, `Goalie.ts`, `Puck.ts`, `Referee.ts`, `CoachManager.ts`, `HazardsAndVFX.ts`, `AIController.ts` (individual decisions), `TeamTactics.ts` (team formations by situation: breakout, rush, cycle, power play, forecheck, neutral, own zone), `Faceoff.ts` (timed draws), `Shootout.ts` (shootout score keeping), `InputManager.ts` (`InputManager` for P1 + `RemotePlayerInput` for P2). |
+| `src/visuals/` | `CharacterBuilder.ts` (KayKit skeletons + heads/headgear/hair/sticks + animation state map + arm and stick IK), `SkatingPose.ts` (procedural legs, hips and torso + per-team proportions), `HockeyBody.ts` (jerseys, pants, gloves, goalie gear + baking each player into one skinned mesh), `FaceRig.ts` (blinking, gaze, moods), `CrowdSystem.ts` (instanced spectators & south bleachers), `RinkMarkers.ts` (under-skater indicator rings/arrows), `LineupGallery.ts` (character showcase pose gallery). |
 | `src/world/` | Static/animated Lapland environment: `Rink.ts`, `Terrain.ts`, `Village.ts`, `ChristmasTree.ts`, `Decorations.ts`, `Forest.ts`, `Lighting.ts`, `Particles.ts`. |
 | `src/shaders/` | Custom GLSL sky dome (`skyShader.ts`) and northern lights ribbons (`auroraShader.ts`). |
 | `src/ui/` | `Overlay.ts` (loading screen, camera presets, atmosphere/quality panel, FPS/GPU readout) and `MatchHUD.ts` (main menu, team select, scorebug, banners, QR phone pairing modal). |
@@ -67,7 +68,8 @@ Always respect these conventions (defined in `src/config/settings.ts` and `src/g
 - **World layout:**
   - **South (`+Z`)**: spectator bleachers, penalty box area, Broadcast Camera (`z ≈ +30`).
   - **North (`-Z`)**: team benches and coaches (`z ≈ -14.78`), facing `+Z` onto the ice, with the Aurora vista behind them.
-- **Match phases (`MatchPhase`):** `'menu' | 'showcase' | 'lineup' | 'replay' | 'faceoff' | 'playing' | 'goal' | 'period_break' | 'finished'`.
+- **Match phases (`MatchPhase`):** `'menu' | 'showcase' | 'lineup' | 'replay' | 'faceoff' | 'playing' | 'goal' | 'period_break' | 'finished'`. A shootout has no phase of its own: `shootout` is set and attempts run through `faceoff` → `playing` → `goal`.
+- **Who is on the ice:** `homeSkaters`/`awaySkaters` hold only the skaters taking part (six with the goalie pulled, one or none in a shootout). `homeRoster`/`awayRoster` hold everyone, in a fixed order that replays rely on. Absent players are parked at `OFF_ICE_Y`/`OFF_ICE_Z`, and a goalie's `duty` says whether the net is guarded.
 
 ---
 
@@ -84,6 +86,9 @@ Always respect these conventions (defined in `src/config/settings.ts` and `src/g
 
 - `ModelLibrary.loadAll()` loads all 5 `.glb` files once during startup; `ModelLibrary.clone(key)` clones rigs via `SkeletonUtils.clone()` and disables `frustumCulled` on skinned meshes to prevent edge popping.
 - **Bone name quirk:** Three.js `GLTFLoader` strips punctuation from node names (e.g., `handslot.r` becomes `handslotr`). `ModelLibrary.clone()` stores both raw and alphanumeric-lowercase normalized keys in `bones`—use the normalized lookup helpers in `CharacterBuilder.ts`.
+- **Pose order each frame:** clip mixer → `SkatingPose.apply()` (legs/hips/torso, weighted per state by `POSE_WEIGHTS`) → arm IK → stick. Drive the body by writing `rig.body.motion` (speed, turn, brake, butterfly…); do not add running clips for legs. New motion fields must be listed in `SAMPLED` or replays will miss them.
+- **Posing affects gameplay:** the carried puck follows the rendered blade, so changing hips, torso, arms or proportions changes match results. Compare `npm run simulate` before and after.
+- **Player meshes are baked:** `bakeBody()` merges every plain part into one draw call at build time and removes the originals. Anything that must move afterwards has to hang from a `THREE.Bone` (see `FaceRig`) or be passed in `extraBones`. Textured or transparent parts stay separate.
 - **Stick anti-clipping:** Stick blade world coordinates are constrained against boards, goal cages, ice floor, and other skaters via `constrainStickTipWorld()` in `src/game/Physics.ts`. Preserve this when modifying animations or handedness.
 
 ### 3. Input & WebRTC Phone Controllers
@@ -96,6 +101,15 @@ Always respect these conventions (defined in `src/config/settings.ts` and `src/g
 ### 4. Rendering, Lighting, Shadows & Performance
 
 - **Static shadow baking:** `Engine.ts` sets `renderer.shadowMap.autoUpdate = false` because village buildings, trees, and moonlight are static. Whenever you move/add static shadow-casting geometry or change quality/shadow settings, call `engine.markShadowsDirty()`.
+- **Live player shadows:** `Engine.splitShadowPass()` wraps three's shadow pass. The arena spotlight (`lighting.playLight`) redraws every frame, but only for meshes under `game.group` with `userData.liveShadow = true`; never set `castShadow` on moving things, or they are baked into the static map.
+- **Ice (`src/world/IceSurface.ts`):** `SkateMarks` collects blade strokes from `GameController.traceSkates()` in a texture that `onIceResurfaced` clears; `IceMirror` (high quality only) renders whatever is on `REFLECT_LAYER`, set with `showInIce()`. New lights must be on that layer too, or every shader gets a second variant.
+- **Static merging:** `mergeStatic()` joins non-moving meshes that share a material (village, themes, rink props). It detects moving parts by running the `animate` callback; mark anything else that must stay separate with `userData.keepSeparate`.
+- **Tutorial:** `src/game/Tutorial.ts` holds the lessons and progress; `GameController.setupDrill/updateTutorial` place the players and report what they did through `noteTutorial()`. Drills run in the normal `playing` phase, so new match rules need a `!this.tutorial` guard, as they do for the shootout.
+- **Trick shots:** a deke arms `Skater.readyTrick`; a tapped shot soon after starts it (`GameController.beginTrick` → `stepTrickShots`). Odds and effects live in `src/game/TrickShots.ts`. `Goalie.buyFake()` is what makes them work, so retune with `npm run simulate`.
+- **Game feel:** `GameController.warpTime()` slows time around hits and goals. It runs in the frame loop, outside `update()`, so simulated matches are unaffected. `updateAmbience()` (once per drawn frame) feeds the crowd's tension and the continuous sounds. Pass a side to `crowd.boostExcitement` and call `swingMomentum` for events that favour one team.
+- **Resolution:** `Engine.pixelRatioFor()` caps the pixels drawn, and `tuneResolution()` lowers the resolution while frames are slow (it undoes a step that does not help). Anything sized in device pixels must follow `engine.onPixelRatio`.
+- **Ice brightness:** the sheet is painted whiter towards the ends to offset the arena light's falloff (`AssetFactory`), and `bloomThreshold` sits just above the lit ice so it never glows. Raise `PLAY_LIGHT` or the ice colour only together with a check for haze over the players.
+- **Lights are expensive:** each one is computed for every pixel. Reuse an existing light before adding another.
 - **Software WebGL fallback:** `Engine.ts` detects CPU rasterizers (SwiftShader, llvmpipe, Basic Render Driver) and automatically selects `'low'` quality (no bloom composer, 0 MSAA, 1024 shadow map). Keep quality scaling intact across `Engine`, `Lighting`, `Particles`, and `CrowdSystem`.
 - **Hot-loop discipline:** `desktopBootstrap.ts` clamps `delta = Math.min(rawDelta, 0.05)` and pauses simulation when `document.hidden`. Inside per-frame `update(...)` methods and `MatchHUD.sync(...)`:
   - Reuse pre-allocated `THREE.Vector3` scratch vectors and shared `BufferGeometry` objects (`sharedGeo` / `sharedVfxGeo`).
@@ -116,5 +130,6 @@ Always respect these conventions (defined in `src/config/settings.ts` and `src/g
 - **Keep gameplay and world coupled cleanly:** `desktopBootstrap.ts` is the composition root wiring `world/*`, `shaders/*`, `visuals/CrowdSystem`, `game/GameController`, `ui/*`, and `controller/PhoneHostBridge`. Avoid introducing circular imports between `world/`, `game/`, and `ui/`.
 - **Manual verification checklist for gameplay/visual changes:**
   1. Run `npm run build` and verify zero TypeScript errors and that `PhoneControllerApp` remains a small separate chunk.
-  2. If changing gameplay, verify in `npm run dev` across menu → faceoff → playing → goal/penalty/offside → period end.
-  3. If changing phone controller protocol or UI, open `http://localhost:5173/?controller=TEST1` in a second tab to verify the mobile UI and WebRTC pairing without needing a physical phone.
+  2. If changing puck, goalie, AI, rules or character pose code, compare `npm run simulate` before and after (~1 min for 6 matches).
+  3. If changing gameplay, verify in `npm run dev` across menu → faceoff → playing → goal/penalty/offside → period end.
+  4. If changing phone controller protocol or UI, open `http://localhost:5173/?controller=TEST1` in a second tab to verify the mobile UI and WebRTC pairing without needing a physical phone.

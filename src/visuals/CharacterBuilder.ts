@@ -1,3 +1,6 @@
+import { FaceRig, type Mood } from './FaceRig';
+import { bakeBody, buildCurvedBadge, buildHockeyBody } from './HockeyBody';
+import { BODY_SHAPES, SkatingPose, type ActionKind, type BodyShape } from './SkatingPose';
 import * as THREE from 'three';
 import { RINK_DIMENSIONS } from '../config/settings';
 import { constrainStickTipWorld, type StickObstacle } from '../game/Physics';
@@ -25,6 +28,11 @@ export type RigAnimState =
   | 'dodge_left'
   | 'dodge_right'
   | 'knockdown'
+  | 'fall_front'
+  | 'getup'
+  | 'getup_front'
+  | 'slump'
+  | 'getup_slump'
   | 'stun'
   | 'celebrate'
   | 'penalty_sit'
@@ -37,7 +45,7 @@ export type RigAnimState =
   | 'coach_idle'
   | 'coach_cast';
 
-const ANIM_CLIP_MAP: Record<RigAnimState, { clip: string; loop: boolean; timeScale: number }> = {
+const ANIM_CLIP_MAP: Record<RigAnimState, { clip: string; loop: boolean; timeScale: number; start?: number }> = {
   idle: { clip: '2H_Melee_Idle', loop: true, timeScale: 1.0 },
   skate: { clip: 'Running_A', loop: true, timeScale: 1.05 },
   sprint: { clip: 'Running_B', loop: true, timeScale: 1.25 },
@@ -50,6 +58,11 @@ const ANIM_CLIP_MAP: Record<RigAnimState, { clip: string; loop: boolean; timeSca
   dodge_left: { clip: 'Dodge_Left', loop: false, timeScale: 1.9 },
   dodge_right: { clip: 'Dodge_Right', loop: false, timeScale: 1.9 },
   knockdown: { clip: 'Death_A', loop: false, timeScale: 1.45 },
+  fall_front: { clip: 'Death_B', loop: false, timeScale: 3.6, start: 0.95 },
+  getup: { clip: 'Lie_StandUp', loop: false, timeScale: 2.4 },
+  getup_front: { clip: '2H_Melee_Idle', loop: true, timeScale: 1 },
+  slump: { clip: 'Sit_Floor_Down', loop: false, timeScale: 2.2 },
+  getup_slump: { clip: 'Sit_Floor_StandUp', loop: false, timeScale: 2.2 },
   stun: { clip: 'Hit_A', loop: true, timeScale: 1.1 },
   celebrate: { clip: 'Cheer', loop: true, timeScale: 1.2 },
   penalty_sit: { clip: 'Sit_Chair_Idle', loop: true, timeScale: 1.0 },
@@ -61,6 +74,64 @@ const ANIM_CLIP_MAP: Record<RigAnimState, { clip: string; loop: boolean; timeSca
   ref_distracted: { clip: 'Hit_B', loop: true, timeScale: 1.0 },
   coach_idle: { clip: 'Idle', loop: true, timeScale: 0.95 },
   coach_cast: { clip: 'Spellcast_Long', loop: true, timeScale: 1.25 },
+};
+
+/** How much of the body the skating pose drives in each state; the clip keeps the rest. Unlisted states are all clip. */
+const POSE_WEIGHTS: Partial<Record<RigAnimState, { legs: number; torso: number }>> = {
+  idle: { legs: 1, torso: 1 },
+  skate: { legs: 1, torso: 1 },
+  sprint: { legs: 1, torso: 1 },
+  windup: { legs: 1, torso: 1 },
+  shoot: { legs: 1, torso: 1 },
+  poke: { legs: 1, torso: 1 },
+  sweep: { legs: 1, torso: 0.5 },
+  check: { legs: 1, torso: 1 },
+  dodge_left: { legs: 1, torso: 0.7 },
+  dodge_right: { legs: 1, torso: 0.7 },
+  stun: { legs: 1, torso: 0.2 },
+  celebrate: { legs: 1, torso: 0.1 },
+  getup_front: { legs: 1, torso: 1 },
+  goalie_idle: { legs: 1, torso: 1 },
+  goalie_save: { legs: 1, torso: 1 },
+  ref_penalty: { legs: 1, torso: 0 },
+  ref_goal: { legs: 1, torso: 0 },
+  ref_faceoff: { legs: 0.6, torso: 0 },
+  ref_distracted: { legs: 1, torso: 0 },
+};
+
+function moodFor(state: RigAnimState | null, windup: number, hasPuck: boolean): Mood {
+  switch (state) {
+    case 'celebrate':
+      return 'happy';
+    case 'knockdown':
+    case 'fall_front':
+    case 'slump':
+    case 'getup':
+    case 'getup_front':
+    case 'getup_slump':
+    case 'stun':
+      return 'dazed';
+    case 'shoot':
+    case 'check':
+    case 'goalie_save':
+      return 'fierce';
+    default:
+      return windup > 0.1 ? 'fierce' : hasPuck || state === 'sprint' ? 'focused' : 'calm';
+  }
+}
+
+/** Stick follow-through per shot: how far it carries along the shot line, how high, and across which way. */
+const FOLLOW_THROUGH: Record<ActionKind, { reach: number; lift: number; across: number }> = {
+  none: { reach: 0.78, lift: 0.62, across: 1 },
+  wrist: { reach: 0.82, lift: 0.5, across: 1 },
+  snap: { reach: 0.55, lift: 0.26, across: 0.6 },
+  slap: { reach: 0.96, lift: 1.0, across: 1.3 },
+  backhand: { reach: 0.7, lift: 0.8, across: -1 },
+  onetimer: { reach: 1.0, lift: 0.7, across: 1.4 },
+  pass: { reach: 0.5, lift: 0.05, across: 0.6 },
+  check: { reach: 0.78, lift: 0.62, across: 1 },
+  poke: { reach: 0.78, lift: 0.62, across: 1 },
+  rise: { reach: 0.78, lift: 0.62, across: 1 },
 };
 
 const HIDE_WEAPON_NAMES = new Set([
@@ -112,6 +183,10 @@ const materialCache = new Map<string, THREE.MeshStandardMaterial>();
 const badgeTextureCache = new Map<string, THREE.CanvasTexture>();
 
 let cachedShadowMat: THREE.MeshBasicMaterial | null = null;
+/** The soft disc under each player: the whole shadow without live shadows, a contact shade with them. */
+export function setContactShadow(opacity: number): void {
+  getSoftShadowMat().opacity = opacity;
+}
 function getSoftShadowMat(): THREE.MeshBasicMaterial {
   if (cachedShadowMat) return cachedShadowMat;
   const c = document.createElement('canvas');
@@ -132,48 +207,6 @@ function getSoftShadowMat(): THREE.MeshBasicMaterial {
     depthWrite: false,
   });
   return cachedShadowMat;
-}
-
-let cachedClothBumpTex: THREE.CanvasTexture | null = null;
-function getClothBumpTexture(): THREE.CanvasTexture {
-  if (cachedClothBumpTex) return cachedClothBumpTex;
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 64, 64);
-  for (let y = 0; y < 64; y += 2) {
-    ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.14)';
-    ctx.fillRect(0, y, 64, 1);
-  }
-  for (let x = 0; x < 64; x += 2) {
-    ctx.fillStyle = x % 4 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)';
-    ctx.fillRect(x, 0, 1, 64);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
-  tex.needsUpdate = true;
-  cachedClothBumpTex = tex;
-  return tex;
-}
-
-const jerseyMatCache = new Map<string, THREE.MeshStandardMaterial>();
-function getJerseyMat(color: string, roughness = 0.74, metalness = 0.05): THREE.MeshStandardMaterial {
-  const key = `${color}|${roughness}|${metalness}`;
-  const existing = jerseyMatCache.get(key);
-  if (existing) return existing;
-  const mat = new THREE.MeshStandardMaterial({
-    color,
-    roughness,
-    metalness,
-    bumpMap: getClothBumpTexture(),
-    bumpScale: 0.015,
-  });
-  jerseyMatCache.set(key, mat);
-  return mat;
 }
 
 function makeMat(
@@ -404,10 +437,19 @@ function attachSamiGaktiDecorations(
     }
     chestBone.add(riskuGroup);
 
+    // Everything from the waist down hangs from the hips on players, whose backs bend while skating
+    const hipsBone = isCoach ? undefined : getBone(bones, 'hips');
+    const waist = hipsBone ? new THREE.Group() : chestBone;
+    if (hipsBone) {
+      waist.position.y = 0.3;
+      waist.scale.set(0.95, 1, 0.82);
+      hipsBone.add(waist);
+    }
+
     // 3. Wide woven Boagán waist sash studded with gleaming silver/gold concho plates + hanging tassels!
     const belt = new THREE.Mesh(samiBeltGeo, wovenBandMat);
     belt.position.set(0, -0.1, 0);
-    chestBone.add(belt);
+    waist.add(belt);
 
     for (let i = 0; i < 6; i++) {
       const ang = (i / 6) * Math.PI * 2;
@@ -415,7 +457,7 @@ function attachSamiGaktiDecorations(
       stud.scale.set(0.085, 0.085, 0.035);
       stud.position.set(Math.sin(ang) * 0.435, -0.1, Math.cos(ang) * 0.435);
       stud.rotation.y = ang;
-      chestBone.add(stud);
+      waist.add(stud);
     }
 
     // Twin festive hanging braided hip tassels
@@ -427,14 +469,14 @@ function attachSamiGaktiDecorations(
       const pom = new THREE.Mesh(sharedGeo.sphere, t === 0 ? goldMat : auroraTrimMat);
       pom.scale.setScalar(0.085);
       pom.position.set(-0.44 - t * 0.04, -0.39, 0.14 - t * 0.08);
-      chestBone.add(cord, pom);
+      waist.add(cord, pom);
     }
 
     // 4. Flared decorative gákti tunic hem skirt (woven crimson/gold/white diamond trim!)
     const hemSkirt = new THREE.Mesh(samiHemGeo, wovenBandMat);
     hemSkirt.position.set(0, isCoach ? -0.24 : -0.25, 0);
     if (isCoach) hemSkirt.scale.set(1.12, 1.2, 1.12);
-    chestBone.add(hemSkirt);
+    waist.add(hemSkirt);
   }
 
   // 5. Embroidered crimson-and-gold wrist cuffs on both lower arms
@@ -456,25 +498,6 @@ function attachSamiGaktiDecorations(
       legBone.add(wrap);
     }
   }
-}
-
-function createRefStripeTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d')!;
-  const stripes = 16;
-  const sw = c.width / stripes;
-  for (let i = 0; i < stripes; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#f0f4fa' : '#131820';
-    ctx.fillRect(i * sw, 0, sw, c.height);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
 }
 
 function createTaperedCurvedConeGeometry(
@@ -860,8 +883,9 @@ function buildHairStyle(style: HairStyleId, hairHex: string, accentHex: string):
 /**
  * Builds unique sculpted facial features (eyes, eyebrows, nose/snout, cheeks/scars/warpaint/goggles, facial hair).
  */
-function buildUniqueFace(char: CharacterSpec, isTroll: boolean, isElf: boolean): THREE.Group {
+function buildUniqueFace(char: CharacterSpec, isTroll: boolean, isElf: boolean, rig: FaceRig): THREE.Group {
   const g = new THREE.Group();
+  g.add(rig.lids, rig.gaze, rig.mouth);
   const app = char.appearance;
   const hairMat = makeMat(char.hairColor, 0.84);
   const skinMat = makeMat(char.skinTone, 0.78);
@@ -877,6 +901,8 @@ function buildUniqueFace(char: CharacterSpec, isTroll: boolean, isElf: boolean):
 
   const faceZ = 0.37;
 
+  rig.lids.position.y = 0.44;
+
   // 1. Eyes (sclera + colored iris + pupil!)
   for (const sx of [-1, 1]) {
     const sclera = new THREE.Mesh(sharedGeo.sphere, scleraMat);
@@ -890,20 +916,31 @@ function buildUniqueFace(char: CharacterSpec, isTroll: boolean, isElf: boolean):
     const pupil = new THREE.Mesh(sharedGeo.sphere, pupilMat);
     pupil.scale.set(0.048, 0.048, 0.04);
     pupil.position.set(sx * 0.15, 0.36, faceZ + 0.052);
-    g.add(sclera, iris, pupil);
+    const glint = new THREE.Mesh(sharedGeo.sphere, scleraMat);
+    glint.scale.setScalar(0.02);
+    glint.position.set(sx * 0.15 + 0.018, 0.385, faceZ + 0.068);
+    rig.gaze.add(iris, pupil, glint);
+
+    // Upper lid hangs from the top of the eye; scaling it down shuts the eye
+    const lid = new THREE.Mesh(sharedGeo.sphere, skinMat);
+    lid.scale.set(0.165, 0.16, 0.135);
+    lid.position.set(sx * 0.15, -0.08, faceZ + 0.008);
+    rig.lids.add(lid);
+    g.add(sclera);
 
     // Expressive eyebrows
     if (app.faceFeature !== 'cyclops_brow') {
       const brow = new THREE.Mesh(sharedGeo.box, hairMat);
       brow.scale.set(0.16, 0.045, 0.06);
-      brow.position.set(sx * 0.15, 0.45, faceZ + 0.025);
-      brow.rotation.z =
+      const tilt =
         app.faceFeature === 'fierce_brows'
           ? sx * -0.28
           : app.faceFeature === 'happy_grin'
             ? sx * 0.16
             : sx * -0.06;
-      g.add(brow);
+      const browBone = rig.addBrow(sx, sx * 0.15, 0.465, faceZ + 0.03, tilt);
+      browBone.add(brow);
+      g.add(browBone);
     }
   }
 
@@ -997,8 +1034,8 @@ function buildUniqueFace(char: CharacterSpec, isTroll: boolean, isElf: boolean):
     makeMat(feat === 'happy_grin' ? '#f5f8ff' : '#5e2c2a', 0.6)
   );
   mouth.scale.set(feat === 'happy_grin' ? 0.2 : 0.15, feat === 'happy_grin' ? 0.055 : 0.032, 0.04);
-  mouth.position.set(0, 0.17, faceZ + 0.03);
-  g.add(mouth);
+  rig.mouth.position.set(0, 0.17, faceZ + 0.01);
+  rig.mouth.add(mouth);
 
   // 4. Facial Hair / Tusks
   const fh: FacialHairId = app.facialHair;
@@ -1561,15 +1598,19 @@ export interface ArticulatedRig {
   headBone: THREE.Object3D | null;
   chestBone: THREE.Object3D | null;
   stickMount: THREE.Group | null;
+  /** Legs, hips and torso; null for coaches, who stand behind the boards. */
+  body: SkatingPose | null;
   getBladePocketWorld: (out: THREE.Vector3) => boolean;
   getAnimState: () => RigAnimState;
   setAnimState: (state: RigAnimState, speedScale?: number) => void;
   setGoalieMissPose: (phase: number, sideSign: number, isHigh: boolean, isGloveSide: boolean) => void;
+  /** Stretches the glove (or blocker) arm toward a world point; null eases it back. */
+  setGoalieReach: (target: THREE.Vector3 | null, isGlove: boolean) => void;
   setShotContact: (
     puckWorld: THREE.Vector3,
     dirX: number,
     dirZ: number,
-    isSlapShot?: boolean
+    kind: ActionKind
   ) => void;
   alignStickToPuck: (
     puckWorld: THREE.Vector3,
@@ -1604,7 +1645,9 @@ function createRigController(
   initialAnim: RigAnimState,
   stickHandBoneOverride?: THREE.Object3D | null,
   isRightHanded = false,
-  twoHandedStick = false
+  twoHandedStick = false,
+  shape: BodyShape | null = null,
+  face: FaceRig | null = null
 ): ArticulatedRig {
   const mixer = new THREE.AnimationMixer(animRoot);
   const actions = new Map<string, THREE.AnimationAction>();
@@ -1636,21 +1679,26 @@ function createRigController(
       offLowerArm &&
       offHandBone
   );
+  const body = shape ? new SkatingPose((name) => getBone(bones, name), shape, bladeSideSign) : null;
   let smoothedGripBlend = hasTwoHandChains ? 0.92 : 0;
   let strideSwayTime = 0;
   let shootAnimTime = 0;
   let shotContactActive = false;
-  let shotContactIsSlap = false;
+  let shotKind: ActionKind = 'wrist';
   const shotContactPos = new THREE.Vector3();
   const shotContactDir = new THREE.Vector3(0, 0, 1);
   const setShotContact = (
     puckWorld: THREE.Vector3,
     dirX: number,
     dirZ: number,
-    isSlapShot = false
+    kind: ActionKind
   ): void => {
     shotContactActive = true;
-    shotContactIsSlap = isSlapShot;
+    shotKind = kind;
+    if (body) {
+      body.motion.action = kind;
+      body.motion.actionTime = 0;
+    }
     shootAnimTime = 0;
     shotContactPos.copy(puckWorld);
     const len = Math.hypot(dirX, dirZ);
@@ -1676,6 +1724,17 @@ function createRigController(
     goalieMissPose.sideSign = sideSign >= 0 ? 1 : -1;
     goalieMissPose.isHigh = isHigh;
     goalieMissPose.isGloveSide = isGloveSide;
+  };
+
+  const goalieReachTarget = new THREE.Vector3();
+  let goalieReachGlove = true;
+  let goalieReachWanted = false;
+  let goalieReachBlend = 0;
+  const setGoalieReach = (target: THREE.Vector3 | null, isGlove: boolean): void => {
+    goalieReachWanted = target !== null;
+    if (!target) return;
+    goalieReachTarget.copy(target);
+    goalieReachGlove = isGlove;
   };
 
   const tmpHandWorld = new THREE.Vector3();
@@ -1792,6 +1851,8 @@ function createRigController(
     ikParentInvQ.copy(ikParentWorldQ).invert();
     ikTargetLocalQ.copy(ikParentInvQ).multiply(ikDeltaQuat).multiply(ikBoneWorldQ);
     lowerArm.quaternion.slerp(ikTargetLocalQ, blend);
+    // The stick is aimed from the hand, so the hand has to be where this just put it
+    lowerArm.updateMatrixWorld(true);
   };
 
   // Builds a local stickMount quaternion whose +Y points along worldDir and whose blade plane
@@ -1853,6 +1914,7 @@ function createRigController(
       nextAction.time = normPhase * nextDur;
     } else {
       nextAction.reset();
+      nextAction.time = cfg.start ?? 0;
     }
     nextAction.play();
 
@@ -1872,6 +1934,14 @@ function createRigController(
     }
     currentAction = nextAction;
     currentState = state;
+    if (body) {
+      if (state === 'check' || state === 'poke' || state === 'getup_front') {
+        body.motion.action = state === 'getup_front' ? 'rise' : state;
+        body.motion.actionTime = 0;
+      } else if (state !== 'shoot') {
+        body.motion.action = 'none';
+      }
+    }
   };
 
   const cachedBladePocket = new THREE.Vector3();
@@ -1887,7 +1957,39 @@ function createRigController(
     windupCharge = 0
   ) => {
     bladePocketCachedFrame = false;
+    if (body) {
+      const m = body.motion;
+      m.windup = windupCharge;
+      if (!body.externalPhase) m.actionTime += delta;
+      body.advancePhase(delta);
+      body.beforeClips();
+      if (currentAction && (currentState === 'skate' || currentState === 'sprint')) {
+        // Free arms pump in time with the legs
+        currentAction.timeScale = 0;
+        currentAction.time = m.phase * currentAction.getClip().duration;
+      }
+    }
+    face?.update(delta, moodFor(currentState, windupCharge, ignorePuckCollision));
     mixer.update(delta);
+    if (body) {
+      const w = currentState ? POSE_WEIGHTS[currentState] : undefined;
+      const inNet = currentState === 'goalie_idle' || currentState === 'goalie_save';
+      body.apply(delta, w?.legs ?? 0, w?.torso ?? 0, inNet);
+    }
+
+    // Goalie ready stance: stick hand low by the pads, glove open at the side, for either handedness
+    const goalieReady = !twoHandedStick && (currentState === 'goalie_idle' || currentState === 'goalie_save');
+    if (goalieReady && chestBone && topUpperArm && topLowerArm && handRightBone && offUpperArm && offLowerArm && offHandBone) {
+      root.updateMatrixWorld(true);
+      chestBone.getWorldQuaternion(tmpChestQuat);
+      const stickSide = -bladeSideSign;
+      tmpTopHandTarget.set(stickSide * 0.46, -0.24, 0.26).applyMatrix4(chestBone.matrixWorld);
+      tmpPoleWorld.set(stickSide * 0.7, -0.3, -0.65).normalize().applyQuaternion(tmpChestQuat);
+      solveTwoBoneArmIK(topUpperArm, topLowerArm, handRightBone, tmpTopHandTarget, tmpPoleWorld, 1);
+      tmpTopHandTarget.set(-stickSide * 0.56, -0.08, 0.3).applyMatrix4(chestBone.matrixWorld);
+      tmpPoleWorld.set(-stickSide * 0.6, -0.7, -0.4).normalize().applyQuaternion(tmpChestQuat);
+      solveTwoBoneArmIK(offUpperArm, offLowerArm, offHandBone, tmpTopHandTarget, tmpPoleWorld, 1);
+    }
 
     // Goalie whiff/miss arm IK: visibly pulls the glove/blocker/stick OUT of the puck's path
     // right as the shot crosses, then swings wide/late behind the passed puck before recovering!
@@ -1959,6 +2061,25 @@ function createRigController(
       }
     }
 
+    // Goalie save reach: the hand goes to the exact spot gameplay is testing the puck against
+    if (!twoHandedStick) {
+      goalieReachBlend = THREE.MathUtils.lerp(
+        goalieReachBlend,
+        goalieReachWanted && !missActive ? 1 : 0,
+        1 - Math.exp(-delta * (goalieReachWanted ? 26 : 7))
+      );
+      const upper = goalieReachGlove ? offUpperArm : topUpperArm;
+      const lower = goalieReachGlove ? offLowerArm : topLowerArm;
+      const hand = goalieReachGlove ? offHandBone : handRightBone;
+      if (goalieReachBlend > 0.01 && chestBone && upper && lower && hand) {
+        root.updateMatrixWorld(true);
+        chestBone.getWorldQuaternion(tmpChestQuat);
+        tmpPoleWorld.set(0, -0.6, -0.6).normalize().applyQuaternion(tmpChestQuat);
+        solveTwoBoneArmIK(upper, lower, hand, goalieReachTarget, tmpPoleWorld, goalieReachBlend);
+        upper.updateMatrixWorld(true);
+      }
+    }
+
     // Rigid Full-Scene Stick Orientation & Collision Constraint:
     // Keeps blade properly oriented in skating, slap-shot windup, shot follow-through & pokes,
     // while preventing penetration into the ice floor, boards, goals, puck, or other players!
@@ -2024,7 +2145,7 @@ function createRigController(
           );
         } else if (currentState === 'shoot') {
           if (shotContactActive) {
-            const impactDur = shotContactIsSlap ? 0.09 : 0.075;
+            const impactDur = shotKind === 'slap' ? 0.09 : 0.075;
             const fT = THREE.MathUtils.clamp((shootAnimTime - impactDur) / 0.18, 0, 1);
             // Drive top hand slightly forward through puck impact, then lift into follow-through
             tmpTopHandTarget.set(
@@ -2147,12 +2268,12 @@ function createRigController(
         // Dynamic puck-locked strike arc (zero launch delay!) or extended one-handed poke check
         if (currentState === 'shoot') {
           if (shotContactActive) {
-            const impactDur = shotContactIsSlap ? 0.09 : 0.075;
+            const impactDur = shotKind === 'slap' ? 0.09 : 0.075;
             const followT = THREE.MathUtils.clamp((shootAnimTime - impactDur) / 0.19, 0, 1);
             const easedFollow = 1 - Math.pow(1 - followT, 2.2);
 
             // Base contact spot right behind the puck along the shot line so the blade face slaps it squarely
-            const backOffset = shotContactIsSlap ? 0.065 : 0.05;
+            const backOffset = shotKind === 'slap' ? 0.065 : 0.05;
             const contactY = Math.max(
               ICE_BLADE_FLOOR_Y,
               shotContactPos.y > RINK_DIMENSIONS.iceY + 0.14
@@ -2251,9 +2372,10 @@ function createRigController(
               // Phase B: Sweep smoothly forward & up from the exact contact point along the shot line
               const crossRightX = -shotContactDir.z;
               const crossRightZ = shotContactDir.x;
-              const sweepFwd = easedFollow * (shotContactIsSlap ? 0.96 : 0.78);
-              const sweepLift = easedFollow * (shotContactIsSlap ? 0.86 : 0.62);
-              const sweepAcross = easedFollow * -bladeSideSign * 0.34;
+              const follow = FOLLOW_THROUGH[shotKind];
+              const sweepFwd = easedFollow * follow.reach;
+              const sweepLift = easedFollow * follow.lift;
+              const sweepAcross = easedFollow * -bladeSideSign * 0.34 * follow.across;
               tmpTargetWorld.set(
                 tmpDesiredPocket.x + shotContactDir.x * sweepFwd + crossRightX * sweepAcross,
                 Math.max(ICE_BLADE_FLOOR_Y, tmpDesiredPocket.y + sweepLift),
@@ -2719,10 +2841,12 @@ function createRigController(
     headBone,
     chestBone,
     stickMount,
+    body,
     getBladePocketWorld,
     getAnimState: () => currentState ?? initialAnim,
     setAnimState,
     setGoalieMissPose,
+    setGoalieReach,
     setShotContact,
     alignStickToPuck,
     updateAnimation,
@@ -2732,6 +2856,14 @@ function createRigController(
 /**
  * Builds and dresses a real rigged CC0 KayKit character as a Lapland Fantasy Hockey player or goalie!
  */
+function removeStockBody(modelScene: THREE.Object3D, keepHead = false): void {
+  const stock: THREE.Object3D[] = [];
+  modelScene.traverse((o) => {
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh && !(keepHead && o.name.includes('_Head'))) stock.push(o);
+  });
+  for (const o of stock) o.removeFromParent();
+}
+
 export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): ArticulatedRig {
   const root = new THREE.Group();
   const isGoalie = char.role === 'G';
@@ -2763,8 +2895,9 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     }
   }
 
-  // Dress body parts in crisp woven-fabric faction hockey jerseys and unique per-character skin tone!
-  const jerseyMat = getJerseyMat(team.primaryColor, 0.74, 0.05);
+  // The KayKit meshes are medieval tunics: keep the skeleton and clips, replace everything you can see
+  removeStockBody(modelScene);
+  const shape = BODY_SHAPES[team.factionType];
   const pantsColor =
     team.pantsColor ??
     (team.factionType === 'troll'
@@ -2772,27 +2905,24 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
       : team.factionType === 'sami'
         ? '#d4bf9e' // Warm reindeer-buckskin tundra leggings, distinctly contrasting Nordic dark navy!
         : '#1b2434');
-  const pantsMat = makeMat(pantsColor, 0.82);
-  const accentMat = makeMat(team.accentColor, 0.45, 0.25);
   const skinMat = makeMat(char.skinTone, 0.78, 0.03);
-
-  modelRoot.traverse((obj) => {
-    if (!(obj as THREE.Mesh).isMesh) return;
-    const mesh = obj as THREE.Mesh;
-    const n = mesh.name;
-
-    if (n.includes('_Body')) {
-      mesh.material = jerseyMat;
-    } else if (n.includes('_Arm')) {
-      mesh.material = team.factionType === 'troll' ? skinMat : jerseyMat;
-    } else if (n.includes('_Leg')) {
-      mesh.material = pantsMat;
-    } else if (n.includes('_Head') || n === 'Mage_Hat' || n === 'Knight_Helmet' || n === 'Barbarian_Hat') {
-      // Hide baked KayKit head (which has medieval hair/collar/hood baked into the same mesh)
-      // so our clean sculpted head + bespoke hair color/style + unique face have zero skin-colored hair!
-      mesh.visible = false;
-    }
-  });
+  buildHockeyBody(
+    modelScene,
+    (name) => getBone(cloned.bones, name),
+    shape,
+    {
+      jersey: team.primaryColor,
+      stripe: team.secondaryColor,
+      accent: team.accentColor,
+      pants: pantsColor,
+      gloves: team.helmetColor,
+      skin: char.skinTone,
+      style: team.factionType,
+      isGoalie,
+      stickHandSide: char.handedness === 'R' ? 1 : -1,
+    },
+    makeMat
+  );
 
   // Attach numbered hockey jersey chest & back crest onto the real `chest` bone!
   const chestBone = cloned.bones.get('chest');
@@ -2805,10 +2935,10 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
       team.factionType === 'sami'
     );
     const badgeMat = new THREE.MeshStandardMaterial({ map: numTex, roughness: 0.72 });
-    const frontBadge = new THREE.Mesh(sharedGeo.badgeFront, badgeMat);
-    frontBadge.position.set(0, 0.14, 0.34);
-    const backBadge = new THREE.Mesh(sharedGeo.badgeBack, badgeMat);
-    backBadge.position.set(0, 0.14, -0.34);
+    const frontBadge = new THREE.Mesh(buildCurvedBadge(0.4, 0.4, shape, isGoalie), badgeMat);
+    frontBadge.position.set(0, -0.06, 0);
+    const backBadge = new THREE.Mesh(buildCurvedBadge(0.44, 0.44, shape, isGoalie), badgeMat);
+    backBadge.position.set(0, -0.04, 0);
     backBadge.rotation.y = Math.PI;
     chestBone.add(frontBadge, backBadge);
 
@@ -2820,17 +2950,6 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
       glob.position.set(0.32, 0.34, 0.04);
       chestBone.add(glob);
     }
-
-    // Nordic hammered-steel shoulder pauldrons so Nordic reads unmistakably as Ironblades!
-    if (team.factionType === 'nordic') {
-      const ironMat = makeMat('#a8bacf', 0.32, 0.78);
-      for (const sx of [-1, 1]) {
-        const pauldron = new THREE.Mesh(sharedGeo.sphere, ironMat);
-        pauldron.scale.set(0.24, 0.14, 0.28);
-        pauldron.position.set(sx * 0.36, 0.36, 0);
-        chestBone.add(pauldron);
-      }
-    }
   }
 
   // Ornate traditional Sámi gákti embroidery, risku brooch, studded sash, flared hem & vuoddagat leg wraps!
@@ -2838,6 +2957,7 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     attachSamiGaktiDecorations(cloned.bones, isGoalie, false);
   }
 
+  const face = new FaceRig();
   // Mount a clean, smooth KayKit-proportioned sculpted head + unique face, hair color/style & headgear on `head` bone!
   const headBone = getBone(cloned.bones, 'head');
   if (headBone) {
@@ -2855,7 +2975,7 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     headBone.add(neck, skull);
 
     headBone.add(
-      buildUniqueFace(char, isTroll, isElf),
+      buildUniqueFace(char, isTroll, isElf, face),
       buildHairStyle(char.appearance.hairStyle, char.hairColor, team.accentColor),
       buildHeadgearVariant(char.appearance.headgear, team)
     );
@@ -2885,25 +3005,6 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
 
   const isRightHanded = char.handedness === 'R';
 
-  // Goalie leg pads on `lowerleg.l/r` (front of shin is local -Z!) + catcher glove on off-stick hand
-  if (isGoalie) {
-    const padMat = makeMat(team.secondaryColor, 0.65);
-    for (const legName of ['lowerleg.l', 'lowerleg.r']) {
-      const legBone = getBone(cloned.bones, legName);
-      if (!legBone) continue;
-      const pad = new THREE.Mesh(sharedGeo.box, padMat);
-      pad.scale.set(0.34, 0.36, 0.2);
-      pad.position.set(0, 0.02, -0.13);
-      legBone.add(pad);
-    }
-    const gloveHand = getBone(cloned.bones, isRightHanded ? 'handslot.r' : 'handslot.l');
-    if (gloveHand) {
-      const trapper = new THREE.Mesh(sharedGeo.box, accentMat);
-      trapper.scale.set(0.32, 0.36, 0.18);
-      gloveHand.add(trapper);
-    }
-  }
-
   // Ice Skates attached directly to `foot.l` and `foot.r` bones!
   attachIceSkates(modelScene, cloned.bones, team.accentColor);
 
@@ -2925,6 +3026,8 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     stickMount.add(stickMesh);
     stickHandBone.add(stickMount);
   }
+
+  bakeBody(modelRoot, modelScene, stickMount ? [stickMount] : [], `${char.id}|${team.primaryColor}`);
 
   // Soft radial contact shadow + skill aura ring
   const shadowMesh = new THREE.Mesh(sharedGeo.shadowDisc, getSoftShadowMat());
@@ -2949,7 +3052,11 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
 
   // Left-shot ('L') carries blade on local +X (player's left); Right-shot ('R') plays from local -X (player's right)!
   const bladeSideSign = isRightHanded ? -1 : 1;
-  const bladeTipLocal = new THREE.Vector3(bladeSideSign * 0.24 * char.widthScale, 0.05, 0.96 * char.widthScale);
+  const bladeTipLocal = new THREE.Vector3(
+    isGoalie ? 0 : bladeSideSign * 0.24 * char.widthScale,
+    0.05,
+    0.96 * char.widthScale
+  );
 
   return createRigController(
     root,
@@ -2964,7 +3071,9 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     isGoalie ? 'goalie_idle' : 'idle',
     stickHandBone,
     isRightHanded,
-    !isGoalie
+    !isGoalie,
+    shape,
+    face
   );
 }
 
@@ -2988,21 +3097,25 @@ export function buildRefereeRig(): ArticulatedRig {
     }
   }
 
-  const stripeMat = new THREE.MeshStandardMaterial({
-    map: createRefStripeTexture(),
-    roughness: 0.72,
-  });
   const blackMat = makeMat('#151a24', 0.8);
-
-  modelRoot.traverse((obj) => {
-    if (!(obj as THREE.Mesh).isMesh) return;
-    const mesh = obj as THREE.Mesh;
-    if (mesh.name.includes('_Body') || mesh.name.includes('_Arm')) {
-      mesh.material = stripeMat;
-    } else if (mesh.name.includes('_Leg')) {
-      mesh.material = blackMat;
-    }
-  });
+  removeStockBody(modelScene, true);
+  buildHockeyBody(
+    modelScene,
+    (name) => getBone(cloned.bones, name),
+    BODY_SHAPES.official,
+    {
+      jersey: '#f2f4f7',
+      stripe: '#151a24',
+      accent: '#ff5e1a',
+      pants: '#151a24',
+      gloves: '#151a24',
+      skin: '#e8b996',
+      style: 'official',
+      isGoalie: false,
+      stickHandSide: 1,
+    },
+    makeMat
+  );
 
   // Glowing orange referee armbands on upper arms
   const bandMat = makeMat('#ff5e1a', 0.45, 0.1, '#ff4800', 0.4);
@@ -3019,16 +3132,17 @@ export function buildRefereeRig(): ArticulatedRig {
   const headBone = cloned.bones.get('head');
   if (headBone) {
     const cap = new THREE.Mesh(sharedGeo.sphere, blackMat);
-    cap.scale.set(0.74, 0.44, 0.76);
-    cap.position.y = 0.62;
+    cap.scale.set(0.94, 0.5, 0.94);
+    cap.position.y = 0.66;
     headBone.add(cap);
   }
 
   attachIceSkates(modelScene, cloned.bones, '#ff5e1a');
+  bakeBody(modelRoot, modelScene, [], 'referee');
 
   const shadowMesh = new THREE.Mesh(
     sharedGeo.shadowDisc,
-    new THREE.MeshBasicMaterial({ color: '#071226', transparent: true, opacity: 0.42, depthWrite: false })
+    getSoftShadowMat()
   );
   shadowMesh.position.y = 0.008;
   root.add(shadowMesh);
@@ -3050,7 +3164,11 @@ export function buildRefereeRig(): ArticulatedRig {
     auraMesh,
     new THREE.Vector3(0, 0.05, 0.8),
     null,
-    'idle'
+    'idle',
+    null,
+    false,
+    false,
+    BODY_SHAPES.official
   );
 }
 

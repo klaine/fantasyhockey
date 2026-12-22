@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TeamId } from '../config/teams';
+import { mergeStatic } from '../core/mergeStatic';
 import type { AssetFactory } from '../core/AssetFactory';
 import type { SkyPalette, SkySystem } from '../shaders/skyShader';
 import type { AuroraPalette, AuroraSystem } from '../shaders/auroraShader';
@@ -412,10 +413,12 @@ export class ArenaThemeManager {
           ? createSamiTheme(this.deps.assets)
           : createTrollsTheme(this.deps.assets);
 
+    mergeStatic(built.group, built.update);
     this.cache.set(id, built);
     this.root.add(built.group);
 
     const landforms = createTerrainLandforms(id, this.deps.assets);
+    mergeStatic(landforms.group, landforms.update);
     this.landformCache.set(id, landforms);
     this.root.add(landforms.group);
     return built;

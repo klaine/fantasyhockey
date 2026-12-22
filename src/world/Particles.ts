@@ -15,6 +15,7 @@ export interface ParticleThemeConfig {
 export interface ParticleSystems {
   group: THREE.Group;
   setQuality: (level: QualityLevel) => void;
+  setPixelRatio: (ratio: number) => void;
   setTheme: (cfg: ParticleThemeConfig) => void;
   update: (elapsed: number, delta: number, snowIntensity: number) => void;
 }
@@ -47,6 +48,8 @@ const SNOW_VERTEX = /* glsl */ `
     vAlpha = edgeFade * uOpacity;
 
     vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+    // Flakes right in front of the lens would hide the play
+    vAlpha *= smoothstep(8.0, 19.0, -mvPosition.z);
     gl_PointSize = aScale * uPixelRatio * (185.0 / max(-mvPosition.z, 1.0));
     gl_Position = projectionMatrix * mvPosition;
   }
@@ -249,7 +252,8 @@ export function createParticleSystems(
     setQuality(level: QualityLevel) {
       const cfg = QUALITY_PRESETS[level];
       qualitySnowFactor = cfg.snowFactor;
-      const pr = Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap);
+    },
+    setPixelRatio(pr: number) {
       snowMat.uniforms.uPixelRatio.value = pr;
       smokeMat.uniforms.uPixelRatio.value = pr;
       emberMat.uniforms.uPixelRatio.value = pr;

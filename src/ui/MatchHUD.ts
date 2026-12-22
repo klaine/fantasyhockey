@@ -1,3 +1,4 @@
+import { TUTORIAL_LESSONS } from '../game/Tutorial';
 import QRCode from 'qrcode';
 import {
   CLASSIC_ICE_MODIFIER,
@@ -14,6 +15,57 @@ import type { ReplayExportHooks } from '../game/ReplayExporter';
 import type { ReplayCameraMode, ReplaySpeed } from '../game/ReplayManager';
 import type { LineupFocusId, LineupPoseId } from '../visuals/LineupGallery';
 import { TouchControls } from './TouchControls';
+
+const TUTORIAL_KEY = 'kc_tutorial';
+
+/** Lessons finished so far, or null for someone who has never tried the tutorial. */
+function loadTutorialProgress(): number | null {
+  try {
+    const stored = window.localStorage.getItem(TUTORIAL_KEY);
+    return stored === null ? null : Number(stored) || 0;
+  } catch {
+    return null;
+  }
+}
+
+function saveTutorialProgress(done: number): void {
+  try {
+    window.localStorage.setItem(TUTORIAL_KEY, String(Math.max(done, loadTutorialProgress() ?? 0)));
+  } catch {
+    // Private browsing: progress lasts for this visit only
+  }
+}
+
+/** What each control is called on the device in use. */
+const CONTROL_NAMES: Record<'keys' | 'touch' | 'phone', Record<string, string[]>> = {
+  keys: {
+    steer: ['Mouse', 'WASD'],
+    sprint: ['Shift'],
+    shoot: ['Space', 'Left-click'],
+    pass: ['K', 'Right-click'],
+    deke: ['L', 'Middle-click'],
+    skill: ['Q'],
+    spell: ['1', '2', '3'],
+  },
+  touch: {
+    steer: ['the left stick'],
+    sprint: ['SPR'],
+    shoot: ['the red button'],
+    pass: ['the green button'],
+    deke: ['TRK'],
+    skill: ['SKL'],
+    spell: ['1', '2', '3'],
+  },
+  phone: {
+    steer: ['the stick'],
+    sprint: ['Sprint'],
+    shoot: ['Shoot'],
+    pass: ['Pass'],
+    deke: ['Trick'],
+    skill: ['Skill'],
+    spell: ['1', '2', '3'],
+  },
+};
 
 export class MatchHUD {
   private readonly controller: GameController;
@@ -52,6 +104,7 @@ export class MatchHUD {
   private btnPlayMatch!: HTMLButtonElement;
   private hudEl!: HTMLElement;
   private replayHudEl!: HTMLElement;
+  private autoReplayShown = false;
   private showcaseBarEl!: HTMLElement;
   private lineupBarEl!: HTMLElement;
   private bannerEl!: HTMLElement;
@@ -118,6 +171,7 @@ export class MatchHUD {
   private sbRefStatus!: HTMLElement;
   private btnOffsidesToggle!: HTMLButtonElement;
   private btnIcingToggle!: HTMLButtonElement;
+  private goaliePullBtns!: HTMLButtonElement[];
   private btnReplayHud!: HTMLButtonElement;
   private btnCamToggle!: HTMLButtonElement;
   private btnMouseToggle!: HTMLButtonElement;
@@ -160,6 +214,8 @@ export class MatchHUD {
   private lastRenderedQrUrl = '';
   private cameraBarEl: Element | null = null;
   private titleBadgeEl: Element | null = null;
+  private lastTutorialSig = '';
+  private tutorialIndex = 0;
   private lastHudSig = '';
   private lastCoachTeamId = '';
   private exportHideTimer: number | null = null;
@@ -305,6 +361,13 @@ export class MatchHUD {
                 <button data-icing="off">Off</button>
               </div>
             </div>
+            <div class="opt-group">
+              <span>Goal Replays</span>
+              <div class="opt-pills" id="autoreplay-pills">
+                <button data-autoreplay="on" class="active" title="Show each goal again before the next faceoff">On</button>
+                <button data-autoreplay="off">Off</button>
+              </div>
+            </div>
             <div class="opt-group opt-touch-only">
               <span>Auto-Sprint</span>
               <div class="opt-pills" id="autosprint-pills">
@@ -325,6 +388,7 @@ export class MatchHUD {
           <div class="menu-actions">
             <button class="btn-primary btn-drop-puck" id="btn-play-match">DROP THE PUCK</button>
             <div class="menu-secondary-row">
+              <button class="btn-ghost btn-tutorial" id="btn-tutorial">Tutorial</button>
               <button class="btn-ghost btn-phone" id="btn-phone-menu">📱 Phone Controllers</button>
               <button class="btn-ghost" id="btn-inspect-lineup">Inspect Models</button>
               <button class="btn-ghost" id="btn-explore-village">Explore Village</button>
@@ -353,12 +417,20 @@ export class MatchHUD {
             <div><b>Shift</b><span>Sprint</span></div>
             <div><b>Left-Click / Space</b><span>Wrist (tap) · Slap (hold) · Check</span></div>
             <div><b>Right-Click / K</b><span>Pass (tap) · Saucer (hold) · Poke/Trip</span></div>
-            <div><b>Middle-Click / L</b><span>Trick / Deke</span></div>
+            <div><b>Middle-Click / L</b><span>Deke</span></div>
             <div><b>Q</b><span>Character Skill</span></div>
             <div><b>1 · 2 · 3</b><span>Coach Spells</span></div>
             <div><b>Wheel / Tab</b><span>Switch Skater</span></div>
             <div><b>R</b><span>Instant Replay</span></div>
             <div><b>Esc</b><span>Pause / Menu</span></div>
+          </div>
+          <h3 class="trick-guide-title">Trick shots: deke, then tap Shoot</h3>
+          <p class="trick-guide-note">The way you steer during the deke picks the shot. Bigger tricks fool the goalie more, but you can lose the puck, above all with a defender close. The same trick twice in a row works less well.</p>
+          <div class="controls-grid trick-guide">
+            <div><b>Sideways</b><span>Toe-Drag Snipe · safest</span></div>
+            <div><b>No steering</b><span>Spin-O-Rama · hides the puck</span></div>
+            <div><b>Pull back</b><span>Between the Legs · quick and high</span></div>
+            <div><b>Straight ahead</b><span>Michigan · close in, riskiest</span></div>
           </div>
         </div>
       </div>
@@ -422,6 +494,7 @@ export class MatchHUD {
             <button class="hud-icon-btn btn-phone-hud" id="btn-phone-hud" title="Connect Phone Controller (QR Code)">📱 Phone</button>
             <button class="hud-icon-btn" id="btn-offsides-toggle" title="Toggle Offsides Rule (On / Off)">Offsides: On</button>
             <button class="hud-icon-btn" id="btn-icing-toggle" title="Toggle Icing Rule (On / Off)">Icing: On</button>
+            <button class="hud-icon-btn hidden" id="btn-goalie-pull" title="Swap the goalie for a sixth skater [G]">Pull Goalie</button>
             <button class="hud-icon-btn" id="btn-mouse-toggle" title="Cycle Mouse Control: Steer+Aim / Aim Only / Keyboard Only">Mouse: Steer</button>
             <button class="hud-icon-btn" id="btn-cam-toggle" title="Toggle Broadcast / End Camera">Cam: Side</button>
             <button class="hud-icon-btn" id="btn-mute-toggle" title="Toggle Sound">🔊</button>
@@ -435,6 +508,7 @@ export class MatchHUD {
           <button type="button" class="tm-item" id="tm-cam" role="menuitem">Cam: Side</button>
           <button type="button" class="tm-item" id="tm-offsides" role="menuitem">Offsides: On</button>
           <button type="button" class="tm-item" id="tm-icing" role="menuitem">Icing: On</button>
+          <button type="button" class="tm-item hidden" id="tm-goalie-pull" role="menuitem">Pull Goalie</button>
           <button type="button" class="tm-item" id="tm-autosprint" role="menuitem">Auto-Sprint: On</button>
           <button type="button" class="tm-item" id="tm-phone" role="menuitem">📱 Phone (1P/2P)</button>
           <button type="button" class="tm-item tm-item-primary" id="tm-menu" role="menuitem">⏸ Pause / Menu</button>
@@ -501,13 +575,31 @@ export class MatchHUD {
           </div>
         </div>
 
+        <div class="tutorial-card hidden" id="tutorial-card" role="region" aria-label="Tutorial">
+          <div class="tut-head">
+            <span class="tut-step" id="tut-step"></span>
+            <b class="tut-title" id="tut-title"></b>
+            <span class="tut-pips" id="tut-pips"></span>
+          </div>
+          <p class="tut-how" id="tut-how" aria-live="polite"></p>
+          <p class="tut-hint" id="tut-hint" aria-live="polite"></p>
+          <div class="tut-actions">
+            <button type="button" class="btn-ghost" id="tut-back">Back</button>
+            <button type="button" class="btn-ghost" id="tut-skip">Skip</button>
+            <button type="button" class="btn-primary btn-sm hidden" id="tut-play">PLAY A MATCH</button>
+            <button type="button" class="btn-ghost" id="tut-exit">Exit</button>
+          </div>
+        </div>
+
+        <div class="trick-chip hidden" id="trick-chip"><b>SHOOT</b><span id="trick-chip-name"></span></div>
+
         <!-- Bottom Center: Compact Key Legend -->
         <div class="hud-keys-strip">
           <span><b>Mouse/WASD</b> Steer</span>
           <span><b>Shift</b> Sprint</span>
           <span><b>LMB/Space</b> Shot/Check</span>
           <span><b>RMB/K</b> Pass/Poke</span>
-          <span><b>MMB/L</b> Trick</span>
+          <span><b>MMB/L</b> Deke, then Shot = Trick</span>
           <span><b>Q</b> Skill</span>
           <span><b>Wheel/Tab</b> Switch</span>
         </div>
@@ -532,6 +624,8 @@ export class MatchHUD {
         </div>
       </div>
 
+      <div class="replay-wipe" id="replay-wipe" aria-hidden="true"></div>
+
       <!-- INSTANT REPLAY BROADCAST OVERLAY -->
       <div class="replay-hud hidden" id="replay-hud">
         <div class="replay-topbar">
@@ -545,6 +639,11 @@ export class MatchHUD {
           </div>
 
           <div class="replay-clips-bar" id="rp-clips-list"></div>
+        </div>
+
+        <div class="replay-auto-bar">
+          <button id="btn-auto-angles">All Angles<span class="rp-key">C</span></button>
+          <button id="btn-auto-skip">Skip<span class="rp-key">Space</span></button>
         </div>
 
         <div class="replay-dock">
@@ -894,6 +993,32 @@ export class MatchHUD {
         this.controller.setIcingEnabled(enabled);
       });
     });
+    let savedReplays: string | null = null;
+    try {
+      savedReplays = localStorage.getItem('kc_auto_replay');
+    } catch {
+      // Ignore storage access errors
+    }
+    const setAutoReplays = (on: boolean): void => {
+      this.controller.autoReplayEnabled = on;
+      document.querySelectorAll<HTMLButtonElement>('#autoreplay-pills button').forEach((b) => {
+        b.classList.toggle('active', (b.dataset.autoreplay === 'on') === on);
+      });
+    };
+    setAutoReplays(savedReplays !== '0');
+    document.querySelectorAll<HTMLButtonElement>('#autoreplay-pills button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const on = btn.dataset.autoreplay === 'on';
+        setAutoReplays(on);
+        try {
+          localStorage.setItem('kc_auto_replay', on ? '1' : '0');
+        } catch {
+          // Ignore storage access errors
+        }
+      });
+    });
+    document.getElementById('btn-auto-skip')!.addEventListener('click', () => this.controller.skipAutoReplay());
+    document.getElementById('btn-auto-angles')!.addEventListener('click', () => this.controller.takeOverReplay());
     document.querySelectorAll<HTMLButtonElement>('#autosprint-pills button').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.setAutoSprintEnabled(btn.dataset.autosprint === 'on');
@@ -922,6 +1047,24 @@ export class MatchHUD {
     this.btnPlayMatch.addEventListener('click', () => {
       this.startConfiguredMatch();
     });
+    document.getElementById('btn-tutorial')!.addEventListener('click', () => {
+      const done = loadTutorialProgress() ?? 0;
+      saveTutorialProgress(0);
+      this.controller.startTutorial(done < TUTORIAL_LESSONS.length ? done : 0, this.selectedHome, this.selectedAway);
+    });
+    // Blur after each click, or Space would press the button again instead of shooting
+    const onTutorialButton = (id: string, action: () => void) => {
+      const btn = document.getElementById(id) as HTMLButtonElement;
+      btn.addEventListener('click', () => {
+        btn.blur();
+        action();
+      });
+    };
+    onTutorialButton('tut-back', () => this.controller.goToLesson(this.tutorialIndex - 1));
+    onTutorialButton('tut-skip', () => this.controller.goToLesson(this.tutorialIndex + 1));
+    onTutorialButton('tut-play', () => this.startConfiguredMatch());
+    onTutorialButton('tut-exit', () => this.controller.exitTutorial());
+    this.syncTutorialButton();
     document.getElementById('btn-inspect-lineup')!.addEventListener('click', () => {
       this.controller.enterLineupMode('all');
     });
@@ -975,6 +1118,15 @@ export class MatchHUD {
       this.controller.toggleOffsides();
       this.syncOffsidesMenuPills(this.controller.getSettings().offsidesEnabled);
     });
+    this.goaliePullBtns = ['btn-goalie-pull', 'tm-goalie-pull'].map(
+      (id) => document.getElementById(id) as HTMLButtonElement
+    );
+    for (const btn of this.goaliePullBtns) {
+      btn.addEventListener('click', () => {
+        this.controller.toggleHomeGoaliePull();
+        btn.blur();
+      });
+    }
     this.btnIcingToggle.addEventListener('click', () => {
       this.controller.toggleIcing();
       this.syncIcingMenuPills(this.controller.getSettings().icingEnabled);
@@ -1168,6 +1320,16 @@ export class MatchHUD {
 
       if (!this.phoneModalEl.classList.contains('hidden')) return;
 
+      if (this.controller.phase === 'replay' && this.autoReplayShown) {
+        if (e.repeat) return;
+        if (e.code === 'KeyC') this.controller.takeOverReplay();
+        else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') {
+          e.preventDefault();
+          this.controller.skipAutoReplay();
+        }
+        return;
+      }
+
       if (this.controller.phase === 'replay') {
         if (this.replayExportAbort) return;
         if (e.code === 'KeyR' && !e.repeat) {
@@ -1209,6 +1371,7 @@ export class MatchHUD {
         return;
       }
 
+      if (e.code === 'KeyG' && !e.repeat) this.controller.toggleHomeGoaliePull();
       if (e.code === 'KeyR' && !e.repeat) {
         const p = this.controller.phase;
         if (p === 'goal') {
@@ -1430,6 +1593,63 @@ export class MatchHUD {
     });
     this.btnTmAutoSprint.textContent = this.autoSprintEnabled ? 'Auto-Sprint: On' : 'Auto-Sprint: Off';
     this.btnTmAutoSprint.classList.toggle('is-active', this.autoSprintEnabled);
+  }
+
+  private syncTutorialButton(): void {
+    const btn = document.getElementById('btn-tutorial')!;
+    const done = loadTutorialProgress();
+    const total = TUTORIAL_LESSONS.length;
+    btn.classList.toggle('is-new', done === null);
+    btn.textContent =
+      done === null ? 'New here? Tutorial' : done >= total ? 'Tutorial ✓' : done > 0 ? `Tutorial ${done}/${total}` : 'Tutorial';
+  }
+
+  private syncTutorial(snap: MatchHUDSnapshot, homePhoneActive: boolean): void {
+    const t = snap.tutorial;
+    const device = homePhoneActive ? 'phone' : this.touchControls.isActive() ? 'touch' : 'keys';
+    const sig = t ? `${t.index}|${t.count}|${t.state}|${t.hint}|${device}` : '';
+    if (sig === this.lastTutorialSig) return;
+    this.lastTutorialSig = sig;
+    document.body.classList.toggle('in-tutorial', t !== null);
+    document.getElementById('tutorial-card')!.classList.toggle('hidden', !t);
+    if (!t) return;
+
+    this.tutorialIndex = t.index;
+    const lesson = TUTORIAL_LESSONS[t.index];
+    const last = t.index === TUTORIAL_LESSONS.length - 1;
+    const complete = t.state === 'complete';
+    if (t.state !== 'active') {
+      saveTutorialProgress(t.index + 1);
+      this.syncTutorialButton();
+    }
+    document.getElementById('tutorial-card')!.classList.toggle('passed', t.state !== 'active');
+    document.getElementById('tut-step')!.textContent = `${t.index + 1} / ${TUTORIAL_LESSONS.length}`;
+    document.getElementById('tut-title')!.textContent =
+      complete ? 'You are ready to play' : t.state === 'passed' ? 'Well done!' : lesson.title;
+    const pips = document.getElementById('tut-pips')!;
+    pips.replaceChildren(
+      ...Array.from({ length: complete ? 0 : t.goal }, (_, i) => {
+        const pip = document.createElement('i');
+        pip.classList.toggle('on', i < t.count);
+        return pip;
+      })
+    );
+    const how = document.getElementById('tut-how')!;
+    const text = complete ? 'That is everything. Keep practising here, or drop the puck for real.' : lesson.how;
+    how.replaceChildren(
+      ...text.split(/\{(\w+)\}/).flatMap((part, i): (Node | string)[] => {
+        if (i % 2 === 0) return [part];
+        return CONTROL_NAMES[device][part].flatMap((name, n) => {
+          const key = document.createElement('kbd');
+          key.textContent = name;
+          return n === 0 ? [key] : [' or ', key];
+        });
+      })
+    );
+    document.getElementById('tut-hint')!.textContent = t.hint;
+    (document.getElementById('tut-back') as HTMLButtonElement).disabled = t.index === 0;
+    document.getElementById('tut-skip')!.classList.toggle('hidden', last);
+    document.getElementById('tut-play')!.classList.toggle('hidden', !complete);
   }
 
   private startConfiguredMatch(): void {
@@ -1688,6 +1908,18 @@ export class MatchHUD {
     this.showcaseBarEl.classList.toggle('hidden', !isShowcase);
     this.lineupBarEl.classList.toggle('hidden', !isLineup);
     this.replayHudEl.classList.toggle('hidden', !isReplay);
+    if (snap.autoReplay !== this.autoReplayShown) {
+      // Wipe the picture in the scoring team's colour when cutting to the replay and back
+      if (snap.autoReplay || !isReplay) {
+        const wipe = document.getElementById('replay-wipe')!;
+        if (snap.autoReplay) wipe.style.setProperty('--wipe', snap.replay.clipAccent);
+        wipe.classList.remove('run');
+        void wipe.offsetWidth;
+        wipe.classList.add('run');
+      }
+      this.autoReplayShown = snap.autoReplay;
+      this.replayHudEl.classList.toggle('auto', snap.autoReplay);
+    }
     this.hudEl.classList.toggle('hidden', !inMatch);
     if (!inMatch) {
       this.touchMoreMenuEl.classList.add('hidden');
@@ -1697,23 +1929,28 @@ export class MatchHUD {
     document.body.classList.toggle('has-home-phone', homePhoneActive);
     document.body.classList.toggle('in-match-mouse', inMatch && !this.touchControls.isActive() && !homePhoneActive && snap.mouseMode !== 'off');
 
+    this.syncTutorial(snap, homePhoneActive);
+
     // Sync paused-match resume bar when returning to menu mid-game
     const mins = Math.floor(Math.max(0, snap.clockSec) / 60);
     const secs = Math.floor(Math.max(0, snap.clockSec) % 60);
     const clockStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
     const pNames = ['1ST', '2ND', '3RD'];
-    const periodStr =
-      snap.period <= 3
+    const periodStr = snap.shootout
+      ? 'SO'
+      : snap.period <= 3
         ? (pNames[snap.period - 1] ?? 'FINAL')
         : snap.period === 4
           ? 'OT'
           : `${snap.period - 3}OT`;
-    const resumeSig = `${snap.canResumeMatch}|${snap.homeTeam.shortName}|${snap.awayTeam.shortName}|${snap.homeScore}|${snap.awayScore}|${periodStr}|${clockStr}|${snap.replay.available}|${snap.replay.goals.length}`;
+    const resumeSig = `${snap.canResumeMatch}|${snap.tutorial?.index ?? ''}|${snap.homeTeam.shortName}|${snap.awayTeam.shortName}|${snap.homeScore}|${snap.awayScore}|${periodStr}|${clockStr}|${snap.replay.available}|${snap.replay.goals.length}`;
     if (resumeSig !== this.lastResumeSig) {
       this.lastResumeSig = resumeSig;
       this.resumeBarEl.classList.toggle('hidden', !snap.canResumeMatch);
       if (snap.canResumeMatch) {
-        this.resumeMetaEl.textContent = `${snap.homeTeam.shortName} ${snap.homeScore} – ${snap.awayScore} ${snap.awayTeam.shortName} · ${periodStr} ${clockStr}`;
+        this.resumeMetaEl.textContent = snap.tutorial
+          ? `Tutorial · ${TUTORIAL_LESSONS[snap.tutorial.index].title}`
+          : `${snap.homeTeam.shortName} ${snap.homeScore} – ${snap.awayScore} ${snap.awayTeam.shortName} · ${periodStr} ${clockStr}`;
         this.btnResumeReplay30.classList.toggle('hidden', !snap.replay.available);
         this.btnResumeReplayGoal.classList.toggle('hidden', snap.replay.goals.length === 0);
         this.btnPlayMatch.textContent = 'START NEW MATCH';
@@ -1748,7 +1985,7 @@ export class MatchHUD {
     const p2Cd = p2 ? (p2.skillActive ? 'A' : p2.skillCooldown <= 0.05 ? 'R' : p2.skillCooldown.toFixed(1)) : '';
     const coachPct = Math.floor(snap.homeCoachMeter);
     const activePenCeil = Math.ceil(Math.max(snap.homePenaltySec, snap.awayPenaltySec));
-    const hudSig = `${snap.homeTeam.id}|${snap.awayTeam.id}|${snap.homeScore}|${snap.awayScore}|${clockStr}|${periodStr}|${snap.refStatusText}|${activePenCeil}|${snap.awayPenaltySec > snap.homePenaltySec ? 1 : 0}|${snap.delayedOffsideSide ?? ''}|${snap.delayedIcingSide ?? ''}|${snap.delayedPenaltySide ?? ''}|${snap.replay.available ? 1 : 0}|${snap.offsidesEnabled ? 1 : 0}|${snap.icingEnabled ? 1 : 0}|${snap.mouseMode}|${snap.cameraMode}|${snap.muted ? 1 : 0}|${snap.bannerVisible ? `${snap.bannerTitle}|${snap.bannerSub}|${snap.bannerColor}|${snap.phase}` : ''}|${pl?.number ?? 0}|${plStam}|${plCd}|${pl?.hasPuck ? 1 : 0}|${snap.awayHumanActive ? 1 : 0}|${p2?.number ?? 0}|${p2Stam}|${p2Cd}|${Math.floor(snap.awayCoachMeter)}|${coachPct}|${homePhoneActive ? 1 : 0}`;
+    const hudSig = `${snap.homeTeam.id}|${snap.awayTeam.id}|${snap.homeScore}|${snap.awayScore}|${clockStr}|${periodStr}|${snap.refStatusText}|${activePenCeil}|${snap.awayPenaltySec > snap.homePenaltySec ? 1 : 0}|${snap.delayedOffsideSide ?? ''}|${snap.delayedIcingSide ?? ''}|${snap.delayedPenaltySide ?? ''}|${snap.replay.available ? 1 : 0}|${snap.offsidesEnabled ? 1 : 0}|${snap.icingEnabled ? 1 : 0}|${snap.mouseMode}|${snap.cameraMode}|${snap.muted ? 1 : 0}|${snap.bannerVisible ? `${snap.bannerTitle}|${snap.bannerSub}|${snap.bannerColor}|${snap.phase}` : ''}|${pl?.number ?? 0}|${plStam}|${plCd}|${pl?.hasPuck ? 1 : 0}|${snap.awayHumanActive ? 1 : 0}|${p2?.number ?? 0}|${p2Stam}|${p2Cd}|${Math.floor(snap.awayCoachMeter)}|${coachPct}|${homePhoneActive ? 1 : 0}|${snap.goaliePull ?? ''}|${snap.readyTrick?.label ?? ''}|${snap.shootout ? `${snap.shootout.home}/${snap.shootout.away}` : ''}`;
     if (hudSig === this.lastHudSig) return;
     this.lastHudSig = hudSig;
 
@@ -1762,10 +1999,14 @@ export class MatchHUD {
 
     this.sbClock.textContent = clockStr;
     this.sbPeriod.textContent = periodStr;
-    this.sbRefStatus.textContent = `Ref: ${snap.refStatusText}`;
+    this.sbRefStatus.textContent = snap.shootout ? 'Shootout' : `Ref: ${snap.refStatusText}`;
 
     const activePen = Math.max(snap.homePenaltySec, snap.awayPenaltySec);
-    if (activePen > 0.1) {
+    if (snap.shootout) {
+      const marks = (list: boolean[]) => list.map((goal) => (goal ? '●' : '○')).join('') || '–';
+      this.sbPowerPlay.textContent = `${marks(snap.shootout.home)} | ${marks(snap.shootout.away)}`;
+      this.sbPowerPlay.classList.remove('hidden');
+    } else if (activePen > 0.1) {
       const ppSide = snap.awayPenaltySec > snap.homePenaltySec ? snap.homeTeam.shortName : snap.awayTeam.shortName;
       this.sbPowerPlay.textContent = `PP ${ppSide} ${Math.ceil(activePen)}s`;
       this.sbPowerPlay.classList.remove('hidden');
@@ -1792,6 +2033,12 @@ export class MatchHUD {
       this.sbOffside.classList.add('hidden');
     }
 
+    const trickChip = document.getElementById('trick-chip')!;
+    trickChip.classList.toggle('hidden', !snap.readyTrick);
+    if (snap.readyTrick) {
+      trickChip.style.setProperty('--trick', snap.readyTrick.color);
+      document.getElementById('trick-chip-name')!.textContent = snap.readyTrick.label;
+    }
     this.btnReplayHud.disabled = !snap.replay.available;
     this.btnOffsidesToggle.textContent = snap.offsidesEnabled ? 'Offsides: On' : 'Offsides: Off';
     this.btnOffsidesToggle.classList.toggle('is-active', snap.offsidesEnabled);
@@ -1814,7 +2061,14 @@ export class MatchHUD {
     this.btnMute.setAttribute('aria-pressed', String(snap.muted));
     this.btnMute.setAttribute('aria-label', snap.muted ? 'Unmute audio' : 'Mute audio');
 
+    for (const btn of this.goaliePullBtns) {
+      btn.classList.toggle('hidden', !snap.goaliePull);
+      btn.textContent = snap.goaliePull === 'pulled' ? 'Goalie: Out' : 'Pull Goalie';
+      btn.classList.toggle('is-active', snap.goaliePull === 'pulled');
+    }
+
     const hasMetaAlert =
+      snap.shootout !== null ||
       activePen > 0.1 ||
       Boolean(snap.delayedOffsideSide) ||
       Boolean(snap.delayedIcingSide) ||
@@ -1827,6 +2081,7 @@ export class MatchHUD {
       skaterName: pl?.name ?? '',
       stamina: pl ? pl.stamina * 100 : 100,
       hasPuck: Boolean(pl?.hasPuck),
+      trickReady: snap.readyTrick !== null,
       skillName: pl?.skillName ?? 'Skill',
       skillCooldown: pl?.skillCooldown ?? 0,
       skillMaxCooldown: pl?.skillMaxCooldown ?? 1,
@@ -1865,6 +2120,7 @@ export class MatchHUD {
           const rows: [string, number, number][] = [
             ['SOG', hs.shots, as.shots],
             ['Saves', hs.saves, as.saves],
+            ['Blocked', hs.blocks, as.blocks],
             ['Hits', hs.hits, as.hits],
             ['FO Won', hs.faceoffsWon, as.faceoffsWon],
             ['PP Goals', hs.ppGoals, as.ppGoals],
@@ -1889,6 +2145,12 @@ export class MatchHUD {
             r.textContent = String(av);
             row.append(l, m, r);
             boxEl.appendChild(row);
+          }
+          for (const p of snap.topScorers) {
+            const line = document.createElement('div');
+            line.className = 'bs-scorer';
+            line.textContent = `★ #${p.number} ${p.name} (${p.team}) · ${p.goals} G, ${p.assists} A`;
+            boxEl.appendChild(line);
           }
         }
       }

@@ -30,8 +30,12 @@ export class CameraRig {
   private desiredPos = new THREE.Vector3();
   private desiredTarget = new THREE.Vector3();
   private followFocus = new THREE.Vector3(0, 0.5, 0);
+  private followSpread = 9;
+  /** 0 = tight on the play, 1 = pulled back. Eases slowly so the picture never pumps. */
+  private wideness = 0.6;
   private shakeIntensity = 0;
   private shakeTime = 0;
+  private punchAmount = 0;
   private lastMatchAspect = 0;
 
   constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
@@ -152,12 +156,28 @@ export class CameraRig {
     }
   }
 
-  public setFollowTarget(x: number, y: number, z: number): void {
+  /** `spread` is the radius around the target that should stay in the picture, in metres. */
+  public setFollowTarget(x: number, y: number, z: number, spread = 9): void {
     this.followFocus.set(x, y, z);
+    this.followSpread = spread;
   }
 
   public addShake(amount: number): void {
     this.shakeIntensity = Math.min(1.2, Math.max(this.shakeIntensity, amount));
+  }
+
+  /** Jolts the picture toward the action for a moment. */
+  public punch(amount: number): void {
+    this.punchAmount = Math.min(1, Math.max(this.punchAmount, amount));
+  }
+
+  private applyPunch(delta: number): void {
+    if (this.matchMode === 'off' || this.replayMode) this.punchAmount = 0;
+    const zoom = 1 + this.punchAmount * 0.09;
+    this.punchAmount = this.punchAmount < 0.01 ? 0 : this.punchAmount * Math.exp(-delta * 7);
+    if (this.camera.zoom === zoom) return;
+    this.camera.zoom = zoom;
+    this.camera.updateProjectionMatrix();
   }
 
   public transitionTo(pos: THREE.Vector3, target: THREE.Vector3, fov = 44): void {
@@ -210,6 +230,7 @@ export class CameraRig {
   }
 
   public update(delta: number): void {
+    this.applyPunch(delta);
     if (this.replayMode) {
       if (this.replayMode === 'free_orbit') {
         this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -36, 36);
@@ -298,17 +319,21 @@ export class CameraRig {
         this.camera.updateProjectionMatrix();
       }
       // Elevated side broadcast cam clearing south floodlight halos while looking over rink, benches & aurora
-      const fx = THREE.MathUtils.clamp(this.followFocus.x, -22, 22);
-      const fz = THREE.MathUtils.clamp(this.followFocus.z, -10, 10);
-      const zoneZoom = THREE.MathUtils.smoothstep(Math.abs(fx), 10, 20) * 2.4;
+      const fx = THREE.MathUtils.clamp(this.followFocus.x, -23, 23);
+      const fz = THREE.MathUtils.clamp(this.followFocus.z, -11, 11);
+      const wide = THREE.MathUtils.smoothstep(this.followSpread, 5, 15);
+      // Open up quickly for a long pass, close in again gently
+      const rate = wide > this.wideness ? 2.4 : 0.9;
+      this.wideness += (wide - this.wideness) * (1 - Math.exp(-delta * rate));
       const portraitPull = THREE.MathUtils.clamp((1.0 - this.camera.aspect) * 14, 0, 8);
 
       this.desiredPos.set(
-        fx * 0.62,
-        20.0 + portraitPull * 0.55 - zoneZoom * 0.35,
-        29.8 + portraitPull + fz * 0.36 - zoneZoom
+        fx * 0.76,
+        THREE.MathUtils.lerp(11.0, 16.6, this.wideness) + portraitPull * 0.55,
+        THREE.MathUtils.lerp(17.6, 24.8, this.wideness) + portraitPull + fz * 0.5
       );
-      this.desiredTarget.set(fx * 0.82, 0.85, fz * 0.45 - 1.2);
+      // Stops short of the end boards, so the picture shows ice rather than what is behind the net
+      this.desiredTarget.set(fx * 0.87, 0.85, fz * 0.74 - 0.5);
 
       const alpha = 1 - Math.exp(-delta * 5.2);
       this.camera.position.lerp(this.desiredPos, alpha);

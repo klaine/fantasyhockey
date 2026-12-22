@@ -23,6 +23,8 @@ export interface TouchHUDState {
   skaterName: string;
   stamina: number; // 0..100
   hasPuck: boolean;
+  /** A tap on the shoot button would start a trick shot. */
+  trickReady: boolean;
   skillName: string;
   skillCooldown: number;
   skillMaxCooldown: number;
@@ -73,6 +75,7 @@ export class TouchControls {
   private enabled = false;
   private lastVisibleRequested = false;
   private lastHasPuck: boolean | null = null;
+  private lastTrickReady = false;
   private lastSpellNames = ['', '', ''];
 
   constructor(
@@ -144,7 +147,7 @@ export class TouchControls {
         <div class="mtc-arc">
           <button type="button" class="mtc-btn mtc-trick" data-mtc="trick">
             <span class="mtc-btn-main">TRK</span>
-            <span class="mtc-btn-sub">Deke</span>
+            <span class="mtc-btn-sub">+ Shot</span>
           </button>
           <button type="button" class="mtc-btn mtc-skill" id="mtc-btn-skill" data-mtc="skill">
             <span class="mtc-btn-main" id="mtc-skill-main">SKL</span>
@@ -272,6 +275,10 @@ export class TouchControls {
     this.staminaFillEl.style.width = `${stam}%`;
     this.autoStaminaFillEl.style.width = `${stam}%`;
 
+    if (hud.trickReady !== this.lastTrickReady) {
+      this.lastTrickReady = hud.trickReady;
+      this.el.classList.toggle('trick-ready', hud.trickReady);
+    }
     if (hud.hasPuck !== this.lastHasPuck) {
       this.lastHasPuck = hud.hasPuck;
       this.shootMainEl.textContent = hud.hasPuck ? 'SHOT' : 'CHK';

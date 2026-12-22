@@ -1,9 +1,11 @@
+import type { ActionKind, BodyMotionSample } from '../visuals/SkatingPose';
 import * as THREE from 'three';
 import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
 import type { MatchRinkShape, WorldKicker, WorldObstacle } from '../config/modifiers';
 import type { CharacterSpec, TeamSpec } from '../config/teams';
 import { buildCharacterRig, type ArticulatedRig, type RigAnimState } from '../visuals/CharacterBuilder';
 import {
+  isNearBoards,
   resolveModifierObstacles,
   resolveRinkBounds,
   resolveSkaterGoalCageCollision,
@@ -26,8 +28,22 @@ export interface SkaterArenaContext {
   ) => void;
 }
 
-export type TrickType = 'none' | 'toedrag_left' | 'toedrag_right' | 'spin' | 'airflip';
-export type TrickShotType = 'none' | 'spinorama' | 'between_legs' | 'michigan' | 'toedrag_flip';
+import { TRICK_SHOTS, trickShotAfter, type TrickShot } from './TrickShots';
+export type TrickType = 'none' | 'toedrag_left' | 'toedrag_right' | 'spin' | 'airflip' | 'pullback';
+export type TrickShotType = 'none' | TrickShot;
+
+/** A trick shot under way, before the puck leaves the blade. */
+export interface PendingTrickShot {
+  type: TrickShot;
+  timer: number;
+  /** 0..1 how much this attempt fools the goalie. */
+  deception: number;
+  /** Where the mouse points, if it is on the net; otherwise the shot goes where the goalie is not. */
+  mouse: { x: number; z: number } | null;
+}
+
+/** Seconds after a deke in which a tapped shot becomes a trick shot. */
+const TRICK_READY_SEC = 0.85;
 
 export const SKATER_VFX_FLAG = {
   BOULDER: 1 << 0,
@@ -316,6 +332,9 @@ function createSkaterVfxPack(spec: CharacterSpec): SkaterVfxPack {
   };
 }
 
+/** The last part of a knockdown is spent climbing back onto the skates. */
+const GET_UP_SEC = 0.55;
+
 export class Skater implements PuckOwnerRef {
   public readonly id: string;
   public readonly side: 'home' | 'away';
@@ -368,6 +387,10 @@ export class Skater implements PuckOwnerRef {
   public trickShotTimer = 0;
   public trickShotDuration = 0.52;
   public trickShotDir = 1;
+  /** Trick shot that a tapped shot would start right now. */
+  public readyTrick: TrickShot | null = null;
+  private readyTrickTimer = 0;
+  public pendingTrick: PendingTrickShot | null = null;
   public beatDefenderTimer = 0;
   public readonly defendersAheadIds = new Set<string>();
 
@@ -398,6 +421,12 @@ export class Skater implements PuckOwnerRef {
   private chestLeadYaw = 0;
   private headLookYaw = 0;
   private isBackSkating = false;
+  private isBraking = false;
+  private joltCooldown = 0;
+  private turnRate = 0;
+  /** Which way the body faces while going down, relative to `yaw`. */
+  private fallYaw = 0;
+  private fallStyle: 'back' | 'front' | 'boards' = 'back';
   private cutSprayCooldown = 0;
   public reachTarget: THREE.Vector3 | null = null;
   private reachCatchHoldTimer = 0;
@@ -476,6 +505,7 @@ export class Skater implements PuckOwnerRef {
     this.trickType = 'none';
     this.trickShotTimer = 0;
     this.trickShotType = 'none';
+    this.clearTrickPlan();
     this.beatDefenderTimer = 0;
     this.defendersAheadIds.clear();
     this.slipSpinTimer = 0;
@@ -525,6 +555,26 @@ export class Skater implements PuckOwnerRef {
     }
   }
 
+  private clearTrickPlan(): void {
+    this.readyTrick = null;
+    this.readyTrickTimer = 0;
+    this.pendingTrick = null;
+  }
+
+  /** Starts the motion; the puck leaves when the pending timer runs out. */
+  public beginTrickShot(
+    type: TrickShot,
+    deception: number,
+    mouse: { x: number; z: number } | null
+  ): void {
+    this.clearTrickPlan();
+    this.trickTimer = 0;
+    this.trickType = 'none';
+    this.windupCharge = 0;
+    this.pendingTrick = { type, timer: TRICK_SHOTS[type].windup, deception, mouse };
+    this.startTrickShot(type, this.pos.z >= 0 ? -1 : 1);
+  }
+
   public startTrickShot(type: Exclude<TrickShotType, 'none'>, dir = 1): void {
     this.trickShotType = type;
     this.trickShotDir = dir >= 0 ? 1 : -1;
@@ -540,6 +590,8 @@ export class Skater implements PuckOwnerRef {
     this.trickDir = dir;
     this.trickTimer = type === 'spin' ? 0.52 : 0.36;
     this.trickCooldown = 0.85 - this.spec.stats.trickiness * 0.035;
+    this.readyTrick = trickShotAfter(type);
+    this.readyTrickTimer = TRICK_READY_SEC;
 
     // Apply crisp lateral burst for toe-drag (in right-handed XZ with forward (sin,cos), skater's RIGHT is (-cos, sin))
     if (type === 'toedrag_left' || type === 'toedrag_right') {
@@ -549,6 +601,8 @@ export class Skater implements PuckOwnerRef {
       this.vel.x += rightX * sideSign * 4.15;
       this.vel.z += rightZ * sideSign * 4.15;
     }
+    // Drawing the puck back costs speed
+    if (type === 'pullback') this.vel.multiplyScalar(0.72);
     return true;
   }
 
@@ -586,6 +640,7 @@ export class Skater implements PuckOwnerRef {
   public applyKnockdown(impulseX: number, impulseZ: number, duration = 1.45): boolean {
     if (this.knockdownImmuneTimer > 0) return false;
     this.knockdownTimer = Math.max(this.knockdownTimer, duration);
+    this.chooseFall(impulseX, impulseZ);
     this.vel.x = impulseX;
     this.vel.z = impulseZ;
     this.windupCharge = 0;
@@ -596,6 +651,7 @@ export class Skater implements PuckOwnerRef {
     this.trickType = 'none';
     this.trickShotTimer = 0;
     this.trickShotType = 'none';
+    this.clearTrickPlan();
     this.beatDefenderTimer = 0;
     this.defendersAheadIds.clear();
     this.slipSpinTimer = 0;
@@ -606,9 +662,26 @@ export class Skater implements PuckOwnerRef {
     return true;
   }
 
+  /** Hits from the front put a player on their back, hits from behind on their face, and the boards hold them up. */
+  private chooseFall(dirX: number, dirZ: number): void {
+    const len = Math.hypot(dirX, dirZ);
+    this.fallStyle = 'back';
+    this.fallYaw = 0;
+    if (len < 0.5) return;
+    const nx = dirX / len;
+    const nz = dirZ / len;
+    const intoBoards =
+      isNearBoards(this.pos.x, this.pos.z, 1.5) && !isNearBoards(this.pos.x - nx * 0.8, this.pos.z - nz * 0.8, 1.5);
+    const forward = !intoBoards && nx * Math.sin(this.yaw) + nz * Math.cos(this.yaw) > 0.1;
+    this.fallStyle = intoBoards ? 'boards' : forward ? 'front' : 'back';
+    const facing = forward ? Math.atan2(nx, nz) : Math.atan2(-nx, -nz);
+    this.fallYaw = Math.atan2(Math.sin(facing - this.yaw), Math.cos(facing - this.yaw));
+  }
+
   public applyTrip(duration = 1.55): boolean {
     if (this.unTrippableTimer > 0 || this.knockdownImmuneTimer > 0) return false;
     this.knockdownTimer = Math.max(this.knockdownTimer, duration);
+    this.chooseFall(this.vel.x, this.vel.z);
     this.vel.multiplyScalar(0.75);
     this.windupCharge = 0;
     this.checkLungeTimer = 0;
@@ -617,6 +690,7 @@ export class Skater implements PuckOwnerRef {
     this.trickTimer = 0;
     this.trickShotTimer = 0;
     this.trickShotType = 'none';
+    this.clearTrickPlan();
     this.beatDefenderTimer = 0;
     this.defendersAheadIds.clear();
     this.slipSpinTimer = 0;
@@ -732,6 +806,7 @@ export class Skater implements PuckOwnerRef {
     if (this.skillActiveTimer > 0) this.skillActiveTimer = Math.max(0, this.skillActiveTimer - delta);
     if (this.knockdownTimer > 0) this.knockdownTimer = Math.max(0, this.knockdownTimer - delta);
     if (this.stunTimer > 0) this.stunTimer = Math.max(0, this.stunTimer - delta);
+    if (this.joltCooldown > 0) this.joltCooldown -= delta;
     if (this.checkLungeTimer > 0) this.checkLungeTimer = Math.max(0, this.checkLungeTimer - delta);
     if (this.checkCooldown > 0) this.checkCooldown = Math.max(0, this.checkCooldown - delta);
     if (this.pokeTimer > 0) this.pokeTimer = Math.max(0, this.pokeTimer - delta);
@@ -760,6 +835,10 @@ export class Skater implements PuckOwnerRef {
     if (this.trickTimer > 0) {
       this.trickTimer = Math.max(0, this.trickTimer - delta);
       if (this.trickTimer <= 0) this.trickType = 'none';
+    }
+    if (this.readyTrickTimer > 0) {
+      this.readyTrickTimer -= delta;
+      if (this.readyTrickTimer <= 0) this.readyTrick = null;
     }
     if (this.trickShotTimer > 0) {
       this.trickShotTimer = Math.max(0, this.trickShotTimer - delta);
@@ -1075,6 +1154,10 @@ export class Skater implements PuckOwnerRef {
     const yawRate = delta > 0.001 ? yawDelta / delta : 0;
     this.prevYaw = this.yaw;
 
+    this.turnRate = THREE.MathUtils.lerp(this.turnRate, yawRate, 1 - Math.exp(-delta * 9));
+    this.isBraking =
+      !this.isBackSkating && speed > 1.8 && inputMag > 0.1 && this.vel.x * moveX + this.vel.z * moveZ < -0.25 * speed * inputMag;
+
     const accelFwd = delta > 0.001 ? (speed - this.prevSpeed) / delta : 0;
     this.prevSpeed = speed;
 
@@ -1094,7 +1177,7 @@ export class Skater implements PuckOwnerRef {
     const weightLean = THREE.MathUtils.clamp(1.0 / Math.sqrt(weightScale), 0.78, 1.24);
     const targetRoll =
       this.canAct && !isBoulderRoll && !isRibbonSpin && this.slipSpinTimer <= 0
-        ? THREE.MathUtils.clamp(-yawRate * speedNormLean * 0.048 * weightLean, -0.28, 0.28)
+        ? THREE.MathUtils.clamp(-yawRate * speedNormLean * 0.075 * weightLean, -0.42, 0.42)
         : 0;
     const targetPitch =
       this.canAct && !isBoulderRoll && !isRibbonSpin
@@ -1307,7 +1390,13 @@ export class Skater implements PuckOwnerRef {
       r.modelRoot.rotation.z = this.leanRoll + trickShotRotZ;
     } else {
       r.modelRoot.rotation.x = this.leanPitch;
-      r.modelRoot.rotation.y = THREE.MathUtils.lerp(r.modelRoot.rotation.y, 0, 1 - Math.exp(-delta * 18));
+      const falling = this.knockdownTimer > 0;
+      const wantYaw = falling && this.knockdownTimer > GET_UP_SEC * 0.6 ? this.fallYaw : 0;
+      r.modelRoot.rotation.y = THREE.MathUtils.lerp(
+        r.modelRoot.rotation.y,
+        wantYaw,
+        1 - Math.exp(-delta * (falling ? 13 : 18))
+      );
       if (Math.abs(r.modelRoot.rotation.y) < 0.005) r.modelRoot.rotation.y = 0;
       r.modelRoot.rotation.z = this.leanRoll;
     }
@@ -1338,7 +1427,10 @@ export class Skater implements PuckOwnerRef {
       anim = 'penalty_sit';
       alignStickToIce = false;
     } else if (this.knockdownTimer > 0) {
-      anim = 'knockdown';
+      const up = this.knockdownTimer < GET_UP_SEC;
+      if (this.fallStyle === 'boards') anim = up ? 'getup_slump' : 'slump';
+      else if (this.fallStyle === 'front') anim = up ? 'getup_front' : 'fall_front';
+      else anim = up ? 'getup' : 'knockdown';
       alignStickToIce = false;
     } else if (this.celebrateTimer > 0) {
       anim = 'celebrate';
@@ -1400,6 +1492,7 @@ export class Skater implements PuckOwnerRef {
     }
 
     r.setAnimState(anim, speedScale);
+    this.driveBody(delta, speed);
     let trickReach: THREE.Vector3 | null = null;
     if (hasPuck && this.trickTimer > 0 && (this.trickType === 'toedrag_left' || this.trickType === 'toedrag_right')) {
       // Sweep the 3D stick blade laterally in the SAME direction as the toe-drag dash!
@@ -1414,6 +1507,15 @@ export class Skater implements PuckOwnerRef {
         this.pos.z + cosY * 1.1 + rightZ * sideDrag
       );
       trickReach = this.tmpTrickReach;
+    }
+    if (hasPuck && this.trickTimer > 0 && this.trickType === 'pullback') {
+      // Draw the blade in beside the skates
+      const side = this.rig.bladeTipLocal.x >= 0 ? 0.8 : -0.8;
+      trickReach = this.tmpTrickReach.set(
+        this.pos.x + Math.sin(this.yaw) * 0.3 + Math.cos(this.yaw) * side,
+        RINK_DIMENSIONS.iceY + 0.05,
+        this.pos.z + Math.cos(this.yaw) * 0.3 - Math.sin(this.yaw) * side
+      );
     }
     const activeReach =
       alignStickToIce && this.canAct
@@ -1430,6 +1532,37 @@ export class Skater implements PuckOwnerRef {
     );
   }
 
+  /** Tells the skating pose how this player is moving. */
+  private driveBody(delta: number, speed: number): void {
+    const body = this.rig.body;
+    if (!body) return;
+    body.externalPhase = false;
+    const m = body.motion;
+    m.crouch = 0;
+    const ease = (rate: number): number => (delta > 0 ? 1 - Math.exp(-delta * rate) : 1);
+    const lerp = THREE.MathUtils.lerp;
+    const skating = this.canAct && this.lastInputMag > 0.1 && this.checkLungeTimer <= 0 && this.airHeight < 0.05;
+    const tired = this.stamina < 0.25 ? 0.75 : 1;
+    m.speed = lerp(m.speed, speed, ease(8));
+    m.effort = lerp(m.effort, skating ? (speed > this.maxSpeed * 0.92 ? 1 : 0.8) * tired : 0, ease(7));
+    m.turn = lerp(m.turn, THREE.MathUtils.clamp((this.turnRate * speed) / 24, -1, 1), ease(8));
+    m.back = lerp(m.back, this.isBackSkating ? 1 : 0, ease(9));
+    if (this.isBraking && m.brake < 0.1) m.brakeSide = this.turnRate >= 0 ? 1 : -1;
+    m.brake = lerp(m.brake, this.isBraking && this.canAct ? 1 : 0, ease(this.isBraking ? 16 : 8));
+  }
+
+  public get joltReady(): boolean {
+    return this.joltCooldown <= 0;
+  }
+
+  /** Rocks the body away from a bump that did not knock it down. World direction, strength about 1..6. */
+  public jolt(dirX: number, dirZ: number, strength: number): void {
+    this.joltCooldown = 0.5;
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    this.rig.body?.jolt((dirX * cos - dirZ * sin) * strength, (dirX * sin + dirZ * cos) * strength);
+  }
+
   public syncTransform(): void {
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
@@ -1440,9 +1573,9 @@ export class Skater implements PuckOwnerRef {
     puckWorld: THREE.Vector3,
     dirX: number,
     dirZ: number,
-    isSlapShot: boolean
+    kind: ActionKind
   ): void {
-    this.rig.setShotContact(puckWorld, dirX, dirZ, isSlapShot);
+    this.rig.setShotContact(puckWorld, dirX, dirZ, kind);
   }
 
   /** Visually locks the stick blade & hands onto the actual carried puck position without changing puck physics. */
@@ -1501,12 +1634,13 @@ export class Skater implements PuckOwnerRef {
     orbColor: string,
     hasPuck: boolean,
     animDelta: number,
-    stickObstacles?: readonly StickObstacle[]
+    stickObstacles?: readonly StickObstacle[],
+    motion?: { a: BodyMotionSample; b: BodyMotionSample; alpha: number; rotY: number; rotZ: number }
   ): void {
     this.group.position.set(x, y, z);
     this.group.rotation.y = yaw;
     this.rig.modelRoot.position.y = modelY;
-    this.rig.modelRoot.rotation.x = modelRotX;
+    this.rig.modelRoot.rotation.set(modelRotX, motion?.rotY ?? 0, motion?.rotZ ?? 0);
 
     const auraMat = this.rig.auraMesh.material as THREE.MeshBasicMaterial;
     auraMat.color.set(auraColor);
@@ -1576,6 +1710,7 @@ export class Skater implements PuckOwnerRef {
       anim === 'dodge_left' ||
       anim === 'dodge_right';
     this.rig.setAnimState(anim, 1.0);
+    if (motion) this.rig.body?.applyMotion(motion.a, motion.b, motion.alpha);
     this.rig.updateAnimation(animDelta, alignStick, null, stickObstacles, this.id, hasPuck, windup);
   }
 

@@ -215,6 +215,12 @@ export class LineupGallery {
         anim = e.isCoach ? 'coach_cast' : e.isRef ? 'ref_penalty' : e.isGoalie ? 'goalie_save' : 'shoot';
       }
       e.rig.setAnimState(anim, 1.0);
+      const motion = e.rig.body?.motion;
+      if (motion) {
+        motion.speed = pose === 'skate' ? 6 : 0;
+        motion.effort = pose === 'skate' ? 0.95 : 0;
+        motion.butterfly = pose === 'shoot' && e.isGoalie ? 1 : 0;
+      }
     }
   }
 

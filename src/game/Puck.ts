@@ -1,3 +1,4 @@
+import type { TrickShot } from './TrickShots';
 import * as THREE from 'three';
 import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
 import type { MatchRinkShape, WorldKicker, WorldObstacle } from '../config/modifiers';
@@ -53,6 +54,8 @@ export class Puck {
   public lastTouchSide: 'home' | 'away' | null = null;
   public lastShooterId: string | null = null;
   public lastCarrierId: string | null = null;
+  /** Last skater of each team to touch the puck, so goals off the other team are credited correctly. */
+  public readonly lastTouchBy: Record<'home' | 'away', string | null> = { home: null, away: null };
   public pickupCooldown = 0;
 
   // Special fantasy modifiers on the puck
@@ -62,6 +65,21 @@ export class Puck {
   public auroraCurveSide: 'home' | 'away' | null = null; // Sami Aurora Surge / Owl-Swoop homing
   public auroraCurveTimer = 0;
   public crackerBlast = false; // Elf Paukku explosive slap shot
+
+  // Shot flight state: live shots can be blocked, tipped and saved
+  public shotTimer = 0;
+  /** Trick shot that sent the puck on its way, and how much it fools the goalie (0..1). */
+  public trickShot: TrickShot | null = null;
+  public deception = 0;
+  /** Seconds the current owner has had the puck. */
+  public heldTimer = 0;
+  /** Changes on every release or deflection, so a goalie knows it must read the puck again. */
+  public flightId = 0;
+  /** Skaters who already had their chance to touch the puck during this flight. */
+  public readonly contactedIds = new Set<string>();
+  /** Skater who just bobbled the puck and needs a moment before trying again. */
+  public fumbledById: string | null = null;
+  public fumbledTimer = 0;
 
   // Pass tracking for One-Timers & Tape-to-Tape Reception
   public passTargetId: string | null = null;
@@ -93,6 +111,7 @@ export class Puck {
       metalness: 0.25,
     });
     this.mesh = new THREE.Mesh(puckGeo, this.baseMat);
+    this.mesh.userData.liveShadow = true;
     this.group.add(this.mesh);
 
     // Subtle visibility rim / magical aura disc around puck so it reads crisply on bright ice
@@ -185,6 +204,15 @@ export class Puck {
     this.lastShooterId = null;
     this.lastCarrierId = null;
     this.lastTouchSide = null;
+    this.lastTouchBy.home = null;
+    this.lastTouchBy.away = null;
+    this.shotTimer = 0;
+    this.trickShot = null;
+    this.deception = 0;
+    this.fumbledById = null;
+    this.fumbledTimer = 0;
+    this.contactedIds.clear();
+    this.flightId++;
     this.wobbleAmt = 0;
     this.kickerCooldown = 0;
     this.mesh.rotation.set(0, 0, 0);
@@ -210,9 +238,30 @@ export class Puck {
     this.vel.set(vx, vy, vz);
     this.lastTouchSide = side;
     this.lastShooterId = shooterId;
+    this.lastTouchBy[side] = shooterId;
     this.pickupCooldown = cooldown;
+    this.shotTimer = 0;
+    this.trickShot = null;
+    this.deception = 0;
+    this.contactedIds.clear();
+    this.flightId++;
     const speed = Math.hypot(vx, vy, vz);
     this.wobbleAmt = Math.min(0.65, this.wobbleAmt + speed * 0.018);
+  }
+
+  /** Knocks a loose puck onto a new path off a body or stick, keeping the original shooter on record. */
+  public deflect(vx: number, vy: number, vz: number, side: 'home' | 'away', touchedById: string): void {
+    this.vel.set(vx, vy, vz);
+    this.lastTouchSide = side;
+    this.lastTouchBy[side] = touchedById;
+    this.passTargetId = null;
+    this.passSourceId = null;
+    this.passTimer = 0;
+    this.passGraceTimer = 0;
+    this.auroraCurveTimer = 0;
+    this.auroraCurveSide = null;
+    this.flightId++;
+    this.wobbleAmt = Math.min(0.85, this.wobbleAmt + 0.3);
   }
 
   public update(
@@ -235,6 +284,11 @@ export class Puck {
     const emptyGoal: GoalCheckResult = { scored: false, netSide: null };
 
     if (this.pickupCooldown > 0) this.pickupCooldown = Math.max(0, this.pickupCooldown - delta);
+    if (this.shotTimer > 0) this.shotTimer = Math.max(0, this.shotTimer - delta);
+    if (this.fumbledTimer > 0) {
+      this.fumbledTimer = Math.max(0, this.fumbledTimer - delta);
+      if (this.fumbledTimer <= 0) this.fumbledById = null;
+    }
     if (this.passSourceCooldown > 0) {
       this.passSourceCooldown = Math.max(0, this.passSourceCooldown - delta);
       if (this.passSourceCooldown <= 0) this.passSourceId = null;
@@ -258,6 +312,7 @@ export class Puck {
 
     this.prevPos.copy(this.pos);
 
+    this.heldTimer = this.owner ? this.heldTimer + delta : 0;
     if (this.owner) {
       this.owner.getBladeWorldPosition(this.tmpBlade);
 
@@ -296,7 +351,14 @@ export class Puck {
 
       // Constrain carried puck against dasher boards and outer goal-cage shell
       this.tmpBlade.set(0, 0, 0);
-      resolveRinkBounds(this.pos, this.tmpBlade, MATCH_CONFIG.puckRadius + 0.02, 0, false);
+      resolveRinkBounds(
+        this.pos,
+        this.tmpBlade,
+        MATCH_CONFIG.puckRadius + 0.02,
+        0,
+        false,
+        arena?.shape ?? undefined
+      );
       resolveSkaterGoalCageCollision(this.pos, this.tmpBlade, MATCH_CONFIG.puckRadius + 0.02);
 
       this.vel.subVectors(this.pos, this.prevPos).divideScalar(Math.max(delta, 0.001));
@@ -308,6 +370,7 @@ export class Puck {
       }
       this.lastTouchSide = this.owner.side;
       this.lastCarrierId = this.owner.id;
+      this.lastTouchBy[this.owner.side] = this.owner.id;
       const carryGoal = checkCarriedPuckGoal(this.prevPos, this.pos);
       if (carryGoal.scored) {
         this.lastShooterId = this.owner.id;

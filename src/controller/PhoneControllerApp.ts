@@ -110,7 +110,7 @@ export function mountPhoneController(initialRoomCode: string): void {
           <div class="pc-buttons-diamond">
             <button class="pc-action-btn pc-btn-trick" id="pc-btn-trick" type="button" data-btn="${CTRL_BTN.TRICK}">
               <span class="pc-btn-main">TRICK</span>
-              <span class="pc-btn-sub">Deke</span>
+              <span class="pc-btn-sub">then Shoot</span>
             </button>
 
             <button class="pc-action-btn pc-btn-skill" id="pc-btn-skill" type="button" data-btn="${CTRL_BTN.SKILL}">

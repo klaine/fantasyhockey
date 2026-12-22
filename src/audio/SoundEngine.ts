@@ -7,6 +7,14 @@ export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private crowdBuffer: AudioBuffer | null = null;
+  private ambience: {
+    murmur: GainNode;
+    roar: GainNode;
+    roarTone: BiquadFilterNode;
+    glide: GainNode;
+    glidePan: StereoPannerNode | null;
+  } | null = null;
   private readonly lastPlayMs = new Map<string, number>();
   private volume = 0.92;
   public muted = false;
@@ -128,6 +136,188 @@ export class SoundEngine {
     this.noiseBuffer = buffer;
   }
 
+  /** Many blurred voices talking at once, as a seamless loop. */
+  private getCrowdBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.crowdBuffer) return this.crowdBuffer;
+    const rate = 22050;
+    const fade = rate * 0.5;
+    const length = rate * 5;
+    const mix = new Float32Array(length + fade);
+    for (let v = 0; v < 18; v++) {
+      const pitch = 105 + Math.random() * 190;
+      const syllables = 2.4 + Math.random() * 2.6;
+      const drift = Math.random() * 6.28;
+      let phase = Math.random();
+      let soft = 0;
+      for (let i = 0; i < mix.length; i++) {
+        const t = i / rate;
+        phase += (pitch * (1 + 0.09 * Math.sin(t * 2.1 + drift))) / rate;
+        phase -= Math.floor(phase);
+        const talk = Math.max(0, Math.sin(t * syllables * 6.28 + drift + Math.sin(t * 1.7 + v)));
+        // Buzz plus breath, softened the way distance does
+        soft += ((phase * 2 - 1) * 0.7 + (Math.random() * 2 - 1) * 0.6 - soft) * 0.24;
+        mix[i] += soft * talk * talk;
+      }
+    }
+    const buffer = ctx.createBuffer(1, length, rate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      const w = i < fade ? i / fade : 1;
+      data[i] = (mix[i] * Math.sqrt(w) + (i < fade ? mix[length + i] * Math.sqrt(1 - w) : 0)) * 0.16;
+    }
+    this.crowdBuffer = buffer;
+    return buffer;
+  }
+
+  /**
+   * Continuous background: the stands and the controlled skater's blades.
+   * `level` fades everything (0 = silent), `crowd` and `glide` are 0..1.
+   */
+  public setAmbience(level: number, crowd: number, glide: number, pan: number): void {
+    // Never starts audio by itself: browsers only allow that after a click
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    if (!this.ambience) {
+      if (level <= 0) return;
+      this.ambience = this.createAmbience(ctx, this.masterGain, this.noiseBuffer);
+    }
+    const now = ctx.currentTime;
+    const a = this.ambience;
+    a.murmur.gain.setTargetAtTime(level * (0.06 + crowd * 0.14), now, 0.35);
+    a.roar.gain.setTargetAtTime(level * crowd * crowd * 0.34, now, 0.22);
+    a.roarTone.frequency.setTargetAtTime(760 + crowd * 620, now, 0.3);
+    a.glide.gain.setTargetAtTime(level * glide * glide * 0.014, now, 0.09);
+    a.glidePan?.pan.setTargetAtTime(Math.max(-0.6, Math.min(0.6, pan)), now, 0.15);
+  }
+
+  private createAmbience(ctx: AudioContext, out: AudioNode, noise: AudioBuffer): NonNullable<SoundEngine['ambience']> {
+    const loop = (buffer: AudioBuffer, rate: number, target: AudioNode): void => {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      src.playbackRate.value = rate;
+      src.connect(target);
+      src.start(0, Math.random() * buffer.duration);
+    };
+    const channel = (type: BiquadFilterType, freq: number, q: number): [BiquadFilterNode, GainNode] => {
+      const tone = ctx.createBiquadFilter();
+      tone.type = type;
+      tone.frequency.value = freq;
+      tone.Q.value = q;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      tone.connect(gain);
+      return [tone, gain];
+    };
+    const voices = this.getCrowdBuffer(ctx);
+    const [murmurTone, murmur] = channel('lowpass', 820, 0.4);
+    // Two speeds of the same loop, so the repeat is never heard
+    loop(voices, 0.94, murmurTone);
+    loop(voices, 1.09, murmurTone);
+    murmur.connect(out);
+    const [roarTone, roar] = channel('bandpass', 900, 0.5);
+    loop(voices, 1.42, roarTone);
+    loop(voices, 1.77, roarTone);
+    roar.connect(out);
+    const [glideTone, glide] = channel('bandpass', 3400, 0.8);
+    loop(noise, 0.8, glideTone);
+    const glidePan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    if (glidePan) glide.connect(glidePan).connect(out);
+    else glide.connect(out);
+    return { murmur, roar, roarTone, glide, glidePan };
+  }
+
+  /** One burst of filtered noise. */
+  private burst(
+    ctx: AudioContext,
+    out: AudioNode,
+    at: number,
+    type: BiquadFilterType,
+    fromHz: number,
+    toHz: number,
+    peak: number,
+    duration: number,
+    q = 0.8
+  ): void {
+    if (!this.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const tone = ctx.createBiquadFilter();
+    tone.type = type;
+    tone.Q.value = q;
+    tone.frequency.setValueAtTime(fromHz, at);
+    tone.frequency.exponentialRampToValueAtTime(toHz, at + duration);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(peak, at);
+    g.gain.exponentialRampToValueAtTime(0.0008, at + duration);
+    src.connect(tone).connect(g).connect(out);
+    src.start(at, Math.random());
+    src.stop(at + duration + 0.02);
+  }
+
+  /** One push of a skate blade: a short crunch that rises as the edge lets go. */
+  public playStride(strength: number, pan = 0): void {
+    if (!this.allowPlay('stride', 45)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const pitch = 0.85 + Math.random() * 0.3;
+    this.burst(ctx, this.outputNode(ctx, pan), ctx.currentTime, 'bandpass', 1500 * pitch, 4300 * pitch, 0.3 * strength, 0.15, 1.1);
+  }
+
+  /** Voices swelling and dying away. */
+  private crowdSwell(duration: number, peak: number, attack: number, fromHz: number, toHz: number, rate: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.getCrowdBuffer(ctx);
+    src.loop = true;
+    src.playbackRate.setValueAtTime(rate, now);
+    src.playbackRate.linearRampToValueAtTime(rate * (toHz < fromHz ? 0.8 : 1.12), now + duration);
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'bandpass';
+    tone.Q.value = 0.7;
+    tone.frequency.setValueAtTime(fromHz, now);
+    tone.frequency.linearRampToValueAtTime(toHz, now + duration * 0.6);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(peak, now + attack);
+    g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    src.connect(tone).connect(g).connect(this.outputNode(ctx));
+    src.start(now, Math.random() * 4);
+    src.stop(now + duration + 0.05);
+  }
+
+  /** A near miss. */
+  public playCrowdOoh(): void {
+    if (this.allowPlay('ooh', 900)) this.crowdSwell(1.1, 0.75, 0.09, 560, 380, 1.15);
+  }
+
+  /** The wrong team scored. */
+  public playCrowdGroan(): void {
+    if (this.allowPlay('groan', 1500)) this.crowdSwell(2.1, 0.85, 0.2, 520, 260, 0.95);
+  }
+
+  /** Stomp, stomp, clap: the home stands trying to lift their team. */
+  public playStompClap(): void {
+    if (!this.allowPlay('stompclap', 18000)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.outputNode(ctx);
+    for (let bar = 0; bar < 4; bar++) {
+      const t = ctx.currentTime + 0.05 + bar * 1.16;
+      const loud = 0.6 + bar * 0.13;
+      for (const beat of [0, 0.29]) {
+        for (let i = 0; i < 3; i++) {
+          this.burst(ctx, out, t + beat + Math.random() * 0.03, 'lowpass', 240, 80, 0.75 * loud, 0.16);
+        }
+      }
+      for (let i = 0; i < 5; i++) {
+        this.burst(ctx, out, t + 0.58 + Math.random() * 0.045, 'bandpass', 1300 + Math.random() * 900, 1000, 0.24 * loud, 0.09, 1.4);
+      }
+    }
+  }
+
   public playPass(charge = 0, pan = 0): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -238,7 +428,7 @@ export class SoundEngine {
     }
   }
 
-  public playBoardHit(intensity = 0.7, pan = 0): void {
+  public playBoardHit(intensity = 0.7, pan = 0, glass = false): void {
     if (!this.allowPlay('board', 70)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -250,12 +440,21 @@ export class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
     g.gain.setValueAtTime(Math.min(0.32, 0.12 + intensity * 0.2), now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    osc.connect(g).connect(this.outputNode(ctx, pan));
+    const out = this.outputNode(ctx, pan);
+    osc.connect(g).connect(out);
     osc.start(now);
     osc.stop(now + 0.16);
+    this.burst(ctx, out, now, 'bandpass', 1500, 700, 0.05 + intensity * 0.14, 0.06, 0.9);
+    if (glass) this.rattleGlass(ctx, out, now, intensity);
   }
 
-  public playBodyCheck(pan = 0): void {
+  private rattleGlass(ctx: AudioContext, out: AudioNode, at: number, strength: number): void {
+    for (let i = 0; i < 4; i++) {
+      this.burst(ctx, out, at + 0.015 + i * 0.038, 'bandpass', 2500 - i * 160, 2100, (0.09 * strength) / (1 + i * 0.7), 0.07, 5);
+    }
+  }
+
+  public playBodyCheck(pan = 0, strength = 0.75, boards = false): void {
     if (!this.allowPlay('check', 80)) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
@@ -266,7 +465,7 @@ export class SoundEngine {
     thump.type = 'sine';
     thump.frequency.setValueAtTime(112, now);
     thump.frequency.exponentialRampToValueAtTime(36, now + 0.14);
-    tg.gain.setValueAtTime(0.3, now);
+    tg.gain.setValueAtTime(0.18 + strength * 0.2, now);
     tg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
     thump.connect(tg).connect(out);
     thump.start(now);
@@ -278,29 +477,22 @@ export class SoundEngine {
     filter.type = 'lowpass';
     filter.frequency.value = 620;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.24, now);
+    g.gain.setValueAtTime(0.14 + strength * 0.16, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    // Pads slapping together
+    this.burst(ctx, out, now, 'bandpass', 1100, 500, 0.05 + strength * 0.12, 0.07);
+    if (boards) this.rattleGlass(ctx, out, now, 0.6 + strength * 0.6);
     noise.connect(filter).connect(g).connect(out);
     noise.start(now);
     noise.stop(now + 0.2);
   }
 
-  public playIceScrape(): void {
-    if (!this.allowPlay('scrape', 110)) return;
+  public playIceScrape(pan = 0, strength = 1): void {
+    if (!this.allowPlay('scrape', 150)) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.noiseBuffer) return;
-    const now = ctx.currentTime;
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.value = 2800;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.07, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    noise.connect(filter).connect(g).connect(this.outputNode(ctx));
-    noise.start(now);
-    noise.stop(now + 0.2);
+    if (!ctx) return;
+    const out = this.outputNode(ctx, pan);
+    this.burst(ctx, out, ctx.currentTime, 'bandpass', 4600, 1700, 0.13 * strength, 0.3, 0.7);
   }
 
   public playWhistle(): void {
@@ -330,7 +522,7 @@ export class SoundEngine {
     lfo.stop(now + 0.5);
   }
 
-  public playGoalHorn(): void {
+  public playGoalHorn(homeGoal = true): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -341,7 +533,9 @@ export class SoundEngine {
     fb.gain.value = 0.28;
     const echoGain = ctx.createGain();
     echoGain.gain.value = 0.34;
-    const dryOut = this.outputNode(ctx);
+    const dryOut = ctx.createGain();
+    dryOut.gain.value = homeGoal ? 1 : 0.5;
+    dryOut.connect(this.outputNode(ctx));
     delay.connect(fb).connect(delay);
     delay.connect(echoGain).connect(dryOut);
 
@@ -367,29 +561,12 @@ export class SoundEngine {
         osc.stop(now + 1.6);
       }
     }
-    this.playCrowdCheer(2.0);
+    if (homeGoal) this.playCrowdCheer(3.4);
+    else this.playCrowdGroan();
   }
 
   public playCrowdCheer(duration = 1.2): void {
-    if (!this.allowPlay('crowd', 650)) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.noiseBuffer) return;
-    const now = ctx.currentTime;
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    noise.loop = true;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(780, now);
-    filter.frequency.linearRampToValueAtTime(1180, now + duration * 0.4);
-    filter.Q.value = 0.8;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.14, now + 0.18);
-    g.gain.exponentialRampToValueAtTime(0.001, now + duration);
-    noise.connect(filter).connect(g).connect(this.outputNode(ctx));
-    noise.start(now);
-    noise.stop(now + duration + 0.05);
+    if (this.allowPlay('crowd', 650)) this.crowdSwell(duration + 0.4, Math.min(1.25, 0.65 + duration * 0.2), 0.16, 780, 1250, 1.45);
   }
 
   public playSkillCast(pitch = 520): void {

@@ -29,16 +29,16 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityConfig> = {
     bloomEnabled: true,
     bloomStrength: 0.36,
     bloomRadius: 0.44,
-    bloomThreshold: 0.84,
+    bloomThreshold: 1.0,
     snowFactor: 0.75,
   },
   high: {
     pixelRatioCap: 2.0,
-    shadowMapSize: 2048,
+    shadowMapSize: 4096,
     bloomEnabled: true,
     bloomStrength: 0.42,
     bloomRadius: 0.5,
-    bloomThreshold: 0.82,
+    bloomThreshold: 1.0,
     snowFactor: 1.0,
   },
 };
@@ -128,7 +128,7 @@ export const MATCH_CONFIG = {
   periodDurationSec: 120, // 2-minute snappy arcade periods
   overtimeDurationSec: 90, // 90-second sudden-death OT rounds
   totalPeriods: 3,
-  penaltyDurationSec: 15, // 15-second Naughty Box power play
+  penaltyDurationSec: 20, // 20-second Naughty Box power play
   goalCelebrationSec: 3.4,
   faceoffSetupSec: 1.6,
   slapShotThresholdSec: 0.22,
