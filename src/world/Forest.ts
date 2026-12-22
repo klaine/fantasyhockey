@@ -227,6 +227,8 @@ export function applySpruceSnowAndWindShader(
   };
 }
 
+const WEDGES = 10;
+
 export function createForest(assets: AssetFactory): ForestSystem {
   const group = new THREE.Group();
   const rand = mulberry32(2026);
@@ -282,9 +284,6 @@ export function createForest(assets: AssetFactory): ForestSystem {
     });
   }
 
-  const count = trees.length;
-
-  // All 420 shaggy snow-laden Lapland spruce trees rendered in just 2 InstancedMesh draw calls!
   const trunkGeo = new THREE.CylinderGeometry(0.14, 0.34, 2.5, 8);
   trunkGeo.translate(0, 1.25, 0);
   const trunkMat = new THREE.MeshStandardMaterial({
@@ -309,11 +308,23 @@ export function createForest(assets: AssetFactory): ForestSystem {
   const snowTintBUniform = { value: new THREE.Color(0.92, 0.96, 1.0) };
   applySpruceSnowAndWindShader(crownMat, windTimeUniform, snowAmountUniform, snowTintAUniform, snowTintBUniform);
 
-  const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
-  const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, count);
-  trunkInst.castShadow = true;
-  crownInst.castShadow = true;
-  crownInst.receiveShadow = true;
+  // One set of trees per direction from the rink, so the ones behind the camera are skipped
+  const wedges: { trunks: THREE.InstancedMesh; crowns: THREE.InstancedMesh; trees: number[] }[] = [];
+  const byWedge: number[][] = Array.from({ length: WEDGES }, () => []);
+  trees.forEach((tr, i) => {
+    const turn = Math.atan2(tr.z, tr.x) / (Math.PI * 2) + 0.5;
+    byWedge[Math.min(WEDGES - 1, Math.floor(turn * WEDGES))].push(i);
+  });
+  for (const list of byWedge) {
+    if (list.length === 0) continue;
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, list.length);
+    const crowns = new THREE.InstancedMesh(crownGeo, crownMat, list.length);
+    trunks.castShadow = true;
+    crowns.castShadow = true;
+    crowns.receiveShadow = true;
+    wedges.push({ trunks, crowns, trees: list });
+    group.add(trunks, crowns);
+  }
 
   const dummy = new THREE.Object3D();
   const pinePalette = [
@@ -323,21 +334,29 @@ export function createForest(assets: AssetFactory): ForestSystem {
     new THREE.Color('#e0f0e6'),
   ];
 
-  trees.forEach((tr, i) => {
-    dummy.position.set(tr.x, tr.y - 0.22, tr.z);
-    dummy.rotation.set(tr.tiltX, tr.rotY, tr.tiltZ);
-    dummy.scale.set(tr.scale, tr.scaleY, tr.scale);
-    dummy.updateMatrix();
-
-    trunkInst.setMatrixAt(i, dummy.matrix);
-    crownInst.setMatrixAt(i, dummy.matrix);
-    crownInst.setColorAt(i, pinePalette[i % pinePalette.length]);
-  });
-
-  trunkInst.instanceMatrix.needsUpdate = true;
-  crownInst.instanceMatrix.needsUpdate = true;
-  if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
-  group.add(trunkInst, crownInst);
+  /** `groundAt` returns null where no tree should stand. */
+  const plant = (palette: readonly THREE.Color[], groundAt: (i: number) => number | null): void => {
+    for (const { trunks, crowns, trees: list } of wedges) {
+      list.forEach((i, slot) => {
+        const tr = trees[i];
+        const y = groundAt(i);
+        dummy.position.set(tr.x, (y ?? 0) - 0.22, tr.z);
+        dummy.rotation.set(tr.tiltX, tr.rotY, tr.tiltZ);
+        if (y === null) dummy.scale.set(0, 0, 0);
+        else dummy.scale.set(tr.scale, tr.scaleY, tr.scale);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(slot, dummy.matrix);
+        crowns.setMatrixAt(slot, dummy.matrix);
+        crowns.setColorAt(slot, palette[i % 4]);
+      });
+      trunks.instanceMatrix.needsUpdate = true;
+      crowns.instanceMatrix.needsUpdate = true;
+      if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+      trunks.computeBoundingSphere();
+      crowns.computeBoundingSphere();
+    }
+  };
+  plant(pinePalette, (i) => trees[i].y);
 
   // Distant cozy silhouette hillside cabins perched on the snowy Lapland fells
   const distantCabins: [number, number, number][] = [
@@ -401,29 +420,15 @@ export function createForest(assets: AssetFactory): ForestSystem {
       for (let p = 0; p < 4; p++) {
         tmpPaletteColors[p].set(cfg.palette[p]);
       }
-      for (let i = 0; i < count; i++) {
-        crownInst.setColorAt(i, tmpPaletteColors[i % 4]);
-        const tr = trees[i];
-        const gy = getBiomeTerrainHeight(tr.x, tr.z, cfg.biomeId);
+      plant(tmpPaletteColors, (i) => {
+        const gy = getBiomeTerrainHeight(trees[i].x, trees[i].z, cfg.biomeId);
         // Hide trees that would sit submerged inside fjord coves, mirror lakes, or bog marsh channels
         const submerged =
           (cfg.biomeId === 'nordic' && gy < -0.15) ||
           (cfg.biomeId === 'sami' && gy < 0.02) ||
           (cfg.biomeId === 'trolls' && gy < 0.14);
-        dummy.position.set(tr.x, gy - 0.22, tr.z);
-        dummy.rotation.set(tr.tiltX, tr.rotY, tr.tiltZ);
-        if (submerged) {
-          dummy.scale.set(0, 0, 0);
-        } else {
-          dummy.scale.set(tr.scale, tr.scaleY, tr.scale);
-        }
-        dummy.updateMatrix();
-        trunkInst.setMatrixAt(i, dummy.matrix);
-        crownInst.setMatrixAt(i, dummy.matrix);
-      }
-      trunkInst.instanceMatrix.needsUpdate = true;
-      crownInst.instanceMatrix.needsUpdate = true;
-      if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+        return submerged ? null : gy;
+      });
     },
     update(elapsed: number) {
       windTimeUniform.value = elapsed;

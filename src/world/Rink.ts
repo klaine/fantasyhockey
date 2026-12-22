@@ -3,7 +3,7 @@ import { RINK_DIMENSIONS } from '../config/settings';
 import type { MatchRinkShape } from '../config/modifiers';
 import type { AssetFactory } from '../core/AssetFactory';
 import { mergeStatic } from '../core/mergeStatic';
-import { applyIceBaseShader, applyIceSurfaceShader, showInIce } from './IceSurface';
+import { PAINT_DEPTH, applyIceShader, showInIce } from './IceSurface';
 import { buildRinkContourPoints } from '../game/Physics';
 
 function createRoundedRectShape(length: number, width: number, radius: number): THREE.Shape {
@@ -479,30 +479,14 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
   const surfaceGroup = new THREE.Group();
   group.add(surfaceGroup);
 
-  const baseIceMat = new THREE.MeshStandardMaterial({
+  const iceMat = new THREE.MeshStandardMaterial({
     map: assets.textures.rinkLinesColor,
     color: '#e4e8ec',
     roughness: 0.62,
     metalness: 0.02,
     envMapIntensity: 0.42,
   });
-  const topIceMat = new THREE.MeshPhysicalMaterial({
-    color: '#d8f0ff',
-    roughness: 0.9,
-    roughnessMap: assets.textures.iceScratchRoughness,
-    normalMap: assets.textures.iceScratchNormal,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    metalness: 0.02,
-    clearcoat: 0.34,
-    clearcoatRoughness: 0.34,
-    reflectivity: 0.42,
-    envMapIntensity: 0.42,
-    transparent: true,
-    opacity: 0.15,
-    depthWrite: false,
-  });
-  applyIceBaseShader(baseIceMat);
-  applyIceSurfaceShader(topIceMat);
+  applyIceShader(iceMat, assets.textures.iceScratchNormal);
   const innerBoardMat = new THREE.MeshStandardMaterial({
     map: assets.textures.boardWoodColor,
     normalMap: assets.textures.boardWoodNormal,
@@ -552,8 +536,7 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
   const stanchionGeo = new THREE.BoxGeometry(0.065, glassHeight + 0.08, 0.065);
 
   const sharedMats = new Set<THREE.Material>([
-    baseIceMat,
-    topIceMat,
+    iceMat,
     innerBoardMat,
     outerBoardMat,
     capMat,
@@ -667,30 +650,24 @@ export function createHockeyRink(assets: AssetFactory): RinkHandle {
           cornerRadius + boardThickness
         ).getSpacedPoints(140);
 
-    // 1. Base ice & top clearcoat ice with world-anchored UVs so painted lines never distort
+    // 1. Ice sheet with world-anchored UVs so painted lines never distort
     const iceShape = useCustom
       ? makeShapeFromContour(innerPoints)
       : createRoundedRectShape(length, width, cornerRadius);
-    const baseIceGeo = new THREE.ShapeGeometry(iceShape, useCustom ? 1 : 28);
-    baseIceGeo.rotateX(-Math.PI / 2);
+    const iceGeo = new THREE.ShapeGeometry(iceShape, useCustom ? 1 : 28);
+    iceGeo.rotateX(-Math.PI / 2);
 
-    const posAttr = baseIceGeo.attributes.position;
-    const uvAttr = baseIceGeo.attributes.uv;
+    const posAttr = iceGeo.attributes.position;
+    const uvAttr = iceGeo.attributes.uv;
     for (let i = 0; i < posAttr.count; i++) {
       const x = posAttr.getX(i);
       const z = posAttr.getZ(i);
       uvAttr.setXY(i, (x + hw) / length, 1 - (z + hh) / width);
     }
-    const baseIceMesh = new THREE.Mesh(baseIceGeo, baseIceMat);
-    baseIceMesh.position.y = iceY - 0.04;
-    baseIceMesh.receiveShadow = true;
-    surfaceGroup.add(baseIceMesh);
-
-    const topIceGeo = baseIceGeo.clone();
-    const topIceMesh = new THREE.Mesh(topIceGeo, topIceMat);
-    topIceMesh.position.y = iceY;
-    topIceMesh.receiveShadow = true;
-    surfaceGroup.add(topIceMesh);
+    const iceMesh = new THREE.Mesh(iceGeo, iceMat);
+    iceMesh.position.y = iceY - PAINT_DEPTH;
+    iceMesh.receiveShadow = true;
+    surfaceGroup.add(iceMesh);
 
     // 2. Inner & outer dasher walls
     const innerWallGeo = buildExtrudedWallAlongPoints(innerPoints, 0.02, boardHeight, true, true);

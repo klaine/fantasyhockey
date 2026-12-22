@@ -96,7 +96,7 @@ const POSE_WEIGHTS: Partial<Record<RigAnimState, { legs: number; torso: number }
   goalie_save: { legs: 1, torso: 1 },
   ref_penalty: { legs: 1, torso: 0 },
   ref_goal: { legs: 1, torso: 0 },
-  ref_faceoff: { legs: 0.6, torso: 0 },
+  ref_faceoff: { legs: 1, torso: 0.9 },
   ref_distracted: { legs: 1, torso: 0 },
 };
 
@@ -903,7 +903,7 @@ function fringe(mat: THREE.Material, sweep: number): THREE.Group {
 /**
  * Builds unique sculpted facial features (eyes, eyebrows, nose/snout, cheeks/scars/warpaint/goggles, facial hair).
  */
-function buildUniqueFace(char: CharacterSpec, isTroll: boolean, isElf: boolean, rig: FaceRig): THREE.Group {
+function buildUniqueFace(char: Pick<CharacterSpec, 'appearance' | 'hairColor' | 'skinTone'>, isTroll: boolean, isElf: boolean, rig: FaceRig): THREE.Group {
   const g = new THREE.Group();
   g.add(rig.lids, rig.gaze, rig.mouth);
   const app = char.appearance;
@@ -1452,7 +1452,7 @@ function getBone(bones: Map<string, THREE.Object3D>, name: string): THREE.Object
 
 /** Grip to heel, before the player's own scale. About chin height, so the blade stays close enough to handle a puck. */
 const SKATER_STICK_LEN = 1.24;
-const GOALIE_STICK_LEN = 1.48;
+const GOALIE_STICK_LEN = 0.98;
 /** How far the blade opens from square to the shaft: flat on the ice at a skater's normal shaft angle. */
 const SKATER_LIE = 0.6;
 const GOALIE_LIE = 0.78;
@@ -2520,6 +2520,15 @@ function createRigController(
           tmpDesiredPocket.set(reachTargetWorld.x, ICE_BLADE_FLOOR_Y, reachTargetWorld.z);
           tmpTopHandTarget.set(-bladeSideSign * 0.18, -0.04, 0.32).applyMatrix4(chestBone.matrixWorld);
           holdBladeAt(tmpDesiredPocket, tmpToe, delta > 0 ? 1 - Math.exp(-delta * 16) : 1);
+        } else if (!twoHandedStick && chestBone && bladePocketNode) {
+          // Goalie: blade flat across the ice in front of the skates, unless that hand is busy making a save
+          const busy = Math.max(goalieReachGlove ? 0 : goalieReachBlend, missBlend);
+          const w = bladeTipLocal.z;
+          tmpToe.set(bladeSideSign, 0, 0.12).normalize().applyQuaternion(tmpRootQuat);
+          tmpDesiredPocket.set(bladeSideSign * 0.02 * w, 0, 0.68 * w).applyMatrix4(root.matrixWorld);
+          tmpDesiredPocket.y = ICE_BLADE_FLOOR_Y;
+          tmpTopHandTarget.set(-bladeSideSign * 0.42, -0.26, 0.3).applyMatrix4(chestBone.matrixWorld);
+          holdBladeAt(tmpDesiredPocket, tmpToe, (1 - busy) * (delta > 0 ? 1 - Math.exp(-delta * 30) : 1));
         } else {
         if (reachTargetWorld) {
           tmpTargetWorld.copy(reachTargetWorld);
@@ -2804,6 +2813,9 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     const backBadge = new THREE.Mesh(buildCurvedBadge(0.44, 0.44, shape, isGoalie), badgeMat);
     backBadge.position.set(0, -0.04, 0);
     backBadge.rotation.y = Math.PI;
+    // Too small to read in the blurred reflection
+    frontBadge.userData.viewOnly = true;
+    backBadge.userData.viewOnly = true;
     chestBone.add(frontBadge, backBadge);
 
     // Troll glowing slime shoulder patch
@@ -2848,20 +2860,21 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
     if (isGoalie) {
       const wireMat = makeMat('#e4eef8', 0.22, 0.9);
       const cage = new THREE.Group();
-      cage.position.set(0, 0.35, 0.46);
-      // 3 crisp vertical cage bars
-      for (const bx of [-0.14, 0, 0.14]) {
-        const vBar = new THREE.Mesh(sharedGeo.cyl, wireMat);
-        vBar.scale.set(0.022, 0.32, 0.022);
-        vBar.position.set(bx, 0, 0.02 - Math.abs(bx) * 0.18);
-        cage.add(vBar);
+      cage.position.set(0, 0.35, 0);
+      // Bars that wrap round the face, in a heavier frame
+      const bar = (radius: number, arc: number, thick: number): THREE.Mesh =>
+        new THREE.Mesh(new THREE.TorusGeometry(radius, thick, 5, 12, arc).rotateZ(Math.PI / 2 - arc / 2), wireMat);
+      for (const by of [-0.17, -0.06, 0.05, 0.16]) {
+        const edge = Math.abs(by) > 0.15;
+        const h = bar(0.475 - Math.abs(by) * 0.12, 1.75, edge ? 0.017 : 0.011);
+        h.rotation.x = Math.PI / 2;
+        h.position.y = by;
+        cage.add(h);
       }
-      // 2 crisp horizontal cage bars
-      for (const by of [-0.08, 0.08]) {
-        const hBar = new THREE.Mesh(sharedGeo.box, wireMat);
-        hBar.scale.set(0.36, 0.022, 0.022);
-        hBar.position.set(0, by, 0.015);
-        cage.add(hBar);
+      for (const turn of [-0.8, -0.34, 0.34, 0.8]) {
+        const v = bar(0.475, 0.74, Math.abs(turn) > 0.5 ? 0.017 : 0.011);
+        v.rotation.set(0, turn - Math.PI / 2, -Math.PI / 2, 'YXZ');
+        cage.add(v);
       }
       headBone.add(cage);
     }
@@ -2943,6 +2956,15 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
   );
 }
 
+const OFFICIAL: Omit<CharacterSpec, 'stats' | 'skill'> = {
+  id: 'official', name: 'Official', number: 0, role: 'C', handedness: 'L', archetype: 'Official',
+  heightScale: 1, widthScale: 1, skinTone: '#e8b996', hairColor: '#4a3323',
+  appearance: {
+    modelKey: 'rogue', hairStyle: 'short_crop', headgear: 'knit_beanie', faceFeature: 'fierce_brows',
+    facialHair: 'handlebar', eyeColor: '#3f78a8',
+  },
+};
+
 /**
  * Builds the rigged CC0 Lapland Referee (striped jersey, orange armbands, ice skates, live hand signals!).
  */
@@ -2963,8 +2985,9 @@ export function buildRefereeRig(): ArticulatedRig {
     }
   }
 
-  const blackMat = makeMat('#151a24', 0.8);
-  removeStockBody(modelScene, true);
+  const blackMat = makeMat('#151a24', 0.42, 0.1);
+  const face = new FaceRig();
+  removeStockBody(modelScene);
   buildHockeyBody(
     modelScene,
     (name) => getBone(cloned.bones, name),
@@ -2994,13 +3017,41 @@ export function buildRefereeRig(): ArticulatedRig {
     armBone.add(band);
   }
 
-  // Dark referee winter cap on head bone
+  // Head, moustache, black helmet and a whistle on a cord
   const headBone = cloned.bones.get('head');
   if (headBone) {
-    const cap = new THREE.Mesh(sharedGeo.sphere, blackMat);
-    cap.scale.set(0.94, 0.5, 0.94);
-    cap.position.y = 0.66;
-    headBone.add(cap);
+    const skinMat = makeMat(OFFICIAL.skinTone, 0.78, 0.03);
+    const neck = new THREE.Mesh(sharedGeo.cyl, skinMat);
+    neck.scale.set(0.28, 0.24, 0.28);
+    neck.position.y = 0.08;
+    const skull = new THREE.Mesh(sharedGeo.skull, skinMat);
+    skull.scale.set(1, 0.98, 0.96);
+    skull.position.y = 0.36;
+    const shell = new THREE.Mesh(sharedGeo.sphere, blackMat);
+    shell.scale.set(0.87, 0.62, 0.92);
+    shell.position.set(0, 0.61, -0.02);
+    const brim = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.05, 0.16, 2, 0.02), blackMat);
+    brim.position.set(0, 0.56, 0.38);
+    brim.rotation.x = 0.15;
+    const ridge = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.06, 0.66, 2, 0.028), makeMat('#ff5e1a', 0.45, 0.1));
+    ridge.position.set(0, 0.89, -0.05);
+    headBone.add(neck, skull, buildUniqueFace(OFFICIAL, false, false, face), buildHairStyle('short_crop', OFFICIAL.hairColor, '#ff5e1a'), shell, brim, ridge);
+    for (const sx of [-1, 1]) {
+      const guard = new THREE.Mesh(new RoundedBoxGeometry(0.07, 0.24, 0.24, 2, 0.03), blackMat);
+      guard.position.set(sx * 0.4, 0.42, 0);
+      headBone.add(guard);
+    }
+  }
+  const refChest = getBone(cloned.bones, 'chest');
+  if (refChest) {
+    const steel = makeMat('#dfe8f2', 0.25, 0.85);
+    const cord = strand(makeMat('#ff5e1a', 0.7), [[-0.16, 0.42, 0.2], [-0.1, 0.24, 0.33], [0, 0.13, 0.365]], 0.016, 0.014);
+    const cord2 = strand(makeMat('#ff5e1a', 0.7), [[0.16, 0.42, 0.2], [0.1, 0.24, 0.33], [0, 0.13, 0.365]], 0.016, 0.014);
+    const whistle = new THREE.Mesh(sharedGeo.cyl, steel);
+    whistle.scale.set(0.085, 0.05, 0.085);
+    whistle.rotation.z = Math.PI / 2;
+    whistle.position.set(0, 0.1, 0.375);
+    refChest.add(cord, cord2, whistle);
   }
 
   attachIceSkates(modelScene, cloned.bones, '#ff5e1a');
@@ -3034,7 +3085,8 @@ export function buildRefereeRig(): ArticulatedRig {
     null,
     false,
     false,
-    BODY_SHAPES.official
+    BODY_SHAPES.official,
+    face
   );
 }
 
@@ -3226,6 +3278,8 @@ export function buildCoachRig(coach: CoachSpec, team: TeamSpec): ArticulatedRig 
     bucket.position.set(-0.92, 0.24, 0.14);
     root.add(bucket);
   }
+
+  bakeBody(modelRoot, modelRoot, [], `coach|${coach.visualType}|${team.id}`, false);
 
   const shadowMesh = new THREE.Mesh(sharedGeo.shadowDisc, getSoftShadowMat());
   shadowMesh.position.y = 0.008;

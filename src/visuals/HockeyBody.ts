@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { BodyShape } from './SkatingPose';
+import { LIGHT_BODY_LAYERS } from '../core/layers';
 
 /** Colours and options for one player's body and equipment. */
 export interface BodyKit {
@@ -201,11 +202,13 @@ export function buildHockeyBody(
     along(`upperarm.${suffix}`, upper);
     const f = FOREARM * arm;
     const lowerArm = bandedTube(
-      [[-0.05, 0.08], [0, 0.118], [f * 0.5, 0.112], [f * 0.8, 0.09]],
+      kit.style === 'official'
+        ? [[-0.05, 0.08], [0, 0.118], [f * 0.5, 0.11], [f * 0.95, 0.092], [f * 1.02, 0.07]]
+        : [[-0.05, 0.08], [0, 0.118], [f * 0.5, 0.112], [f * 0.8, 0.09]],
       bare
         ? [[f * 0.8, kit.skin]]
         : kit.style === 'official'
-          ? [[f * 0.2, '#f2f4f7'], [f * 0.42, '#151a24'], [f * 0.8, '#f2f4f7']]
+          ? [[f * 0.2, '#f2f4f7'], [f * 0.42, '#151a24'], [f * 0.86, '#f2f4f7'], [f * 1.02, '#151a24']]
           : [[f * 0.14, kit.jersey], [f * 0.27, kit.accent], [f * 0.46, kit.stripe], [f * 0.58, kit.accent], [f * 0.8, kit.jersey]],
       cloth
     );
@@ -215,7 +218,10 @@ export function buildHockeyBody(
     // --- Hands ---
     const isStickHand = side === kit.stickHandSide;
     if (kit.style === 'official') {
-      place(`hand.${suffix}`, blob(0.09, 0.08, 0.09, leather(kit.skin), side * 0.85, 1.08, 0));
+      const skin = leather(kit.skin);
+      place(`hand.${suffix}`, block(0.17, 0.09, 0.16, 0.04, skin, side * 0.82, 1.09, 0));
+      place(`hand.${suffix}`, block(0.12, 0.075, 0.15, 0.034, skin, side * 0.94, 1.07, 0));
+      place(`hand.${suffix}`, block(0.12, 0.055, 0.055, 0.025, skin, side * 0.85, 1.06, 0.1));
     } else {
       const glove = leather(kit.gloves);
       const trim = leather(kit.accent);
@@ -229,7 +235,11 @@ export function buildHockeyBody(
         place(`hand.${suffix}`, block(0.4, 0.075, 0.3, 0.035, leather(kit.stripe), side * 0.79, 1.225, 0));
         place(`hand.${suffix}`, block(0.3, 0.03, 0.2, 0.014, trim, side * 0.79, 1.265, 0));
       } else if (kit.isGoalie) {
-        // Catching glove: open pocket with a laced web
+        // Catching glove: open pocket with a padded rim and a laced web
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.038, 6, 16), glove);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.set(side * 0.91, 1.0, 0);
+        place(`hand.${suffix}`, rim);
         place(`hand.${suffix}`, blob(0.215, 0.1, 0.2, glove, side * 0.9, 1.05, 0));
         place(`hand.${suffix}`, blob(0.165, 0.07, 0.15, leather('#2a2018'), side * 0.91, 1.0, 0));
         place(`hand.${suffix}`, block(0.13, 0.09, 0.2, 0.04, trim, side * 1.05, 1.03, 0.1));
@@ -362,18 +372,23 @@ function getBodyMaterial(): THREE.MeshStandardMaterial {
   return mat;
 }
 
-const bakedGeometry = new Map<string, THREE.BufferGeometry>();
+const bakedGeometry = new Map<string, { full: THREE.BufferGeometry; light: THREE.BufferGeometry }>();
+/** Vertices closer than this become one in the light body, which only shadows and the blurred reflection use. */
+const LIGHT_CELL = 0.05;
+/** Around the hips, wide enough for any pose with the stick at full reach. */
+const BODY_BOUNDS = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 3.4);
 
 /**
  * Merges every plain rigid part under `modelRoot` into one skinned mesh, so a whole player costs a single draw call.
  * Textured, transparent and double-sided parts are left alone. `extraBones` are moving nodes that are not skeleton
- * bones, such as the stick.
+ * bones, such as the stick. Players on the ice also get a light body for moving shadows and the reflection.
  */
 export function bakeBody(
   modelRoot: THREE.Object3D,
   modelScene: THREE.Object3D,
   extraBones: readonly THREE.Object3D[],
-  cacheKey: string
+  cacheKey: string,
+  onIce = true
 ): void {
   modelRoot.updateMatrixWorld(true);
   const bones: THREE.Object3D[] = [];
@@ -390,25 +405,98 @@ export function bakeBody(
 
   let geometry = bakedGeometry.get(cacheKey);
   if (!geometry) {
-    geometry = mergeParts(parts, indexOf, bones, modelScene);
+    const full = mergeParts(parts, indexOf, bones, modelRoot, modelScene);
+    geometry = { full, light: lighten(full, LIGHT_CELL) };
     bakedGeometry.set(cacheKey, geometry);
   }
   for (const part of parts) part.removeFromParent();
 
-  const body = new THREE.SkinnedMesh(geometry, getBodyMaterial());
+  const body = new THREE.SkinnedMesh(geometry.full, getBodyMaterial());
   body.name = 'hockey_body';
-  body.frustumCulled = false;
-  body.receiveShadow = true;
-  body.userData.liveShadow = true;
-  modelRoot.add(body);
-  body.updateMatrixWorld(true);
-  body.bind(new THREE.Skeleton(bones as THREE.Bone[]));
+  body.userData.viewOnly = true;
+  const light = new THREE.SkinnedMesh(geometry.light, getBodyMaterial());
+  light.name = 'hockey_body_light';
+  light.layers.mask = LIGHT_BODY_LAYERS;
+  light.userData.liveShadow = true;
+  const skeleton = new THREE.Skeleton(bones as THREE.Bone[]);
+  for (const mesh of onIce ? [body, light] : [body]) {
+    mesh.receiveShadow = true;
+    mesh.boundingSphere = BODY_BOUNDS;
+    modelRoot.add(mesh);
+    mesh.updateMatrixWorld(true);
+    mesh.bind(skeleton);
+  }
+}
+
+/** Joins nearby vertices that share a bone, a colour and a rough direction, and drops the triangles that collapse. */
+function lighten(full: THREE.BufferGeometry, cell: number): THREE.BufferGeometry {
+  const { position, normal, color, glow, surf, skinIndex, skinWeight } = full.attributes;
+  const clusters = new Map<string, number>();
+  const remap = new Uint32Array(position.count);
+  const first: number[] = [];
+  const sums: number[][] = [];
+  for (let i = 0; i < position.count; i++) {
+    const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
+    const [nx, ny, nz] = [normal.getX(i), normal.getY(i), normal.getZ(i)];
+    const key = [
+      Math.round(x / cell), Math.round(y / cell), Math.round(z / cell),
+      // Opposite sides stay apart, so thin things like the stick keep their thickness
+      (nx > 0 ? 1 : 0) + (ny > 0 ? 2 : 0) + (nz > 0 ? 4 : 0),
+      skinIndex.getX(i),
+      Math.round(color.getX(i) * 31), Math.round(color.getY(i) * 31), Math.round(color.getZ(i) * 31),
+    ].join();
+    let c = clusters.get(key);
+    if (c === undefined) {
+      c = first.length;
+      clusters.set(key, c);
+      first.push(i);
+      sums.push([0, 0, 0, 0, 0, 0, 0]);
+    }
+    remap[i] = c;
+    const s = sums[c];
+    s[0] += x; s[1] += y; s[2] += z; s[3] += nx; s[4] += ny; s[5] += nz; s[6]++;
+  }
+
+  const count = first.length;
+  const outPosition = new Float32Array(count * 3);
+  const outNormal = new Float32Array(count * 3);
+  const v = new THREE.Vector3();
+  sums.forEach((s, c) => {
+    v.set(s[0], s[1], s[2]).divideScalar(s[6]).toArray(outPosition, c * 3);
+    v.set(s[3], s[4], s[5]).normalize().toArray(outNormal, c * 3);
+  });
+  const pick = (src: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, out: Float32Array | Uint16Array): THREE.BufferAttribute => {
+    const n = src.itemSize;
+    first.forEach((i, c) => {
+      for (let k = 0; k < n; k++) out[c * n + k] = src.getComponent(i, k);
+    });
+    return new THREE.BufferAttribute(out, n);
+  };
+
+  const index: number[] = [];
+  const src = full.index!;
+  for (let i = 0; i < src.count; i += 3) {
+    const [a, b, c] = [remap[src.getX(i)], remap[src.getX(i + 1)], remap[src.getX(i + 2)]];
+    if (a !== b && b !== c && a !== c) index.push(a, b, c);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(outPosition, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(outNormal, 3));
+  geo.setAttribute('color', pick(color, new Float32Array(count * 3)));
+  geo.setAttribute('glow', pick(glow, new Float32Array(count * 3)));
+  geo.setAttribute('surf', pick(surf, new Float32Array(count * 2)));
+  geo.setAttribute('skinIndex', pick(skinIndex, new Uint16Array(count * 4)));
+  geo.setAttribute('skinWeight', pick(skinWeight, new Float32Array(count * 4)));
+  geo.setIndex(index);
+  return geo;
 }
 
 function mergeParts(
   parts: readonly THREE.Mesh[],
   indexOf: Map<THREE.Object3D, number>,
   bones: readonly THREE.Object3D[],
+  modelRoot: THREE.Object3D,
   modelScene: THREE.Object3D
 ): THREE.BufferGeometry {
   let vertices = 0;
@@ -431,7 +519,10 @@ function mergeParts(
   const chest = find('chest');
   const spine = find('spine');
   const hips = find('hips');
-  const toModel = modelScene.matrixWorld.clone().invert();
+  // The merged mesh hangs under the root, whose own scale must not count twice
+  const toRoot = modelRoot.matrixWorld.clone().invert();
+  const toModel = modelScene.matrixWorld.clone().invert().multiply(modelRoot.matrixWorld);
+  const partToRoot = new THREE.Matrix4();
   const v = new THREE.Vector3();
   const nm = new THREE.Matrix3();
   let vo = 0;
@@ -444,10 +535,11 @@ function mergeParts(
     const mat = p.material as THREE.MeshStandardMaterial;
     const pos = p.geometry.attributes.position;
     const nor = p.geometry.attributes.normal;
-    nm.getNormalMatrix(p.matrixWorld);
+    partToRoot.multiplyMatrices(toRoot, p.matrixWorld);
+    nm.getNormalMatrix(partToRoot);
     for (let i = 0; i < pos.count; i++) {
       const o = vo + i;
-      v.fromBufferAttribute(pos, i).applyMatrix4(p.matrixWorld).toArray(position, o * 3);
+      v.fromBufferAttribute(pos, i).applyMatrix4(partToRoot).toArray(position, o * 3);
       if (p.userData.torso) {
         // The jersey bends with the back instead of folding at one joint
         const y = v.applyMatrix4(toModel).y;

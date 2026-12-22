@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { RINK_DIMENSIONS } from '../config/settings';
+import { REFLECT_LAYER } from '../core/layers';
 
 const { length, width, iceY } = RINK_DIMENSIONS;
-
-/** Meshes, sprites and lights on this layer also show up in the ice reflection. */
-export const REFLECT_LAYER = 1;
 
 export function showInIce(root: THREE.Object3D): void {
   root.traverse((o) => {
     const mat = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).material : null;
+    // Players bring their own light body for this
+    if (o.userData.viewOnly) return;
     // Ground discs, nets and auras lie on the ice or blur into it
     if (mat && !Array.isArray(mat) && mat.transparent) return;
     o.layers.enable(REFLECT_LAYER);
@@ -25,7 +25,6 @@ const uniforms = {
   uMirrorStrength: { value: 0 },
 };
 
-/** Keeps the arena light from burning a white glare spot into the sheet. */
 /** Shadows of roofs and light poles stay as a hint; at full strength they compete with the players' own. */
 const softMoonShadows = (fragment: string): string =>
   fragment.replace(
@@ -35,16 +34,24 @@ const softMoonShadows = (fragment: string): string =>
       'directionalLightShadow.shadowIntensity * 0.3'
     )
   );
+/** Keeps the arena light from burning a white glare spot into the sheet. */
 const SOFT_GLARE = '#include <lights_fragment_end>\nreflectedLight.directSpecular *= 0.22;';
 
-export function applyIceBaseShader(mat: THREE.Material): void {
-  mat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = softMoonShadows(shader.fragmentShader).replace('#include <lights_fragment_end>', SOFT_GLARE);
-  };
-}
+/** How much of the clear frosted layer lies over the painted lines, and its tint. */
+const FROST = 0.15;
+const FROST_TINT = new THREE.Color('#d8f0ff');
+/** The sheet is painted a little below the surface that players and reflections use. */
+export const PAINT_DEPTH = 0.04;
 
-/** Adds skate cuts and mirrored players to the top ice layer. Expects UVs that span the whole sheet. */
-export function applyIceSurfaceShader(mat: THREE.Material): void {
+/**
+ * The whole ice sheet in one draw: painted lines, frost, skate cuts and mirrored players. The frost reuses the light that
+ * already falls on the paint; as a second lit layer it cost as much as everything else on the rink together.
+ * Expects UVs that span the whole sheet.
+ */
+export function applyIceShader(mat: THREE.MeshStandardMaterial, scratches: THREE.Texture): void {
+  mat.normalMap = scratches;
+  // Only the frost is scratched, so the paint sees that share of it
+  mat.normalScale.setScalar(0.45 * FROST);
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -54,8 +61,13 @@ export function applyIceSurfaceShader(mat: THREE.Material): void {
       )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvSheetUv = uv;\nvMirrorUv = uMirrorMatrix * modelMatrix * vec4(position, 1.0);'
+        `#include <begin_vertex>
+        vSheetUv = uv;
+        vec4 surfacePoint = modelMatrix * vec4(position, 1.0);
+        surfacePoint.y += ${PAINT_DEPTH.toFixed(3)};
+        vMirrorUv = uMirrorMatrix * surfacePoint;`
       );
+    const tint = FROST_TINT.toArray().map((c) => c.toFixed(4)).join(', ');
     shader.fragmentShader = softMoonShadows(shader.fragmentShader)
       .replace(
         '#include <common>',
@@ -66,31 +78,27 @@ export function applyIceSurfaceShader(mat: THREE.Material): void {
         varying vec2 vSheetUv;
         varying vec4 vMirrorUv;`
       )
-      .replace('#include <lights_fragment_end>', `${SOFT_GLARE}\nclearcoatSpecularDirect *= 0.2;`)
+      .replace('#include <lights_fragment_end>', SOFT_GLARE)
       .replace(
         '#include <opaque_fragment>',
         `#include <opaque_fragment>
         {
-          vec3 ice = gl_FragColor.rgb * gl_FragColor.a;
-          float cover = gl_FragColor.a;
+          vec3 lightIn = (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(0.002));
+          vec3 ice = mix(gl_FragColor.rgb, lightIn * vec3(${tint}), ${FROST.toFixed(3)});
 
           // Shaved ice sits in the cuts and catches the same light as the sheet
           float cut = texture2D(uCuts, vSheetUv).r;
-          vec3 lightIn = (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(0.02));
-          float cutCover = cut * 0.62;
-          ice = mix(ice, lightIn * vec3(0.97, 0.99, 1.0), cutCover);
-          cover = mix(cover, 1.0, cutCover);
+          ice = mix(ice, lightIn * vec3(0.97, 0.99, 1.0), cut * 0.62);
 
           // Mirrored players and boards, stronger at a low angle and scattered where the ice is cut up
           if (uMirrorStrength > 0.0) {
             float facing = saturate(dot(normalize(vNormal), normalize(vViewPosition)));
             float k = uMirrorStrength * (0.17 + 0.62 * pow(1.0 - facing, 3.0)) * (1.0 - cut * 0.7);
-            vec2 muv = vMirrorUv.xy / vMirrorUv.w + (normal.xy - normalize(vNormal).xy) * 0.012;
+            vec2 muv = vMirrorUv.xy / vMirrorUv.w + (normal.xy - normalize(vNormal).xy) * ${(0.012 / FROST).toFixed(3)};
             vec4 mirror = texture2D(uMirror, muv, 1.0);
             ice = ice * (1.0 - mirror.a * k) + mirror.rgb * k;
-            cover = 1.0 - (1.0 - cover) * (1.0 - mirror.a * k);
           }
-          gl_FragColor = vec4(ice / max(cover, 0.001), cover);
+          gl_FragColor.rgb = ice;
         }`
       );
   };

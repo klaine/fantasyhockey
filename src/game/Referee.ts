@@ -21,6 +21,8 @@ export class Referee {
 
   public signal: RefSignal = 'none';
   public signalTimer = 0;
+  /** The puck, while the referee is holding it over the dot. */
+  public heldPuck: THREE.Vector3 | null = null;
 
   // Fantasy twist states!
   public distractedByFishTimer = 0;
@@ -55,7 +57,7 @@ export class Referee {
   }
 
   public resetForFaceoff(dotX: number, dotZ: number): void {
-    this.pos.set(dotX, RINK_DIMENSIONS.iceY, dotZ - 1.65);
+    this.pos.set(dotX, RINK_DIMENSIONS.iceY, dotZ - 0.7);
     this.vel.set(0, 0, 0);
     this.yaw = 0; // face +Z toward dot
     this.signal = 'faceoff_drop';
@@ -217,8 +219,12 @@ export class Referee {
     } else {
       this.rig.setAnimState('coach_idle');
     }
+    // Bent over the dot with the puck in hand, then the hand opens as it falls
+    const holding = this.signal === 'faceoff_drop' && this.heldPuck !== null;
+    this.rig.setGoalieReach(holding ? this.heldPuck : null, true);
     const body = this.rig.body;
     if (body) {
+      body.motion.crouch += ((this.signal === 'faceoff_drop' ? 0.8 : 0) - body.motion.crouch) * (1 - Math.exp(-delta * 8));
       const ease = 1 - Math.exp(-delta * 6);
       body.motion.speed += (speed - body.motion.speed) * ease;
       body.motion.effort += ((speed > 0.8 ? 0.7 : 0) - body.motion.effort) * ease;
@@ -243,6 +249,7 @@ export class Referee {
   ): void {
     this.group.position.set(x, y, z);
     this.group.rotation.y = yaw;
+    this.rig.setGoalieReach(null, true);
     this.rig.setAnimState(anim);
     const motion = this.rig.body?.motion;
     if (motion) {

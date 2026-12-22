@@ -1,9 +1,7 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { QUALITY_PRESETS, type QualityLevel } from '../config/settings';
+import { PostPipeline } from './PostPipeline';
+import { SHADOW_LAYER } from './layers';
 
 export interface RendererDiagnostics {
   rendererName: string;
@@ -23,13 +21,13 @@ export class Engine {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
-  public readonly composer: EffectComposer;
-  public readonly bloomPass: UnrealBloomPass;
+  public readonly post: PostPipeline;
   public readonly diagnostics: RendererDiagnostics;
   private quality: QualityLevel = 'high';
-  private useComposer = true;
-  private hasRendered = false;
-  private pipelineRequest = 0;
+  /** Software renderers draw straight to the canvas; everything else goes through `post`. */
+  private readonly direct: boolean;
+  /** Only its layers matter: they decide which meshes the moving shadows are drawn from. */
+  private readonly shadowView = new THREE.PerspectiveCamera();
   private playLight: THREE.Light | null = null;
   private playRoot: THREE.Object3D | null = null;
   private playShadowsOn = true;
@@ -54,7 +52,8 @@ export class Engine {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      // Smoothing happens in the scene target; a multisampled canvas would only be paid for twice
+      antialias: false,
       powerPreference: 'high-performance',
     });
     this.renderer.shadowMap.enabled = true;
@@ -91,30 +90,8 @@ export class Engine {
 
     // Avoid wasting VRAM/bandwidth with 4x MSAA on software or mobile GPUs
     this.maxSamples = this.diagnostics.isSoftware ? 0 : isMobileTouch ? 2 : 4;
-    const renderTarget = new THREE.WebGLRenderTarget(
-      window.innerWidth,
-      window.innerHeight,
-      {
-        type: THREE.HalfFloatType,
-        samples: this.maxSamples,
-      }
-    );
-
-    this.composer = new EffectComposer(this.renderer, renderTarget);
-    const renderPass = new RenderPass(this.scene, this.camera);
-    this.composer.addPass(renderPass);
-
-    const cfg = QUALITY_PRESETS[this.quality];
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      cfg.bloomStrength,
-      cfg.bloomRadius,
-      cfg.bloomThreshold
-    );
-    this.composer.addPass(this.bloomPass);
-
-    const outputPass = new OutputPass();
-    this.composer.addPass(outputPass);
+    this.direct = this.diagnostics.isSoftware;
+    this.post = new PostPipeline(this.renderer, this.maxSamples);
 
     this.setQuality(this.diagnostics.isSoftware ? 'low' : isMobileTouch ? 'medium' : 'high');
     this.resize();
@@ -211,6 +188,7 @@ export class Engine {
    * light redraws only the meshes flagged `userData.liveShadow` under one root, and the baked lights never see them.
    */
   private splitShadowPass(): void {
+    this.shadowView.layers.set(SHADOW_LAYER);
     const shadowMap = this.renderer.shadowMap;
     const draw = shadowMap.render.bind(shadowMap);
     shadowMap.render = (lights, scene, camera) => {
@@ -230,6 +208,7 @@ export class Engine {
         this.playRoot.traverseVisible((o) => {
           if (o.userData.liveShadow) {
             o.castShadow = true;
+            o.layers.enable(SHADOW_LAYER);
             this.casters.push(o);
           }
         });
@@ -238,7 +217,7 @@ export class Engine {
       this.bakedLights.push(live);
       shadowMap.needsUpdate = true;
       // Only this root is searched for casters, so the type is wider than what the pass needs
-      draw(this.bakedLights, this.playRoot as THREE.Scene, camera);
+      draw(this.bakedLights, this.playRoot as THREE.Scene, this.shadowView);
       for (const o of this.casters) o.castShadow = false;
     };
   }
@@ -265,36 +244,14 @@ export class Engine {
     const cfg = QUALITY_PRESETS[level];
     this.resolutionScale = 1;
     this.restartTuning(false);
-    this.bloomPass.strength = cfg.bloomStrength;
-    this.bloomPass.radius = cfg.bloomRadius;
-    this.bloomPass.threshold = cfg.bloomThreshold;
-    this.switchPipeline(cfg.bloomEnabled);
+    this.post.glow.strength = cfg.bloomStrength;
+    this.post.glow.radius = cfg.bloomRadius;
+    this.post.glow.threshold = cfg.bloomThreshold;
+    this.post.glowEnabled = cfg.bloomEnabled;
     document.body.classList.toggle('quality-low', level === 'low');
     this.renderer.shadowMap.needsUpdate = true;
 
     this.resize();
-  }
-
-  /**
-   * Drawing straight to the screen needs its own variant of every material's shader. Building them all in one
-   * frame froze the game for seconds, so keep the composer (without bloom) until they are ready in the background.
-   */
-  private switchPipeline(composer: boolean): void {
-    const request = ++this.pipelineRequest;
-    this.bloomPass.enabled = composer;
-    if (composer || !this.hasRendered) {
-      this.useComposer = composer;
-      return;
-    }
-    if (!this.useComposer) return;
-    void this.renderer
-      .compileAsync(this.scene, this.camera)
-      .catch(() => undefined)
-      .then(() => {
-        if (request !== this.pipelineRequest) return;
-        this.useComposer = false;
-        this.resize();
-      });
   }
 
   public getQuality(): QualityLevel {
@@ -304,18 +261,10 @@ export class Engine {
   public setRenderOverride(width: number, height: number): void {
     this.renderOverride = { width, height };
     this.renderer.setPixelRatio(1);
-    this.composer.setPixelRatio(1);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
-    if (this.useComposer) {
-      this.composer.setSize(width, height);
-      const bloomScale = this.quality === 'medium' ? 0.5 : 1.0;
-      this.bloomPass.setSize(
-        Math.max(1, Math.floor(width * bloomScale)),
-        Math.max(1, Math.floor(height * bloomScale))
-      );
-    }
+    this.sizePost(width, height, 1);
   }
 
   public clearRenderOverride(): void {
@@ -333,24 +282,17 @@ export class Engine {
     const pr = this.pixelRatioFor(width, height);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(width, height, false);
-    if (this.useComposer) {
-      // Dense pixels hide jagged edges on their own, so they need fewer samples each
-      const samples = pr >= 1.4 ? Math.min(2, this.maxSamples) : this.maxSamples;
-      for (const target of [this.composer.renderTarget1, this.composer.renderTarget2]) {
-        if (target.samples === samples) continue;
-        target.samples = samples;
-        target.dispose();
-      }
-      this.composer.setPixelRatio(pr);
-      this.composer.setSize(width, height);
-      // Glow is a blur: sizing it in CSS pixels looks the same on every screen and costs far less on dense ones
-      const bloomScale = (this.quality === 'medium' ? 0.5 : 1.0) * Math.min(1, pr);
-      this.bloomPass.setSize(
-        Math.max(1, Math.floor(width * bloomScale)),
-        Math.max(1, Math.floor(height * bloomScale))
-      );
-    }
+    this.sizePost(width, height, pr);
     this.onPixelRatio?.(pr);
+  }
+
+  private sizePost(width: number, height: number, pr: number): void {
+    // Dense pixels hide jagged edges on their own, so they need fewer samples each
+    const samples = pr >= 1.4 || this.quality === 'low' ? Math.min(2, this.maxSamples) : this.maxSamples;
+    this.post.setSize(Math.floor(width * pr), Math.floor(height * pr), samples);
+    // Glow is a blur: sizing it in CSS pixels looks the same on every screen and costs far less on dense ones
+    const glowScale = (this.quality === 'medium' ? 0.5 : 1.0) * Math.min(1, pr);
+    this.post.glow.setSize(Math.max(1, Math.floor(width * glowScale)), Math.max(1, Math.floor(height * glowScale)));
   }
 
   private pixelRatioFor(width: number, height: number): number {
@@ -398,13 +340,9 @@ export class Engine {
   }
 
   public render(): void {
-    this.hasRendered = true;
     this.playShadowsDue = true;
     this.beforeRender?.();
-    if (this.useComposer) {
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
-    }
+    if (this.direct) this.renderer.render(this.scene, this.camera);
+    else this.post.render(this.scene, this.camera);
   }
 }

@@ -1300,7 +1300,12 @@ export class GameController {
     // Faceoff countdown & puck drop
     if (this.phase === 'faceoff') {
       this.phaseTimer -= delta;
+      this.referee.heldPuck =
+        !this.shootout && this.faceoff.dropHeight >= 1
+          ? this.tmpVec.set(this.faceoffDot.x, RINK_DIMENSIONS.iceY + 0.92, this.faceoffDot.y - 0.08)
+          : null;
       this.referee.update(delta, this.faceoffDot.x, this.faceoffDot.y, true);
+      this.referee.heldPuck = null;
       this.cameraRig.setFollowTarget(this.faceoffDot.x, 0.5, this.faceoffDot.y);
       this.puck.pos.set(
         this.faceoffDot.x,
@@ -1312,7 +1317,13 @@ export class GameController {
       this.rebuildStickObstacles(faceoffSkaters);
       for (const s of faceoffSkaters) {
         s.rig.body?.standReady(delta, 0.8);
-        s.rig.updateAnimation(delta, !s.inPenaltyBox, null, this.stickObstacles, s.id, false);
+        // The two centres put their blades down on their own side of the dot, clear of the referee
+        const toDot = this.faceoffDot.x - s.pos.x;
+        const atDot = !this.shootout && Math.hypot(toDot, this.faceoffDot.y - s.pos.z) < 1.8;
+        const blade = atDot
+          ? this.tmpVec.set(this.faceoffDot.x - Math.sign(toDot) * 0.2, RINK_DIMENSIONS.iceY, this.faceoffDot.y + 0.12)
+          : null;
+        s.rig.updateAnimation(delta, !s.inPenaltyBox, blade, this.stickObstacles, s.id, false);
       }
       for (const g of [this.homeGoalie, this.awayGoalie]) {
         g.rig.body?.standReady(delta, 0.4);
