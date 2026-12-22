@@ -431,9 +431,13 @@ export class Skater implements PuckOwnerRef {
   public reachTarget: THREE.Vector3 | null = null;
   private reachCatchHoldTimer = 0;
   private readonly savedReachPoint = new THREE.Vector3();
+  private readonly reachPoint = new THREE.Vector3();
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpBladeWorld = new THREE.Vector3();
-  private readonly tmpTrickReach = new THREE.Vector3();
+  /** Puck on the stick, in local metres (+X left, +Z ahead), and the state of the hands moving it. */
+  private readonly carry = { x: 0, z: 1, vx: 0, vz: 0, sway: 0, amp: 0, clock: 0, side: 1, angle: 0.3 };
+  private carrying = false;
+  private carryYaw = 0;
 
   constructor(side: 'home' | 'away', team: TeamSpec, spec: CharacterSpec) {
     this.id = `${side}_${spec.id}`;
@@ -736,7 +740,7 @@ export class Skater implements PuckOwnerRef {
 
     // During slap-shot windup, boulder roll, or airborne tricks, keep puck grounded in the front strike zone
     // (don't lift the puck over the skater's shoulder during a backswing!)
-    if (this.windupCharge > 0.04 || this.isBoulderRolling || this.trickType === 'airflip') {
+    if (this.isBoulderRolling || this.trickType === 'airflip') {
       const sideOffset = this.rig.bladeTipLocal.x;
       const fwdOffset = this.trickType === 'airflip' ? 1.05 : this.rig.bladeTipLocal.z + 0.16;
       const liftY =
@@ -754,12 +758,22 @@ export class Skater implements PuckOwnerRef {
       return out;
     }
 
+    if (this.carrying) {
+      const x = this.carry.x + this.carry.sway;
+      out.set(
+        this.pos.x + sinY * this.carry.z + rightX * x,
+        RINK_DIMENSIONS.iceY + 0.025,
+        this.pos.z + cosY * this.carry.z + rightZ * x
+      );
+      this.tmpVec.set(0, 0, 0);
+      resolveRinkBounds(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.04, 0, false);
+      resolveSkaterGoalCageCollision(out, this.tmpVec, MATCH_CONFIG.puckRadius + 0.02);
+      return out;
+    }
+
     // Track the ACTUAL 3D rendered hockey stick blade pocket so the puck visibly stays cradled on the blade!
     if (this.rig.getBladePocketWorld(out)) {
-      // Soft-hands catch cushion briefly pulls blade inward along incoming pass,
-      // and slight inner-curve nudge keeps puck cradled on the taped side during tight carves!
-      const catchPull = this.reachCatchHoldTimer > 0 ? (this.reachCatchHoldTimer / 0.22) * -0.075 : 0;
-      const fwdNudge = 0.07 + catchPull;
+      const fwdNudge = 0.07;
       const innerSign = this.rig.bladeTipLocal.x >= 0 ? -1 : 1;
       out.x += sinY * fwdNudge + rightX * innerSign * 0.025;
       out.z += cosY * fwdNudge + rightZ * innerSign * 0.025;
@@ -1199,8 +1213,166 @@ export class Skater implements PuckOwnerRef {
 
     // Sync world transform BEFORE stick collision solver so root.matrixWorld reflects this frame's exact pos/yaw!
     this.syncTransform();
+    this.updateCarry(delta, speed, hasPuck, stickObstacles);
+    this.carryYaw = this.yaw;
     this.animateRig(delta, speed, hasPuck, stickObstacles);
     return { hardBrake, hitBoardHard, slipSpun, landed };
+  }
+
+  /**
+   * Puts the blade where a loose puck will pass, as far as the arms allow, so the puck runs onto the stick. A puck that
+   * will not come near is left alone.
+   */
+  public reachForPuck(pos: THREE.Vector3, vel: THREE.Vector3): void {
+    const reach = this.rig.bladeTipLocal.z;
+    const b = this.rig.bladeTipLocal.x >= 0 ? 1 : -1;
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    // Everything relative to the skater, who is moving too
+    const px = pos.x - this.pos.x;
+    const pz = pos.z - this.pos.z;
+    const vx = vel.x - this.vel.x;
+    const vz = vel.z - this.vel.z;
+    const hx = sin * reach * 1.05 + cos * b * reach * 0.25;
+    const hz = cos * reach * 1.05 - sin * b * reach * 0.25;
+    const t = THREE.MathUtils.clamp(((hx - px) * vx + (hz - pz) * vz) / Math.max(1, vx * vx + vz * vz), 0, 0.6);
+    const x = px + vx * t;
+    const z = pz + vz * t;
+    const dist = Math.hypot(x, z);
+    if (dist > reach * 1.9) return;
+    let off = Math.atan2(x, z) - this.yaw;
+    off = Math.atan2(Math.sin(off), Math.cos(off));
+    if (Math.abs(off) > 2.2) return;
+    const line = this.yaw + THREE.MathUtils.clamp(off, -1.25, 1.25);
+    const r = THREE.MathUtils.clamp(dist, reach * 0.75, reach * 1.3);
+    this.reachPoint.set(this.pos.x + Math.sin(line) * r, pos.y, this.pos.z + Math.cos(line) * r);
+    this.reachTarget = this.reachPoint;
+  }
+
+  /** Takes the puck where it is and gives with it, instead of snapping it to the blade. */
+  public receivePuck(pos: THREE.Vector3, vel: THREE.Vector3): void {
+    const c = this.carry;
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    const dx = pos.x - this.pos.x;
+    const dz = pos.z - this.pos.z;
+    // The hands soak up most of the speed of a hard pass
+    const vx = THREE.MathUtils.clamp((vel.x - this.vel.x) * 0.22, -3, 3);
+    const vz = THREE.MathUtils.clamp((vel.z - this.vel.z) * 0.22, -3, 3);
+    c.x = dx * cos - dz * sin;
+    c.z = dx * sin + dz * cos;
+    c.vx = vx * cos - vz * sin;
+    c.vz = vx * sin + vz * cos;
+    c.sway = c.amp = c.clock = 0;
+    c.side = 1;
+    c.angle = 0.5;
+    this.carrying = true;
+  }
+
+  /**
+   * Stickhandling: where the puck wants to be and which side of it the blade is on. A skater with open ice pushes it
+   * ahead on the forehand; slow, turning or under pressure it goes side to side, away from the nearest opponent.
+   */
+  private updateCarry(delta: number, speed: number, hasPuck: boolean, bodies?: readonly StickObstacle[]): void {
+    const c = this.carry;
+    const m = this.rig.body?.motion;
+    if (!hasPuck || !m) {
+      this.carrying = false;
+      if (m) m.handle *= Math.exp(-delta * 8);
+      return;
+    }
+    const lerp = THREE.MathUtils.lerp;
+    const clamp = THREE.MathUtils.clamp;
+    const b = this.rig.bladeTipLocal.x >= 0 ? 1 : -1;
+    const reach = this.rig.bladeTipLocal.z;
+    if (!this.carrying) {
+      Object.assign(c, { x: b * reach * 0.24, z: reach * 1.12, vx: 0, vz: 0, sway: 0, amp: 0, clock: 0, side: 1, angle: 0.3 });
+      this.carrying = true;
+    }
+
+    // In a snap turn the puck trails behind and is swept round, instead of swinging with the body
+    let spin = this.yaw - this.carryYaw;
+    spin = Math.atan2(Math.sin(spin), Math.cos(spin));
+    const lag = (spin - clamp(spin, -delta * 3.5, delta * 3.5)) * 0.85;
+    if (lag !== 0) {
+      const cl = Math.cos(lag);
+      const sl = Math.sin(lag);
+      const cx = c.x;
+      c.x = cx * cl - c.z * sl;
+      c.z = cx * sl + c.z * cl;
+    }
+
+    // Nearest opponent in front or beside, in local space
+    let pressure = 0;
+    let shield = 0;
+    if (bodies) {
+      const sin = Math.sin(this.yaw);
+      const cos = Math.cos(this.yaw);
+      for (const o of bodies) {
+        if (!o.id || o.id.startsWith(this.side) || !/^(home|away)_/.test(o.id)) continue;
+        const dx = o.x - this.pos.x;
+        const dz = o.z - this.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 2.6 || dx * sin + dz * cos < -0.7) continue;
+        const near = clamp((2.6 - d) / 1.4, 0, 1);
+        if (near <= pressure) continue;
+        pressure = near;
+        const off = dx * cos - dz * sin;
+        shield = Math.abs(off) < 0.25 ? 0 : -Math.sign(off) * near;
+      }
+    }
+
+    const turn = m.turn;
+    let busy = Math.max(clamp((5.2 - speed) / 3.2, 0, 1) * 0.85, pressure, Math.abs(turn) * 0.7);
+    let wantX = reach * (b * lerp(0.26, 0.1, busy) + shield * 0.34 + turn * 0.16);
+    let wantZ = reach * (lerp(1.16, 1.04, busy) - Math.abs(shield) * 0.1);
+    let stiffness = 11;
+    const dekeing = this.trickTimer > 0;
+    if (this.windupCharge > 0.04) {
+      // Set up beside the front foot for a big shot
+      wantX = b * reach * 0.42;
+      wantZ = reach * 0.98;
+      busy = 0;
+    } else if (dekeing && (this.trickType === 'toedrag_left' || this.trickType === 'toedrag_right')) {
+      wantX = (this.trickType === 'toedrag_right' ? -0.62 : 0.62) * reach;
+      wantZ = reach * 0.92;
+      stiffness = 22;
+      busy = 0;
+    } else if (dekeing && this.trickType === 'pullback') {
+      wantX = b * 0.66 * reach;
+      wantZ = 0.42 * reach;
+      stiffness = 20;
+      busy = 0;
+    }
+
+    // Critically damped, in steps short enough to stay stable on slow frames
+    const steps = Math.max(1, Math.ceil(delta / 0.02));
+    const dt = delta / steps;
+    for (let i = 0; i < steps; i++) {
+      c.vx += (stiffness * stiffness * (wantX - c.x) - 2 * stiffness * c.vx) * dt;
+      c.vz += (stiffness * stiffness * (wantZ - c.z) - 2 * stiffness * c.vz) * dt;
+      c.x += c.vx * dt;
+      c.z += c.vz * dt;
+    }
+
+    const ease = (rate: number): number => 1 - Math.exp(-delta * rate);
+    c.clock = (c.clock + delta * lerp(0.95, 1.7 + this.spec.stats.trickiness * 0.03, busy)) % 1;
+    const wave = c.clock * Math.PI * 2;
+    c.amp += (reach * (busy < 0.05 ? 0 : lerp(0.05, 0.25, busy)) - c.amp) * ease(5);
+    c.sway = Math.sin(wave) * c.amp;
+
+    // The blade pushes from behind, and hops over the puck just before each change of direction
+    const across = busy > 0.3 && c.amp > 0.07 * reach;
+    let side = 1;
+    if (across) side = -b * Math.sign(Math.cos(wave + 0.55));
+    else if (dekeing) side = Math.sign(wantX - c.x) === -b ? 1 : -1;
+    else if ((c.x + c.sway) * b < -0.14 * reach) side = -1;
+    c.side += (side - c.side) * ease(20);
+    c.angle += ((dekeing ? 1.3 : lerp(0.25, 1.2, across ? busy : side < 0 ? 1 : 0)) - c.angle) * ease(10);
+    m.bladeSide = c.side;
+    m.bladeAngle = c.angle;
+    m.bladeLift = Math.max(0, 1 - Math.abs(c.side) * 1.25) * 0.085;
+    m.handle += (clamp((c.x + c.sway * 0.8) / (reach * 0.5), -1, 1) - m.handle) * ease(14);
   }
 
   private animateRig(
@@ -1493,33 +1665,9 @@ export class Skater implements PuckOwnerRef {
 
     r.setAnimState(anim, speedScale);
     this.driveBody(delta, speed);
-    let trickReach: THREE.Vector3 | null = null;
-    if (hasPuck && this.trickTimer > 0 && (this.trickType === 'toedrag_left' || this.trickType === 'toedrag_right')) {
-      // Sweep the 3D stick blade laterally in the SAME direction as the toe-drag dash!
-      const sideDrag = this.trickType === 'toedrag_right' ? 0.68 : -0.68;
-      const sinY = Math.sin(this.yaw);
-      const cosY = Math.cos(this.yaw);
-      const rightX = -cosY;
-      const rightZ = sinY;
-      this.tmpTrickReach.set(
-        this.pos.x + sinY * 1.1 + rightX * sideDrag,
-        RINK_DIMENSIONS.iceY + 0.05,
-        this.pos.z + cosY * 1.1 + rightZ * sideDrag
-      );
-      trickReach = this.tmpTrickReach;
-    }
-    if (hasPuck && this.trickTimer > 0 && this.trickType === 'pullback') {
-      // Draw the blade in beside the skates
-      const side = this.rig.bladeTipLocal.x >= 0 ? 0.8 : -0.8;
-      trickReach = this.tmpTrickReach.set(
-        this.pos.x + Math.sin(this.yaw) * 0.3 + Math.cos(this.yaw) * side,
-        RINK_DIMENSIONS.iceY + 0.05,
-        this.pos.z + Math.cos(this.yaw) * 0.3 - Math.sin(this.yaw) * side
-      );
-    }
     const activeReach =
-      alignStickToIce && this.canAct
-        ? trickReach ?? this.reachTarget ?? (this.reachCatchHoldTimer > 0 ? this.savedReachPoint : null)
+      alignStickToIce && this.canAct && !hasPuck
+        ? this.reachTarget ?? (this.reachCatchHoldTimer > 0 ? this.savedReachPoint : null)
         : null;
     r.updateAnimation(
       delta,
@@ -1579,10 +1727,7 @@ export class Skater implements PuckOwnerRef {
   }
 
   /** Visually locks the stick blade & hands onto the actual carried puck position without changing puck physics. */
-  public alignStickToPuck(
-    puckWorld: THREE.Vector3,
-    stickObstacles?: readonly StickObstacle[]
-  ): void {
+  public alignStickToPuck(puckWorld: THREE.Vector3): void {
     if (
       this.inPenaltyBox ||
       !this.canAct ||
@@ -1594,7 +1739,7 @@ export class Skater implements PuckOwnerRef {
     ) {
       return;
     }
-    this.rig.alignStickToPuck(puckWorld, stickObstacles, this.id);
+    this.rig.alignStickToPuck(puckWorld);
   }
 
   public getReplayVfxState(): { vfxFlags: number; auraColor: string; orbColor: string } {

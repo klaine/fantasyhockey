@@ -11,6 +11,8 @@ const MIN_TRAFFIC_SPEED = 11;
 
 /** How much closer an unplanned puck must come to the blade than to the body to be gathered. */
 export const LOOSE_BLADE_MARGIN = 0.6;
+/** An approaching puck counts as on the stick once it is this close to the blade (m). */
+export const STICK_ON_PUCK = 0.5;
 
 const blade = new THREE.Vector3();
 

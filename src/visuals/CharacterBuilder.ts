@@ -2,7 +2,8 @@ import { FaceRig, type Mood } from './FaceRig';
 import { bakeBody, buildCurvedBadge, buildHockeyBody } from './HockeyBody';
 import { BODY_SHAPES, SkatingPose, type ActionKind, type BodyShape } from './SkatingPose';
 import * as THREE from 'three';
-import { RINK_DIMENSIONS } from '../config/settings';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { MATCH_CONFIG, RINK_DIMENSIONS } from '../config/settings';
 import { constrainStickTipWorld, type StickObstacle } from '../game/Physics';
 import type {
   CharacterSpec,
@@ -159,7 +160,8 @@ const HIDE_WEAPON_NAMES = new Set([
 ]);
 
 const sharedGeo = {
-  box: new THREE.BoxGeometry(1, 1, 1),
+  // Soft edges, so brows, beards and trinkets catch the light like the rest of the body
+  box: new RoundedBoxGeometry(1, 1, 1, 1, 0.16),
   cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 10),
   sphere: new THREE.SphereGeometry(0.5, 12, 10),
   cone: new THREE.ConeGeometry(0.5, 1, 10),
@@ -674,9 +676,7 @@ function buildHairStyle(style: HairStyleId, hairHex: string, accentHex: string):
       const cap = new THREE.Mesh(sharedGeo.sphere, hairMat);
       cap.scale.set(0.8, 0.54, 0.8);
       cap.position.set(0, 0.48, -0.02);
-      const bangs = new THREE.Mesh(sharedGeo.box, hairMat);
-      bangs.scale.set(0.62, 0.16, 0.18);
-      bangs.position.set(0, 0.52, 0.34);
+      const bangs = fringe(hairMat, 0.1);
       g.add(cap, bangs);
       for (const sx of [-1, 1]) {
         for (let seg = 0; seg < 4; seg++) {
@@ -698,23 +698,16 @@ function buildHairStyle(style: HairStyleId, hairHex: string, accentHex: string):
       cap.scale.set(0.8, 0.52, 0.8);
       cap.position.set(0, 0.48, -0.02);
       // Lush swept bangs + side temple curls clearly visible below any hat cuff!
-      const bangs = new THREE.Mesh(sharedGeo.box, hairMat);
-      bangs.scale.set(0.62, 0.16, 0.2);
-      bangs.position.set(0, 0.51, 0.34);
-      bangs.rotation.z = 0.08;
+      const bangs = fringe(hairMat, 0.7);
       g.add(cap, bangs);
       for (const sx of [-1, 1]) {
         const temple = new THREE.Mesh(sharedGeo.sphere, hairMat);
         temple.scale.set(0.18, 0.26, 0.2);
         temple.position.set(sx * 0.36, 0.4, 0.18);
         const bow = new THREE.Mesh(sharedGeo.box, tieMat);
-        bow.scale.set(0.16, 0.16, 0.16);
-        bow.position.set(sx * 0.45, 0.44, -0.02);
-        const tail = new THREE.Mesh(sharedGeo.cone, hairMat);
-        tail.scale.set(0.28, 0.58, 0.28);
-        tail.rotation.z = sx * 0.58;
-        tail.rotation.x = Math.PI;
-        tail.position.set(sx * 0.58, 0.24, -0.02);
+        bow.scale.set(0.11, 0.17, 0.17);
+        bow.position.set(sx * 0.47, 0.43, -0.02);
+        const tail = strand(hairMat, [[sx * 0.44, 0.44, -0.02], [sx * 0.6, 0.38, -0.03], [sx * 0.66, 0.16, -0.02], [sx * 0.58, -0.1, 0.02]], 0.12, 0.04);
         g.add(temple, bow, tail);
       }
       break;
@@ -724,19 +717,16 @@ function buildHairStyle(style: HairStyleId, hairHex: string, accentHex: string):
       const crown = new THREE.Mesh(sharedGeo.sphere, hairMat);
       crown.scale.set(0.82, 0.56, 0.82);
       crown.position.set(0, 0.48, -0.04);
-      const backFlow = new THREE.Mesh(sharedGeo.box, hairMat);
-      backFlow.scale.set(0.74, 0.78, 0.3);
-      backFlow.position.set(0, 0.12, -0.34);
-      backFlow.rotation.x = 0.16;
-      const bangs = new THREE.Mesh(sharedGeo.box, hairMat);
-      bangs.scale.set(0.62, 0.17, 0.2);
-      bangs.position.set(0.04, 0.52, 0.34);
-      bangs.rotation.z = -0.12;
+      const backFlow = new THREE.Group();
+      for (let i = 0; i < 5; i++) {
+        const x = (i - 2) * 0.155;
+        const z = -0.33 + Math.abs(x) * 0.35;
+        backFlow.add(strand(hairMat, [[x, 0.5, z], [x * 1.05, 0.2, z - 0.06], [x * 1.1, -0.06, z - 0.01], [x * 0.95, -0.22 + Math.abs(x) * 0.2, z + 0.03]], 0.13, 0.04));
+      }
+      const bangs = fringe(hairMat, -0.8);
       g.add(crown, backFlow, bangs);
       for (const sx of [-1, 1]) {
-        const sideWave = new THREE.Mesh(sharedGeo.box, hairMat);
-        sideWave.scale.set(0.16, 0.56, 0.22);
-        sideWave.position.set(sx * 0.38, 0.24, 0.08);
+        const sideWave = strand(hairMat, [[sx * 0.36, 0.54, 0.16], [sx * 0.41, 0.32, 0.15], [sx * 0.37, 0.12, 0.17], [sx * 0.42, -0.08, 0.13]], 0.105, 0.03);
         g.add(sideWave);
       }
       break;
@@ -747,10 +737,7 @@ function buildHairStyle(style: HairStyleId, hairHex: string, accentHex: string):
       cap.scale.set(0.8, 0.52, 0.8);
       cap.position.set(0, 0.49, -0.02);
       // Swept bangs + temple framing locks so hair color pops from the front too!
-      const bangs = new THREE.Mesh(sharedGeo.box, hairMat);
-      bangs.scale.set(0.6, 0.16, 0.2);
-      bangs.position.set(-0.04, 0.52, 0.34);
-      bangs.rotation.z = 0.12;
+      const bangs = fringe(hairMat, 0.8);
       for (const sx of [-1, 1]) {
         const lock = new THREE.Mesh(sharedGeo.sphere, hairMat);
         lock.scale.set(0.16, 0.28, 0.2);
@@ -761,11 +748,7 @@ function buildHairStyle(style: HairStyleId, hairHex: string, accentHex: string):
       tie.scale.set(0.18, 0.08, 0.18);
       tie.position.set(0.16, 0.44, -0.38);
       tie.rotation.x = 0.9;
-      const tail = new THREE.Mesh(sharedGeo.cone, hairMat);
-      tail.scale.set(0.3, 0.66, 0.28);
-      tail.position.set(0.24, 0.18, -0.46);
-      tail.rotation.x = Math.PI - 0.3;
-      tail.rotation.z = 0.25;
+      const tail = strand(hairMat, [[0.14, 0.46, -0.36], [0.2, 0.42, -0.52], [0.25, 0.16, -0.58], [0.2, -0.14, -0.48]], 0.13, 0.035);
       g.add(cap, bangs, tie, tail);
       break;
     }
@@ -821,10 +804,7 @@ function buildHairStyle(style: HairStyleId, hairHex: string, accentHex: string):
       back.scale.set(0.84, 0.74, 0.72);
       back.position.set(0, 0.34, -0.18);
       for (const sx of [-1, 1]) {
-        const lock = new THREE.Mesh(sharedGeo.cone, hairMat);
-        lock.scale.set(0.24, 0.54, 0.24);
-        lock.rotation.x = Math.PI;
-        lock.position.set(sx * 0.36, 0.12, -0.14);
+        const lock = strand(hairMat, [[sx * 0.36, 0.4, -0.02], [sx * 0.42, 0.2, -0.04], [sx * 0.37, 0, -0.08], [sx * 0.4, -0.16, -0.02]], 0.12, 0.03);
         g.add(lock);
       }
       g.add(back);
@@ -877,6 +857,46 @@ function buildHairStyle(style: HairStyleId, hairHex: string, accentHex: string):
     }
   }
 
+  return g;
+}
+
+type P3 = readonly [number, number, number];
+
+/** A tapered lock of hair along a curve, `flat` making it wider than it is deep. */
+function strand(mat: THREE.Material, points: readonly P3[], from: number, to: number, flat = 1): THREE.Mesh {
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+  const rings = 9;
+  const around = 8;
+  const geo = new THREE.TubeGeometry(curve, rings, 1, around);
+  const pos = geo.attributes.position;
+  const mid = new THREE.Vector3();
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings;
+    curve.getPointAt(t, mid);
+    // Closed at the root, fullest a third of the way down
+    const r = i === 0 ? 0.001 : THREE.MathUtils.lerp(from, to, t) * (0.86 + 0.14 * Math.sin(Math.min(1, t * 1.6) * Math.PI));
+    for (let j = 0; j <= around; j++) {
+      const o = i * (around + 1) + j;
+      pos.setXYZ(o, mid.x + (pos.getX(o) - mid.x) * r * flat, mid.y + (pos.getY(o) - mid.y) * r, mid.z + (pos.getZ(o) - mid.z) * r);
+    }
+  }
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, mat);
+  const tip = new THREE.Mesh(sharedGeo.sphere, mat);
+  tip.scale.set(to * 2 * flat, to * 2, to * 2);
+  tip.position.set(...points[points.length - 1]);
+  mesh.add(tip);
+  return mesh;
+}
+
+/** Hair swept across the forehead under a hat; `sweep` leans it to one side. */
+function fringe(mat: THREE.Material, sweep: number): THREE.Group {
+  const g = new THREE.Group();
+  for (let i = 0; i < 5; i++) {
+    const x = (i - 2) * 0.125;
+    const z = 0.4 - Math.abs(x) * 0.34;
+    g.add(strand(mat, [[x - sweep * 0.1, 0.62, z - 0.05], [x, 0.55, z], [x + sweep * 0.12, 0.475 + Math.abs(x) * 0.05, z - 0.005]], 0.085, 0.035));
+  }
   return g;
 }
 
@@ -951,6 +971,15 @@ function buildUniqueFace(char: CharacterSpec, isTroll: boolean, isElf: boolean, 
       ear.scale.set(isTroll ? 0.14 : 0.1, isTroll ? 0.34 : 0.24, 0.1);
       ear.position.set(sx * 0.42, 0.34, 0.02);
       ear.rotation.z = sx * -1.25;
+      g.add(ear);
+    }
+  }
+
+  if (!isElf && !isTroll) {
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(sharedGeo.sphere, skinMat);
+      ear.scale.set(0.07, 0.15, 0.11);
+      ear.position.set(sx * 0.385, 0.33, 0.02);
       g.add(ear);
     }
   }
@@ -1040,37 +1069,49 @@ function buildUniqueFace(char: CharacterSpec, isTroll: boolean, isElf: boolean, 
   // 4. Facial Hair / Tusks
   const fh: FacialHairId = app.facialHair;
   if (fh === 'full_beard') {
-    const beard = new THREE.Mesh(sharedGeo.cone, hairMat);
-    beard.scale.set(0.5, 0.44, 0.34);
-    beard.rotation.x = Math.PI;
-    beard.position.set(0, 0.06, faceZ - 0.04);
-    g.add(beard);
+    // Jaw line, moustache and a layered beard that comes to a point
+    const chin = new THREE.Mesh(sharedGeo.sphere, hairMat);
+    chin.scale.set(0.5, 0.26, 0.26);
+    chin.position.set(0, 0.08, faceZ - 0.08);
+    g.add(chin);
+    for (let i = 0; i < 5; i++) {
+      const x = (i - 2) * 0.09;
+      const drop = -0.2 + Math.abs(x) * 0.75;
+      g.add(strand(hairMat, [[x * 1.25, 0.14, faceZ - 0.03 - Math.abs(x) * 0.3], [x * 1.1, 0, faceZ + 0.02 - Math.abs(x) * 0.3], [x * 0.5, drop, faceZ - 0.01]], 0.085, 0.022));
+    }
+    for (const sx of [-1, 1]) {
+      g.add(strand(hairMat, [[sx * 0.01, 0.225, faceZ + 0.06], [sx * 0.1, 0.205, faceZ + 0.055], [sx * 0.19, 0.14, faceZ + 0.01]], 0.045, 0.02));
+    }
   } else if (fh === 'braided_beard') {
     for (const sx of [-0.12, 0.12]) {
-      const braid = new THREE.Mesh(sharedGeo.cone, hairMat);
-      braid.scale.set(0.22, 0.52, 0.2);
-      braid.rotation.x = Math.PI;
-      braid.position.set(sx, 0.02, faceZ - 0.02);
+      const braid = new THREE.Group();
+      for (let i = 0; i < 4; i++) {
+        const knot = new THREE.Mesh(sharedGeo.sphere, hairMat);
+        knot.scale.set(0.155 - i * 0.016, 0.13, 0.14 - i * 0.014);
+        knot.position.set(sx + (i % 2 ? 0.012 : -0.012), 0.11 - i * 0.095, faceZ - 0.01 + i * 0.006);
+        braid.add(knot);
+      }
+      const ring = new THREE.Mesh(sharedGeo.cyl, makeMat('#d8a93c', 0.3, 0.7));
+      ring.scale.set(0.095, 0.045, 0.095);
+      ring.position.set(sx, -0.225, faceZ + 0.01);
+      braid.add(ring, strand(hairMat, [[sx, -0.22, faceZ + 0.01], [sx, -0.27, faceZ + 0.012], [sx, -0.32, faceZ + 0.01]], 0.045, 0.012));
+      g.add(strand(hairMat, [[Math.sign(sx) * 0.01, 0.225, faceZ + 0.06], [sx * 0.9, 0.2, faceZ + 0.05], [sx * 1.3, 0.12, faceZ + 0.01]], 0.045, 0.03));
       g.add(braid);
     }
   } else if (fh === 'handlebar') {
     for (const sx of [-1, 1]) {
-      const stache = new THREE.Mesh(sharedGeo.box, hairMat);
-      stache.scale.set(0.2, 0.06, 0.08);
-      stache.position.set(sx * 0.11, 0.21, faceZ + 0.05);
-      stache.rotation.z = sx * -0.22;
+      const stache = strand(hairMat, [[sx * 0.005, 0.222, faceZ + 0.065], [sx * 0.1, 0.2, faceZ + 0.06], [sx * 0.2, 0.2, faceZ + 0.015], [sx * 0.245, 0.265, faceZ - 0.01]], 0.05, 0.014);
       g.add(stache);
     }
   } else if (fh === 'goatee') {
-    const chin = new THREE.Mesh(sharedGeo.cone, hairMat);
-    chin.scale.set(0.2, 0.24, 0.18);
-    chin.rotation.x = Math.PI;
-    chin.position.set(0, 0.08, faceZ + 0.01);
+    const chin = strand(hairMat, [[0, 0.13, faceZ + 0.01], [0, 0.05, faceZ + 0.03], [0, -0.07, faceZ + 0.035]], 0.075, 0.018);
     g.add(chin);
   } else if (fh === 'stubble') {
-    const jaw = new THREE.Mesh(sharedGeo.box, hairMat);
-    jaw.scale.set(0.42, 0.12, 0.16);
-    jaw.position.set(0, 0.13, faceZ - 0.02);
+    // A shadow on the jaw rather than a slab of hair
+    const shade = `#${new THREE.Color(char.skinTone).lerp(new THREE.Color(char.hairColor), 0.42).getHexString()}`;
+    const jaw = new THREE.Mesh(sharedGeo.sphere, makeMat(shade, 0.9));
+    jaw.scale.set(0.52, 0.26, 0.24);
+    jaw.position.set(0, 0.125, faceZ - 0.14);
     g.add(jaw);
   } else if (fh === 'troll_tusks' || fh === 'big_fangs') {
     const boneMat = makeMat('#f0e5c8', 0.48);
@@ -1148,11 +1189,12 @@ function buildHeadgearVariant(
       g.add(helm);
       const wingMat = makeMat('#f5f9ff', 0.55);
       for (const sx of [-1, 1]) {
-        const wing = new THREE.Mesh(sharedGeo.box, wingMat);
-        wing.scale.set(0.07, 0.44, 0.24);
-        wing.position.set(sx * 0.46, 0.78, -0.08);
-        wing.rotation.z = sx * -0.42;
-        wing.rotation.x = -0.35;
+        const wing = new THREE.Group();
+        for (let i = 0; i < 4; i++) {
+          const x = sx * (0.42 + i * 0.012);
+          const len = 0.52 - i * 0.1;
+          wing.add(strand(wingMat, [[x, 0.62 - i * 0.045, 0.06 - i * 0.03], [x + sx * 0.05, 0.62 + len * 0.45, -0.04 - i * 0.075], [x + sx * 0.03, 0.6 + len, -0.2 - i * 0.09]], 0.075, 0.018, 0.55));
+        }
         g.add(wing);
       }
       break;
@@ -1408,72 +1450,124 @@ function getBone(bones: Map<string, THREE.Object3D>, name: string): THREE.Object
   return bones.get(name) ?? bones.get(name.toLowerCase().replace(/[^a-z0-9]/g, ''));
 }
 
+/** Grip to heel, before the player's own scale. About chin height, so the blade stays close enough to handle a puck. */
+const SKATER_STICK_LEN = 1.24;
+const GOALIE_STICK_LEN = 1.48;
+/** How far the blade opens from square to the shaft: flat on the ice at a skater's normal shaft angle. */
+const SKATER_LIE = 0.6;
+const GOALIE_LIE = 0.78;
+
+/** A piece of curved blade between two points (0 heel .. 1 toe), curving toward the forehand (-Z). */
+function bladePart(from: number, to: number, len: number, height: number, curve: number, thick: number): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(1, 1, 1, 6, 2, 1);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const u = THREE.MathUtils.lerp(from, to, pos.getX(i) + 0.5);
+    // Slim at the heel, full in the middle, rounded off at the toe
+    const h = height * Math.min(1, 0.72 + u * 0.9) * Math.sqrt(Math.max(0.12, 1 - Math.pow(Math.max(0, u - 0.72) / 0.3, 2)));
+    pos.setXYZ(i, u * len, pos.getY(i) * h, pos.getZ(i) * thick * (1 - u * 0.35) - curve * u * u);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 /**
- * Builds a clean, bold sculpted hockey stick (butt tape, tapered shaft, goalie paddle optional,
- * angled heel & curved taped blade) with grip origin at (0,0,0) and shaft pointing along +Y!
+ * Hockey stick with the top hand's grip at the origin and the shaft along +Y. The forehand face looks toward -Z.
  */
 function buildSculptedHockeyStick(
   shaftColor: string,
   tapeColor: string,
   length: number,
   isGoalie: boolean,
-  isRightHanded = false
+  isRightHanded = false,
+  bandColor = tapeColor
 ): THREE.Group {
   const stick = new THREE.Group();
-  const shaftMat = makeMat(shaftColor, 0.55, 0.08);
-  const tapeMat = makeMat(tapeColor, 0.85, 0.04);
+  const shaftMat = makeMat(shaftColor, 0.45, 0.08);
+  const tapeMat = makeMat(tapeColor, 0.9, 0.02);
+  const butt = isGoalie ? 0.26 : 0.17;
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    stick.add(mesh);
+    return mesh;
+  };
 
-  // Butt end extends -0.26 behind grip; shaft runs to +length
-  const totalLen = length + 0.26;
-  const shaft = new THREE.Mesh(sharedGeo.box, shaftMat);
-  shaft.scale.set(0.068, totalLen, 0.052);
-  shaft.position.set(0, totalLen * 0.5 - 0.26, 0);
-  stick.add(shaft);
+  const total = length + butt;
+  add(new RoundedBoxGeometry(0.058, total, 0.044, 1, 0.014), shaftMat, 0, total / 2 - butt, 0);
+  // Taped grip with a knob on the end, and two painted bands low on the shaft
+  add(new RoundedBoxGeometry(0.066, 0.3, 0.052, 1, 0.016), tapeMat, 0, 0.15 - butt, 0);
+  add(new RoundedBoxGeometry(0.086, 0.045, 0.072, 1, 0.02), tapeMat, 0, -butt, 0);
+  const band = makeMat(bandColor, 0.5, 0.05);
+  add(new RoundedBoxGeometry(0.0625, 0.13, 0.0485, 1, 0.014), band, 0, length * 0.62, 0);
+  add(new RoundedBoxGeometry(0.0625, 0.03, 0.0485, 1, 0.01), band, 0, length * 0.62 + 0.11, 0);
+  if (isGoalie) add(new RoundedBoxGeometry(0.16, length * 0.45, 0.058, 1, 0.02), shaftMat, 0, length * 0.74, 0);
 
-  // Grip tape at butt end
-  const buttTape = new THREE.Mesh(sharedGeo.box, tapeMat);
-  buttTape.scale.set(0.078, 0.24, 0.062);
-  buttTape.position.set(0, -0.13, 0);
-  stick.add(buttTape);
-
-  // Goalie wide flat paddle near heel
-  if (isGoalie) {
-    const paddle = new THREE.Mesh(sharedGeo.box, shaftMat);
-    paddle.scale.set(0.16, length * 0.45, 0.064);
-    paddle.position.set(0, length * 0.74, 0);
-    stick.add(paddle);
-  }
-
-  // Curved hockey blade angled cleanly off the heel at y = +length (mirrored for right- vs left-handed!)
+  // Mirrored for right- and left-handed players
   const dir = isRightHanded ? -1 : 1;
-  const bladeLen = isGoalie ? 0.54 : 0.44;
-  const bladeH = isGoalie ? 0.14 : 0.1;
-  const bladeLie = 0.78; // classic ~135 deg hockey stick lie so blade sits flat on ice in skating stance
-  const blade = new THREE.Mesh(sharedGeo.box, tapeMat);
-  blade.scale.set(bladeLen, bladeH, 0.042);
-  blade.position.set(
-    dir * bladeLen * 0.44 * Math.cos(bladeLie),
-    length + bladeLen * 0.44 * Math.sin(bladeLie) - bladeH * 0.35,
-    0.015
+  const len = isGoalie ? 0.54 : 0.43;
+  const height = isGoalie ? 0.15 : 0.115;
+  const curve = isGoalie ? 0.04 : 0.075;
+  const lie = isGoalie ? GOALIE_LIE : SKATER_LIE;
+  const blade = new THREE.Group();
+  blade.position.set(0, length - 0.015, 0);
+  // Along the ice, up toward the grip, and out of the forehand
+  const along = new THREE.Vector3(dir * Math.cos(lie), Math.sin(lie), 0);
+  const up = new THREE.Vector3(dir * Math.sin(lie), -Math.cos(lie), 0);
+  blade.quaternion.setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(along, up.multiplyScalar(-dir), new THREE.Vector3(0, 0, 1))
   );
-  blade.rotation.z = dir * bladeLie;
-  blade.rotation.y = dir * 0.12;
+  blade.add(new THREE.Mesh(bladePart(-0.04, 0.24, len, height, curve, 0.042), shaftMat));
+  blade.add(new THREE.Mesh(bladePart(0.24, 0.92, len, height, curve, 0.05), tapeMat));
+  blade.add(new THREE.Mesh(bladePart(0.92, 1, len, height, curve, 0.044), shaftMat));
   stick.add(blade);
 
-  // Sweet-spot puck pocket right on the front face of the hockey blade for realistic puck cradling
+  // Middle of the blade, where the puck is played
   const bladePocket = new THREE.Object3D();
   bladePocket.name = 'blade_pocket';
-  bladePocket.position.set(
-    blade.position.x + dir * 0.04,
-    blade.position.y + 0.03,
-    0.015
-  );
+  bladePocket.position.copy(along).multiplyScalar(len * 0.56).add(blade.position);
+  bladePocket.position.z = -curve * 0.3;
   stick.add(bladePocket);
-
   return stick;
 }
 
 const SKATE_BLADE_DROP = 0.094;
+
+/** Cuts a side profile (x = forward, y = up) out of a rounded slab `width` wide. */
+function slab(points: readonly (readonly [number, number])[], width: number, bevel: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)));
+  const depth = width - bevel * 2;
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, curveSegments: 4, steps: 1,
+  });
+  // Shape X runs forward (+Z), the slab's thickness across (+X)
+  geo.translate(0, 0, -depth / 2);
+  geo.rotateY(-Math.PI / 2);
+  return geo;
+}
+
+interface SkateParts { boot: THREE.BufferGeometry; stripe: THREE.BufferGeometry; holder: THREE.BufferGeometry; steel: THREE.BufferGeometry }
+let skateParts: SkateParts | null = null;
+
+/** Boot, side stripe, blade holder with its open middle, and a steel runner that curves up at both ends. */
+function skateGeometry(): SkateParts {
+  skateParts ??= {
+    boot: slab(
+      [[-0.165, 0.03], [-0.175, 0.1], [-0.15, 0.185], [-0.035, 0.19], [0.02, 0.165], [0.09, 0.105], [0.17, 0.075], [0.19, 0.03]],
+      0.2, 0.03
+    ),
+    stripe: slab([[-0.12, 0.05], [-0.1, 0.09], [0.03, 0.075], [0.11, 0.045], [0.1, 0.03], [-0.02, 0.05]], 0.214, 0.004),
+    holder: slab(
+      [[-0.17, 0.005], [-0.15, -0.06], [0.16, -0.06], [0.2, 0.005], [0.09, 0.005], [0.06, -0.036], [-0.05, -0.036], [-0.075, 0.005]],
+      0.075, 0.006
+    ),
+    steel: slab(
+      [[-0.2, -0.052], [-0.185, -0.08], [-0.13, -SKATE_BLADE_DROP], [0.15, -SKATE_BLADE_DROP], [0.215, -0.078], [0.235, -0.05]],
+      0.026, 0
+    ),
+  };
+  return skateParts;
+}
 
 /**
  * Attaches properly aligned hockey skates to KayKit `foot.l` and `foot.r` bones.
@@ -1516,62 +1610,30 @@ function attachIceSkates(
     skate.position.copy(soleCenterInModel).applyMatrix4(invFootInModel);
     skate.quaternion.copy(restQuat).invert();
 
-    // Molded hockey skate boot wrapping snugly over the KayKit foot
-    const bootBase = new THREE.Mesh(sharedGeo.box, bootMat);
-    bootBase.scale.set(0.268, 0.118, 0.435);
-    bootBase.position.set(0, 0.059, 0.006);
-
-    const toeCap = new THREE.Mesh(sharedGeo.sphere, bootMat);
-    toeCap.scale.set(0.262, 0.112, 0.16);
-    toeCap.position.set(0, 0.056, 0.188);
-
-    const ankleCuff = new THREE.Mesh(sharedGeo.box, bootMat);
-    ankleCuff.scale.set(0.246, 0.088, 0.22);
-    ankleCuff.position.set(0, 0.136, -0.072);
-
-    const sideTrim = new THREE.Mesh(sharedGeo.box, laceMat);
-    sideTrim.scale.set(0.276, 0.028, 0.27);
-    sideTrim.position.set(0, 0.044, -0.02);
-
-    const laceStrip = new THREE.Mesh(sharedGeo.box, laceMat);
-    laceStrip.scale.set(0.11, 0.032, 0.185);
-    laceStrip.position.set(0, 0.126, 0.058);
-    laceStrip.rotation.x = 0.3;
-
-    // Tuuk-style white blade chassis (top plate, twin towers, lower blade clamp)
-    const holderTop = new THREE.Mesh(sharedGeo.box, holderMat);
-    holderTop.scale.set(0.14, 0.022, 0.36);
-    holderTop.position.set(0, -0.011, 0.005);
-
-    const frontTower = new THREE.Mesh(sharedGeo.box, holderMat);
-    frontTower.scale.set(0.068, 0.054, 0.085);
-    frontTower.position.set(0, -0.036, 0.125);
-
-    const rearTower = new THREE.Mesh(sharedGeo.box, holderMat);
-    rearTower.scale.set(0.068, 0.054, 0.085);
-    rearTower.position.set(0, -0.036, -0.115);
-
-    const lowerBridge = new THREE.Mesh(sharedGeo.box, holderMat);
-    lowerBridge.scale.set(0.052, 0.022, 0.37);
-    lowerBridge.position.set(0, -0.058, 0.005);
-
-    // Polished steel runner blade resting flush at y = -SKATE_BLADE_DROP (-0.094)
-    const runner = new THREE.Mesh(sharedGeo.box, steelMat);
-    runner.scale.set(0.026, 0.036, 0.455);
-    runner.position.set(0, -0.076, 0.01);
-
+    const parts = skateGeometry();
     skate.add(
-      bootBase,
-      toeCap,
-      ankleCuff,
-      sideTrim,
-      laceStrip,
-      holderTop,
-      frontTower,
-      rearTower,
-      lowerBridge,
-      runner
+      new THREE.Mesh(parts.boot, bootMat),
+      new THREE.Mesh(parts.stripe, laceMat),
+      new THREE.Mesh(parts.holder, holderMat),
+      new THREE.Mesh(parts.steel, steelMat)
     );
+    const toeCap = new THREE.Mesh(sharedGeo.sphere, makeMat('#2b3342', 0.28, 0.2));
+    toeCap.scale.set(0.2, 0.125, 0.17);
+    toeCap.position.set(0, 0.054, 0.17);
+    // Padded collar and tongue
+    const collar = new THREE.Mesh(sharedGeo.sphere, holderMat);
+    collar.scale.set(0.19, 0.075, 0.2);
+    collar.position.set(0, 0.205, -0.075);
+    const tongue = new THREE.Mesh(new RoundedBoxGeometry(0.115, 0.13, 0.04, 2, 0.018), laceMat);
+    tongue.position.set(0, 0.215, 0.03);
+    tongue.rotation.x = 0.35;
+    skate.add(toeCap, collar, tongue);
+    for (let i = 0; i < 3; i++) {
+      const lace = new THREE.Mesh(new RoundedBoxGeometry(0.12, 0.016, 0.022, 1, 0.007), holderMat);
+      lace.position.set(0, 0.178 - i * 0.027, 0.055 + i * 0.036);
+      lace.rotation.x = 0.6;
+      skate.add(lace);
+    }
     footBone.add(skate);
   }
 }
@@ -1612,11 +1674,8 @@ export interface ArticulatedRig {
     dirZ: number,
     kind: ActionKind
   ) => void;
-  alignStickToPuck: (
-    puckWorld: THREE.Vector3,
-    stickObstacles?: readonly StickObstacle[],
-    ownerId?: string
-  ) => void;
+  /** Puts the blade against the carried puck. Call after the puck has moved. */
+  alignStickToPuck: (puckWorld: THREE.Vector3) => void;
   updateAnimation: (
     delta: number,
     alignStickToIce?: boolean,
@@ -1701,6 +1760,7 @@ function createRigController(
     }
     shootAnimTime = 0;
     shotContactPos.copy(puckWorld);
+    shotRootPos.copy(root.position);
     const len = Math.hypot(dirX, dirZ);
     if (len > 1e-4) {
       shotContactDir.set(dirX / len, 0, dirZ / len);
@@ -1762,10 +1822,13 @@ function createRigController(
   const tmpOffElbow = new THREE.Vector3();
   const tmpOffHandPos = new THREE.Vector3();
   const tmpShoulderRel = new THREE.Vector3();
-  const tmpPocketWorld = new THREE.Vector3();
   const tmpDesiredPocket = new THREE.Vector3();
-  const tmpPocketErr = new THREE.Vector3();
   const tmpReachDir = new THREE.Vector3();
+  const tmpToe = new THREE.Vector3();
+  /** 0..1: how firmly the stick has settled on a carried puck. */
+  let carryHold = 0;
+  /** Where the shooter stood at contact: the swing travels along with them. */
+  const shotRootPos = new THREE.Vector3();
   const ikS = new THREE.Vector3();
   const ikE = new THREE.Vector3();
   const ikH = new THREE.Vector3();
@@ -1780,7 +1843,7 @@ function createRigController(
   const ikParentWorldQ = new THREE.Quaternion();
   const ikParentInvQ = new THREE.Quaternion();
   const ikTargetLocalQ = new THREE.Quaternion();
-  const STICK_LOCAL_LEN = 1.48;
+  const STICK_LOCAL_LEN = twoHandedStick ? SKATER_STICK_LEN : GOALIE_STICK_LEN;
   const ICE_BLADE_FLOOR_Y = RINK_DIMENSIONS.iceY + 0.055;
 
   const solveTwoBoneArmIK = (
@@ -1875,6 +1938,91 @@ function createRigController(
     tmpWorldQuat.setFromRotationMatrix(tmpBasisMat);
     tmpInvQuat.copy(handWorldQuat).invert();
     outLocalQuat.copy(tmpInvQuat).multiply(tmpWorldQuat);
+  };
+
+  /** Closes the bottom hand round the shaft, `grip` below the top hand, sliding along it when the arm is too short. */
+  const lockBottomHand = (grip: number, boneScale: number): void => {
+    if (!hasTwoHandChains || smoothedGripBlend <= 0.02 || !stickMount || !handRightBone) return;
+    if (!chestBone || !offUpperArm || !offLowerArm || !offHandBone) return;
+    handRightBone.getWorldPosition(tmpHandWorld);
+    tmpTipWorld.set(0, STICK_LOCAL_LEN, 0).applyMatrix4(stickMount.matrixWorld);
+    tmpShaftDir.subVectors(tmpTipWorld, tmpHandWorld);
+    const shaftLen = tmpShaftDir.length();
+    if (shaftLen <= 0.05) return;
+    tmpShaftDir.divideScalar(shaftLen);
+
+    offUpperArm.getWorldPosition(tmpOffShoulder);
+    offLowerArm.getWorldPosition(tmpOffElbow);
+    offHandBone.getWorldPosition(tmpOffHandPos);
+    const armReach = (tmpOffShoulder.distanceTo(tmpOffElbow) + tmpOffElbow.distanceTo(tmpOffHandPos)) * 0.95;
+    let at = grip * boneScale;
+    tmpShoulderRel.subVectors(tmpOffShoulder, tmpHandWorld);
+    const sClosest = tmpShoulderRel.dot(tmpShaftDir);
+    const perpSq = Math.max(0, tmpShoulderRel.lengthSq() - sClosest * sClosest);
+    const maxReachSq = armReach * armReach;
+    if (perpSq + (at - sClosest) * (at - sClosest) > maxReachSq) {
+      const halfChord = Math.sqrt(Math.max(0, maxReachSq - perpSq));
+      at = THREE.MathUtils.clamp(at, sClosest - halfChord, sClosest + halfChord);
+    }
+    tmpGripWorld.copy(tmpHandWorld).addScaledVector(tmpShaftDir, THREE.MathUtils.clamp(at, 0.2 * boneScale, 0.56 * boneScale));
+    chestBone.getWorldQuaternion(tmpChestQuat);
+    tmpPoleWorld.set(bladeSideSign * 0.85, -0.35, -0.45).normalize().applyQuaternion(tmpChestQuat);
+    solveTwoBoneArmIK(offUpperArm, offLowerArm, offHandBone, tmpGripWorld, tmpPoleWorld, smoothedGripBlend);
+  };
+
+  /** Furthest the toe turns away from the line of the shaft before it would lift off the ice. */
+  const MAX_TOE_TURN = 1.02;
+
+  /**
+   * Puts the middle of the blade on `pocket`, toe along `toe` (horizontal). The stick is rigid: the top hand gives
+   * and takes from its preferred spot in `tmpTopHandTarget` (world) instead of the shaft stretching.
+   */
+  const holdBladeAt = (pocket: THREE.Vector3, toe: THREE.Vector3, blend: number): void => {
+    if (!stickMount || !handRightBone || !bladePocketNode || !chestBone || !topUpperArm || !topLowerArm) return;
+    handRightBone.matrixWorld.decompose(tmpHandWorld, tmpHandQuat, tmpHandScale);
+    const boneScale = (tmpHandScale.x + tmpHandScale.y + tmpHandScale.z) / 3;
+    const local = bladePocketNode.position;
+    const len = local.length() * boneScale;
+
+    // Hand: right distance from the blade, as near as possible to where it wants to be
+    let hx = tmpTopHandTarget.x - pocket.x;
+    let hz = tmpTopHandTarget.z - pocket.z;
+    const flat = Math.hypot(hx, hz) || 1;
+    hx /= flat;
+    hz /= flat;
+    const wantY = pocket.y + Math.sqrt(Math.max(0, len * len - flat * flat));
+    const y = THREE.MathUtils.clamp(wantY, tmpTopHandTarget.y - 0.14, tmpTopHandTarget.y + 0.16);
+    const out = Math.sqrt(Math.max(0.01, len * len - (y - pocket.y) * (y - pocket.y)));
+    tmpTopHandTarget.set(pocket.x + hx * out, y, pocket.z + hz * out);
+    chestBone.getWorldQuaternion(tmpChestQuat);
+    tmpPoleWorld.set(-bladeSideSign * 0.85, -0.35, -0.45).normalize().applyQuaternion(tmpChestQuat);
+    solveTwoBoneArmIK(topUpperArm, topLowerArm, handRightBone, tmpTopHandTarget, tmpPoleWorld, blend);
+    handRightBone.matrixWorld.decompose(tmpHandWorld, tmpHandQuat, tmpHandScale);
+
+    // Aim: the blade leaves the shaft at an angle, so the shaft points a little to the heel side of the pocket
+    tmpWorldDir.subVectors(pocket, tmpHandWorld);
+    // Too far away: keep the blade on the ice at full stretch, short of the pocket, rather than lifting it
+    const span = Math.hypot(tmpWorldDir.x, tmpWorldDir.z);
+    const maxSpan = Math.sqrt(Math.max(0.01, len * len * 1.08 - tmpWorldDir.y * tmpWorldDir.y));
+    if (span > maxSpan) {
+      tmpWorldDir.x *= maxSpan / span;
+      tmpWorldDir.z *= maxSpan / span;
+    }
+    const dist = tmpWorldDir.length();
+    if (dist < 0.05) return;
+    tmpWorldDir.divideScalar(dist);
+    const line = Math.atan2(tmpWorldDir.x, tmpWorldDir.z);
+    let turn = Math.atan2(toe.x, toe.z) - line;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    turn = line + THREE.MathUtils.clamp(turn, -MAX_TOE_TURN, MAX_TOE_TURN);
+    tmpBladeHintWorld.set(Math.sin(turn), 0, Math.cos(turn));
+    tmpReachDir.copy(tmpBladeHintWorld).addScaledVector(tmpWorldDir, -tmpBladeHintWorld.dot(tmpWorldDir)).normalize();
+    const off = Math.atan2(Math.abs(local.x), local.y);
+    tmpWorldDir.multiplyScalar(Math.cos(off)).addScaledVector(tmpReachDir, -Math.sin(off)).normalize();
+    computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
+    stickMount.quaternion.slerp(tmpTargetQuat, blend);
+    stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, THREE.MathUtils.clamp(dist / len, 0.94, 1.08), blend);
+    stickMount.updateMatrixWorld(true);
   };
 
   const getAction = (clipName: string): THREE.AnimationAction | null => {
@@ -2099,6 +2247,7 @@ function createRigController(
       // - 1.0 locked grip whenever carrying the puck, winding up, shooting, or deking
       // - Releases bottom hand naturally on pokes, sweeps, off-puck sprints, celebrations & knockdowns
       const hasPuck = ignorePuckCollision;
+      carryHold = hasPuck ? Math.min(1, carryHold + (delta > 0 ? delta * 9 : 1)) : 0;
       let targetGripBlend = 0;
       if (hasTwoHandChains) {
         if (windupCharge > 0.02 || currentState === 'shoot') {
@@ -2268,146 +2417,37 @@ function createRigController(
         // Dynamic puck-locked strike arc (zero launch delay!) or extended one-handed poke check
         if (currentState === 'shoot') {
           if (shotContactActive) {
-            const impactDur = shotKind === 'slap' ? 0.09 : 0.075;
-            const followT = THREE.MathUtils.clamp((shootAnimTime - impactDur) / 0.19, 0, 1);
-            const easedFollow = 1 - Math.pow(1 - followT, 2.2);
-
-            // Base contact spot right behind the puck along the shot line so the blade face slaps it squarely
-            const backOffset = shotKind === 'slap' ? 0.065 : 0.05;
-            const contactY = Math.max(
-              ICE_BLADE_FLOOR_Y,
-              shotContactPos.y > RINK_DIMENSIONS.iceY + 0.14
-                ? shotContactPos.y - 0.035
-                : ICE_BLADE_FLOOR_Y
-            );
+            // The blade leaves with the puck at once: fast off the contact point, then easing up into the finish
+            const t = THREE.MathUtils.clamp(shootAnimTime / 0.26, 0, 1);
+            const eased = 1 - Math.pow(1 - t, 2.6);
+            const follow = FOLLOW_THROUGH[shotKind];
+            const backhand = shotKind === 'backhand';
+            const gap = MATCH_CONFIG.puckRadius + 0.02;
+            const rightX = shotContactDir.z;
+            const rightZ = -shotContactDir.x;
+            const forward = eased * follow.reach - gap;
+            const across = eased * eased * -bladeSideSign * 0.34 * follow.across;
+            const lift = eased * eased * follow.lift;
+            const low = Math.max(ICE_BLADE_FLOOR_Y, shotContactPos.y > RINK_DIMENSIONS.iceY + 0.14 ? shotContactPos.y - 0.035 : 0);
             tmpDesiredPocket.set(
-              shotContactPos.x - shotContactDir.x * backOffset,
-              contactY,
-              shotContactPos.z - shotContactDir.z * backOffset
+              shotContactPos.x + root.position.x - shotRootPos.x + shotContactDir.x * forward + rightX * across,
+              low + lift,
+              shotContactPos.z + root.position.z - shotRootPos.z + shotContactDir.z * forward + rightZ * across
             );
-
-            // Gently lean top hand toward the puck on stretched one-timers / off-center shots
-            if (followT < 0.35 && hasTwoHandChains && chestBone && topUpperArm && topLowerArm) {
-              const localPocketEst = bladePocketNode
-                ? Math.max(STICK_LOCAL_LEN, bladePocketNode.position.length()) * Math.max(0.25, boneScale)
-                : worldStickLen;
-              const dHand = tmpHandWorld.distanceTo(tmpDesiredPocket);
-              if (dHand > localPocketEst * 0.94) {
-                const pullAmt = THREE.MathUtils.clamp(
-                  (dHand - localPocketEst * 0.94) / 0.5,
-                  0,
-                  0.22
-                ) * (1 - followT / 0.35);
-                tmpReachDir.subVectors(tmpDesiredPocket, tmpHandWorld);
-                if (tmpReachDir.lengthSq() > 1e-5) {
-                  tmpReachDir.normalize();
-                  tmpTopHandTarget.copy(tmpHandWorld).addScaledVector(tmpReachDir, pullAmt);
-                  chestBone.getWorldQuaternion(tmpChestQuat);
-                  const topSideSign = -bladeSideSign;
-                  tmpPoleWorld
-                    .set(topSideSign * 0.85, -0.35, -0.45)
-                    .normalize()
-                    .applyQuaternion(tmpChestQuat);
-                  solveTwoBoneArmIK(
-                    topUpperArm,
-                    topLowerArm,
-                    handRightBone,
-                    tmpTopHandTarget,
-                    tmpPoleWorld,
-                    smoothedGripBlend
-                  );
-                  topUpperArm.updateMatrixWorld(true);
-                  handRightBone.matrixWorld.decompose(tmpHandWorld, tmpHandQuat, tmpHandScale);
-                }
-              }
+            // Square to the shot at contact, then the wrists roll the toe round to where it went
+            const roll = eased * (shotKind === 'pass' ? 0.5 : 1.1);
+            tmpToe
+              .set(rightX, 0, rightZ)
+              .multiplyScalar(bladeSideSign * Math.cos(roll))
+              .addScaledVector(shotContactDir, Math.sin(roll) * (backhand ? 0.6 : 1));
+            if (chestBone) {
+              const top = -bladeSideSign;
+              tmpTopHandTarget
+                .set(THREE.MathUtils.lerp(top * 0.2, top * 0.12, eased), THREE.MathUtils.lerp(-0.06, 0.06, eased), THREE.MathUtils.lerp(0.24, 0.4, eased))
+                .applyMatrix4(chestBone.matrixWorld);
             }
-
-            if (shootAnimTime <= impactDur) {
-              // Phase A: Drive the curved blade pocket directly onto the exact puck contact point!
-              tmpTargetWorld.copy(tmpDesiredPocket);
-              tmpBladeHintWorld.set(0, 1, 0.2).normalize().applyQuaternion(tmpRootQuat);
-              const localPocketLen = bladePocketNode
-                ? Math.max(STICK_LOCAL_LEN, bladePocketNode.position.length()) * Math.max(0.25, boneScale)
-                : worldStickLen;
-
-              tmpWorldDir.subVectors(tmpDesiredPocket, tmpHandWorld);
-              const p1Dist = tmpWorldDir.length();
-              if (p1Dist > 0.04) {
-                tmpWorldDir.divideScalar(p1Dist);
-                computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, stickMount.quaternion);
-                stickMount.scale.y = THREE.MathUtils.clamp(p1Dist / Math.max(0.1, localPocketLen), 0.88, 1.4);
-                stickMount.updateMatrixWorld(true);
-
-                // Cancel exact curved blade-pocket offset so the taped face strikes dead-on the puck!
-                if (bladePocketNode) {
-                  bladePocketNode.getWorldPosition(tmpPocketWorld);
-                  tmpPocketErr.subVectors(tmpDesiredPocket, tmpPocketWorld);
-                  tmpTipWorld.set(0, STICK_LOCAL_LEN, 0).applyMatrix4(stickMount.matrixWorld);
-                  tmpTargetWorld.copy(tmpTipWorld).add(tmpPocketErr);
-                }
-              }
-
-              constrainStickTipWorld(
-                tmpHandWorld,
-                tmpTargetWorld,
-                worldStickLen * 1.4,
-                Math.min(ICE_BLADE_FLOOR_Y, tmpDesiredPocket.y),
-                ownerId,
-                stickObstacles,
-                'puck'
-              );
-
-              tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
-              const p2Dist = tmpWorldDir.length();
-              if (p2Dist > 0.04) {
-                tmpWorldDir.divideScalar(p2Dist);
-                computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
-                // Snap immediately on first impact frames so backswings strike straight through the puck
-                const blend = shootAnimTime <= 0.048 ? 1.0 : delta > 0 ? 1 - Math.exp(-delta * 42) : 1;
-                stickMount.quaternion.slerp(tmpTargetQuat, blend);
-                const targetLenScale = THREE.MathUtils.clamp(p2Dist / Math.max(0.1, worldStickLen), 0.88, 1.4);
-                stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, targetLenScale, blend);
-              }
-            } else {
-              // Phase B: Sweep smoothly forward & up from the exact contact point along the shot line
-              const crossRightX = -shotContactDir.z;
-              const crossRightZ = shotContactDir.x;
-              const follow = FOLLOW_THROUGH[shotKind];
-              const sweepFwd = easedFollow * follow.reach;
-              const sweepLift = easedFollow * follow.lift;
-              const sweepAcross = easedFollow * -bladeSideSign * 0.34 * follow.across;
-              tmpTargetWorld.set(
-                tmpDesiredPocket.x + shotContactDir.x * sweepFwd + crossRightX * sweepAcross,
-                Math.max(ICE_BLADE_FLOOR_Y, tmpDesiredPocket.y + sweepLift),
-                tmpDesiredPocket.z + shotContactDir.z * sweepFwd + crossRightZ * sweepAcross
-              );
-              tmpBladeHintWorld
-                .set(0, 1, 0.2 - 0.56 * easedFollow)
-                .normalize()
-                .applyQuaternion(tmpRootQuat);
-
-              constrainStickTipWorld(
-                tmpHandWorld,
-                tmpTargetWorld,
-                worldStickLen,
-                ICE_BLADE_FLOOR_Y,
-                ownerId,
-                stickObstacles,
-                'puck'
-              );
-
-              tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
-              if (tmpWorldDir.lengthSq() > 1e-4) {
-                tmpWorldDir.normalize();
-                computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, tmpTargetQuat);
-                stickMount.quaternion.slerp(tmpTargetQuat, delta > 0 ? 1 - Math.exp(-delta * 26) : 1);
-              }
-              stickMount.scale.y = THREE.MathUtils.lerp(
-                stickMount.scale.y,
-                1.0,
-                delta > 0 ? 1 - Math.exp(-delta * 16) : 1
-              );
-            }
+            // Straight onto the puck for the first frames, however far back the stick was
+            holdBladeAt(tmpDesiredPocket, tmpToe, shootAnimTime <= 0.04 || delta <= 0 ? 1 : 1 - Math.exp(-delta * 38));
           } else {
             // Fallback strike arc (e.g., legacy replays without stored shot contact) starting low on the ice
             const arcT = THREE.MathUtils.clamp(shootAnimTime / 0.24, 0, 1);
@@ -2472,18 +2512,25 @@ function createRigController(
           );
         }
       } else if (alignStickToIce || reachTargetWorld) {
+        if (reachTargetWorld && twoHandedStick && chestBone) {
+          // Show the blade to the puck: face open toward it, hands out in front to give with the pass
+          tmpToe.set(reachTargetWorld.x - root.position.x, 0, reachTargetWorld.z - root.position.z);
+          const line = Math.atan2(tmpToe.x, tmpToe.z) + bladeSideSign * 0.8;
+          tmpToe.set(Math.sin(line), 0, Math.cos(line));
+          tmpDesiredPocket.set(reachTargetWorld.x, ICE_BLADE_FLOOR_Y, reachTargetWorld.z);
+          tmpTopHandTarget.set(-bladeSideSign * 0.18, -0.04, 0.32).applyMatrix4(chestBone.matrixWorld);
+          holdBladeAt(tmpDesiredPocket, tmpToe, delta > 0 ? 1 - Math.exp(-delta * 16) : 1);
+        } else {
         if (reachTargetWorld) {
           tmpTargetWorld.copy(reachTargetWorld);
-          // Softly cup blade forward when reaching to catch an incoming pass
           tmpBladeHintWorld.set(0, 1, 0.26).normalize().applyQuaternion(tmpRootQuat);
         } else {
+          if (twoHandedStick) tmpBladeHintWorld.set(bladeSideSign * 0.8, 0, 0.6).applyQuaternion(tmpRootQuat);
           // Single-source-of-truth stickhandling cradle when carrying the puck (puck rides this blade!)
           tmpTargetWorld.copy(bladeTipLocal);
           if (hasPuck && twoHandedStick) {
             tmpTargetWorld.x += Math.sin(strideSwayTime * 4.4) * 0.14;
             tmpTargetWorld.z += Math.cos(strideSwayTime * 4.4) * 0.04;
-            // Subtle forward blade cupping keeps puck trapped on the ice
-            tmpBladeHintWorld.set(0, 1, 0.22).normalize().applyQuaternion(tmpRootQuat);
           } else if (currentState === 'sprint' && !hasPuck) {
             // Trail blade slightly behind/side when sprinting off-puck with one hand on the knob
             tmpTargetWorld.x += bladeSideSign * 0.34;
@@ -2544,6 +2591,7 @@ function createRigController(
             delta > 0 ? 1 - Math.exp(-delta * 18) : 1
           );
         }
+        }
       } else {
         // Free swing poses (sweeps, spins, knockdowns, celebrations)
         stickMount.scale.y = THREE.MathUtils.lerp(stickMount.scale.y, 1.0, delta > 0 ? 1 - Math.exp(-delta * 14) : 1);
@@ -2583,59 +2631,9 @@ function createRigController(
         }
       }
 
-      // Phase 2: Lock the bottom hand onto the constrained hockey stick shaft via analytical 2-bone IK!
-      if (hasTwoHandChains && smoothedGripBlend > 0.02 && chestBone && offUpperArm && offLowerArm && offHandBone) {
-        if (stickAdjusted) stickMount.updateMatrixWorld(true);
-        handRightBone.getWorldPosition(tmpHandWorld);
-        tmpTipWorld.set(0, STICK_LOCAL_LEN, 0).applyMatrix4(stickMount.matrixWorld);
-        tmpShaftDir.subVectors(tmpTipWorld, tmpHandWorld);
-        const shaftLen = tmpShaftDir.length();
-        if (shaftLen > 0.05) {
-          tmpShaftDir.divideScalar(shaftLen);
-
-          offUpperArm.getWorldPosition(tmpOffShoulder);
-          offLowerArm.getWorldPosition(tmpOffElbow);
-          offHandBone.getWorldPosition(tmpOffHandPos);
-          const armReach =
-            (tmpOffShoulder.distanceTo(tmpOffElbow) + tmpOffElbow.distanceTo(tmpOffHandPos)) * 0.95;
-
-          const minGrip = 0.2 * boneScale;
-          const maxGrip = 0.46 * boneScale;
-          // Slide bottom hand lower down the shaft for slap-shot leverage!
-          let prefGrip = (windupCharge > 0.02 ? THREE.MathUtils.lerp(0.33, 0.43, windupCharge) : hasPuck ? 0.33 : 0.31) * boneScale;
-
-          // Keep grip point within bottom arm's physical reach by sliding cleanly along the shaft if needed
-          tmpShoulderRel.subVectors(tmpOffShoulder, tmpHandWorld);
-          const sClosest = tmpShoulderRel.dot(tmpShaftDir);
-          const perpSq = Math.max(0, tmpShoulderRel.lengthSq() - sClosest * sClosest);
-          const maxReachSq = armReach * armReach;
-          if (perpSq + (prefGrip - sClosest) * (prefGrip - sClosest) > maxReachSq) {
-            const halfChord = Math.sqrt(Math.max(0, maxReachSq - perpSq));
-            prefGrip = THREE.MathUtils.clamp(
-              prefGrip,
-              sClosest - halfChord,
-              sClosest + halfChord
-            );
-          }
-          const finalGrip = THREE.MathUtils.clamp(prefGrip, minGrip, maxGrip);
-          tmpGripWorld.copy(tmpHandWorld).addScaledVector(tmpShaftDir, finalGrip);
-
-          chestBone.getWorldQuaternion(tmpChestQuat);
-          tmpPoleWorld
-            .set(bladeSideSign * 0.85, -0.35, -0.45)
-            .normalize()
-            .applyQuaternion(tmpChestQuat);
-
-          solveTwoBoneArmIK(
-            offUpperArm,
-            offLowerArm,
-            offHandBone,
-            tmpGripWorld,
-            tmpPoleWorld,
-            smoothedGripBlend
-          );
-        }
-      }
+      if (stickAdjusted) stickMount.updateMatrixWorld(true);
+      // The bottom hand slides down the shaft for slap-shot leverage
+      lockBottomHand(windupCharge > 0.02 ? THREE.MathUtils.lerp(0.44, 0.56, windupCharge) : 0.44, boneScale);
       if (bladePocketNode) {
         bladePocketNode.getWorldPosition(cachedBladePocket);
         bladePocketCachedFrame = true;
@@ -2660,174 +2658,40 @@ function createRigController(
   };
 
   /**
-   * Aligns the rendered 3D hockey stick blade and lower-hand 2-bone IK directly onto the
-   * final world position of the carried puck AFTER physics, chest twist, collisions, and
-   * board/goal clamping — without mutating `cachedBladePocket` so puck movement stays unchanged.
+   * Puts the blade against the carried puck, on the side the player is pushing it from. Runs after puck physics, so the
+   * stick always meets the puck where it really is.
    */
-  const alignStickToPuck = (
-    puckWorld: THREE.Vector3,
-    stickObstacles?: readonly StickObstacle[],
-    ownerId?: string
-  ): void => {
-    if (!stickMount || !handRightBone || !bladePocketNode || !twoHandedStick) return;
-
+  const alignStickToPuck = (puckWorld: THREE.Vector3): void => {
+    if (!stickMount || !handRightBone || !bladePocketNode || !chestBone || !body || !hasTwoHandChains) return;
     root.updateMatrixWorld(true);
-    handRightBone.matrixWorld.decompose(tmpHandWorld, tmpHandQuat, tmpHandScale);
-    root.getWorldQuaternion(tmpRootQuat);
+    const m = body.motion;
+    const gap = MATCH_CONFIG.puckRadius + 0.03;
+    const b = bladeSideSign;
 
-    const boneScale = (tmpHandScale.x + tmpHandScale.y + tmpHandScale.z) / 3;
-    const worldStickLen = STICK_LOCAL_LEN * Math.max(0.25, boneScale);
-    const localPocketLen = Math.max(STICK_LOCAL_LEN, bladePocketNode.position.length());
-    const worldPocketLen = localPocketLen * Math.max(0.25, boneScale);
+    // Work in the direction the player faces, or toward the puck when it is swung round the back
+    const yaw = root.rotation.y;
+    let round = Math.atan2(puckWorld.x - root.position.x, puckWorld.z - root.position.z) - yaw;
+    round = Math.atan2(Math.sin(round), Math.cos(round));
+    const face = yaw + round - THREE.MathUtils.clamp(round, -1.2, 1.2);
+    const sin = Math.sin(face);
+    const cos = Math.cos(face);
+    const toLine = (out: THREE.Vector3, x: number, z: number): THREE.Vector3 => out.set(x * cos + z * sin, 0, -x * sin + z * cos);
 
-    // Offset blade pocket slightly behind/inside the puck radially so the puck rests against
-    // the taped front face of the blade instead of embedding inside the wood!
-    let radX = puckWorld.x - root.position.x;
-    let radZ = puckWorld.z - root.position.z;
-    const radDist = Math.hypot(radX, radZ);
-    if (radDist > 0.04) {
-      radX /= radDist;
-      radZ /= radDist;
-    } else {
-      radX = Math.sin(root.rotation.y);
-      radZ = Math.cos(root.rotation.y);
-    }
+    // Toe turns from straight across (pushing forward) to straight ahead (pushing sideways)
+    const a = m.bladeAngle;
+    toLine(tmpToe, b * Math.cos(a), Math.sin(a));
+    toLine(tmpDesiredPocket, -b * Math.sin(a), Math.cos(a)).multiplyScalar(-m.bladeSide * gap);
+    const air = puckWorld.y - RINK_DIMENSIONS.iceY - 0.14;
+    if (air > 0) tmpDesiredPocket.multiplyScalar(0.4);
+    tmpDesiredPocket.add(puckWorld);
+    tmpDesiredPocket.y = air > 0 ? puckWorld.y - 0.05 : ICE_BLADE_FLOOR_Y + m.bladeLift;
 
-    const isAirborne = puckWorld.y > RINK_DIMENSIONS.iceY + 0.14;
-    const backOffset = isAirborne ? 0.03 : 0.055;
-    tmpDesiredPocket.set(
-      puckWorld.x - radX * backOffset,
-      isAirborne ? Math.max(ICE_BLADE_FLOOR_Y, puckWorld.y - 0.035) : ICE_BLADE_FLOOR_Y,
-      puckWorld.z - radZ * backOffset
-    );
-
-    // Gently extend/lean the top hand toward wide dekes, orbits, or catch-in pucks
-    // so both arms visibly drive the stick toward the puck!
-    const handToPocketDist = tmpHandWorld.distanceTo(tmpDesiredPocket);
-    if (
-      hasTwoHandChains &&
-      smoothedGripBlend > 0.02 &&
-      chestBone &&
-      topUpperArm &&
-      topLowerArm &&
-      handToPocketDist > worldPocketLen * 0.96
-    ) {
-      const pullAmt = THREE.MathUtils.clamp(
-        (handToPocketDist - worldPocketLen * 0.96) / 0.55,
-        0,
-        0.18
-      );
-      tmpReachDir.subVectors(tmpDesiredPocket, tmpHandWorld);
-      if (tmpReachDir.lengthSq() > 1e-5) {
-        tmpReachDir.normalize();
-        tmpTopHandTarget.copy(tmpHandWorld).addScaledVector(tmpReachDir, pullAmt);
-        chestBone.getWorldQuaternion(tmpChestQuat);
-        const topSideSign = -bladeSideSign;
-        tmpPoleWorld
-          .set(topSideSign * 0.85, -0.35, -0.45)
-          .normalize()
-          .applyQuaternion(tmpChestQuat);
-        solveTwoBoneArmIK(
-          topUpperArm,
-          topLowerArm,
-          handRightBone,
-          tmpTopHandTarget,
-          tmpPoleWorld,
-          smoothedGripBlend * 0.85
-        );
-        topUpperArm.updateMatrixWorld(true);
-        handRightBone.matrixWorld.decompose(tmpHandWorld, tmpHandQuat, tmpHandScale);
-      }
-    }
-
-    // Cup blade forward on ice or scoop underneath airborne flips
-    if (isAirborne) {
-      tmpBladeHintWorld.set(0, 1, 0.36).normalize().applyQuaternion(tmpRootQuat);
-    } else {
-      tmpBladeHintWorld.set(0, 1, 0.22).normalize().applyQuaternion(tmpRootQuat);
-    }
-
-    // Pass 1: Aim stick toward desired pocket with clean reach scale (clamped so it never looks rubbery)
-    tmpWorldDir.subVectors(tmpDesiredPocket, tmpHandWorld);
-    const pass1Dist = tmpWorldDir.length();
-    if (pass1Dist < 0.05) return;
-    tmpWorldDir.divideScalar(pass1Dist);
-    computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, stickMount.quaternion);
-    stickMount.scale.y = THREE.MathUtils.clamp(pass1Dist / Math.max(0.1, worldPocketLen), 0.86, 1.32);
-    stickMount.updateMatrixWorld(true);
-
-    // Pass 2: Measure actual curved `blade_pocket` world position and cancel its exact lateral/heel offset!
-    bladePocketNode.getWorldPosition(tmpPocketWorld);
-    tmpPocketErr.subVectors(tmpDesiredPocket, tmpPocketWorld);
-    tmpTipWorld.set(0, STICK_LOCAL_LEN, 0).applyMatrix4(stickMount.matrixWorld);
-    tmpTargetWorld.copy(tmpTipWorld).add(tmpPocketErr);
-
-    const floorY = isAirborne ? ICE_BLADE_FLOOR_Y : Math.min(ICE_BLADE_FLOOR_Y, tmpDesiredPocket.y);
-    constrainStickTipWorld(
-      tmpHandWorld,
-      tmpTargetWorld,
-      worldStickLen * 1.32,
-      floorY,
-      ownerId,
-      stickObstacles,
-      'puck'
-    );
-
-    tmpWorldDir.subVectors(tmpTargetWorld, tmpHandWorld);
-    const pass2Dist = tmpWorldDir.length();
-    if (pass2Dist > 0.05) {
-      tmpWorldDir.divideScalar(pass2Dist);
-      computeLocalStickQuat(tmpWorldDir, tmpBladeHintWorld, tmpHandQuat, stickMount.quaternion);
-      stickMount.scale.y = THREE.MathUtils.clamp(pass2Dist / Math.max(0.1, worldStickLen), 0.86, 1.32);
-      stickMount.updateMatrixWorld(true);
-    }
-
-    // Lock the bottom hand onto the adjusted hockey stick shaft via analytical 2-bone IK
-    if (hasTwoHandChains && smoothedGripBlend > 0.02 && chestBone && offUpperArm && offLowerArm && offHandBone) {
-      handRightBone.getWorldPosition(tmpHandWorld);
-      tmpTipWorld.set(0, STICK_LOCAL_LEN, 0).applyMatrix4(stickMount.matrixWorld);
-      tmpShaftDir.subVectors(tmpTipWorld, tmpHandWorld);
-      const shaftLen = tmpShaftDir.length();
-      if (shaftLen > 0.05) {
-        tmpShaftDir.divideScalar(shaftLen);
-
-        offUpperArm.getWorldPosition(tmpOffShoulder);
-        offLowerArm.getWorldPosition(tmpOffElbow);
-        offHandBone.getWorldPosition(tmpOffHandPos);
-        const armReach =
-          (tmpOffShoulder.distanceTo(tmpOffElbow) + tmpOffElbow.distanceTo(tmpOffHandPos)) * 0.95;
-
-        const minGrip = 0.2 * boneScale;
-        const maxGrip = 0.46 * boneScale;
-        let prefGrip = 0.33 * boneScale;
-
-        tmpShoulderRel.subVectors(tmpOffShoulder, tmpHandWorld);
-        const sClosest = tmpShoulderRel.dot(tmpShaftDir);
-        const perpSq = Math.max(0, tmpShoulderRel.lengthSq() - sClosest * sClosest);
-        const maxReachSq = armReach * armReach;
-        if (perpSq + (prefGrip - sClosest) * (prefGrip - sClosest) > maxReachSq) {
-          const halfChord = Math.sqrt(Math.max(0, maxReachSq - perpSq));
-          prefGrip = THREE.MathUtils.clamp(prefGrip, sClosest - halfChord, sClosest + halfChord);
-        }
-        const finalGrip = THREE.MathUtils.clamp(prefGrip, minGrip, maxGrip);
-        tmpGripWorld.copy(tmpHandWorld).addScaledVector(tmpShaftDir, finalGrip);
-
-        chestBone.getWorldQuaternion(tmpChestQuat);
-        tmpPoleWorld
-          .set(bladeSideSign * 0.85, -0.35, -0.45)
-          .normalize()
-          .applyQuaternion(tmpChestQuat);
-
-        solveTwoBoneArmIK(
-          offUpperArm,
-          offLowerArm,
-          offHandBone,
-          tmpGripWorld,
-          tmpPoleWorld,
-          smoothedGripBlend
-        );
-      }
-    }
+    // The hands drift with the puck, less than the blade does
+    const side = (puckWorld.x - root.position.x) * cos - (puckWorld.z - root.position.z) * sin;
+    tmpTopHandTarget.set(-b * 0.2 + side * 0.3, -0.06, 0.24).applyMatrix4(chestBone.matrixWorld);
+    holdBladeAt(tmpDesiredPocket, tmpToe, carryHold);
+    handRightBone.getWorldScale(tmpHandScale);
+    lockBottomHand(0.5, tmpHandScale.x);
   };
 
   return {
@@ -3021,8 +2885,10 @@ export function buildCharacterRig(team: TeamSpec, char: CharacterSpec): Articula
           : team.factionType === 'sami'
             ? '#d9a04e'
             : '#c28344';
-    const tapeColor = team.factionType === 'elf' ? '#ffffff' : '#181e28';
-    const stickMesh = buildSculptedHockeyStick(stickColor, tapeColor, 1.48, isGoalie, isRightHanded);
+    const tapeColor = team.factionType === 'elf' ? '#17402a' : '#181e28';
+    const stickMesh = buildSculptedHockeyStick(
+      stickColor, tapeColor, isGoalie ? GOALIE_STICK_LEN : SKATER_STICK_LEN, isGoalie, isRightHanded, team.primaryColor
+    );
     stickMount.add(stickMesh);
     stickHandBone.add(stickMount);
   }

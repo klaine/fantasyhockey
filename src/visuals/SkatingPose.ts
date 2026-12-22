@@ -29,6 +29,15 @@ export interface BodyMotion {
   /** Local X in metres a pad is kicked out to, 0 when both are in. */
   padReach: number;
   crouch: number;
+  // Puck carriers only
+  /** -1..1 which side of the body the puck is on; positive is local +X. */
+  handle: number;
+  /** How the blade meets the puck: 0 toe straight across, pushing ahead .. PI/2 toe ahead, pushing sideways. */
+  bladeAngle: number;
+  /** 1 puck on the forehand, -1 on the backhand, in between while the blade hops over it. */
+  bladeSide: number;
+  /** Metres the blade is off the ice. */
+  bladeLift: number;
 }
 
 /** One recorded moment of a body's motion. */
@@ -52,6 +61,7 @@ export type ActionKind =
 const SAMPLED = [
   'phase', 'actionTime', 'speed', 'effort', 'turn', 'back', 'brake', 'brakeSide',
   'windup', 'butterfly', 'slide', 'seal', 'padReach', 'crouch',
+  'handle', 'bladeAngle', 'bladeSide', 'bladeLift',
 ] as const satisfies readonly (keyof BodyMotion)[];
 const ACTION_TIME = 1;
 
@@ -71,6 +81,10 @@ export const createBodyMotion = (): BodyMotion => ({
   seal: 0,
   padReach: 0,
   crouch: 0,
+  handle: 0,
+  bladeAngle: 0.3,
+  bladeSide: 1,
+  bladeLift: 0,
 });
 
 /** Proportions laid over the shared skeleton, so teams differ in build and not only in costume. */
@@ -250,6 +264,7 @@ export class SkatingPose {
     m.slide *= keep;
     m.butterfly *= keep;
     m.seal *= keep;
+    m.handle *= keep;
     m.padReach = 0;
     m.crouch = mix(crouch, m.crouch, keep);
   }
@@ -412,6 +427,13 @@ export class SkatingPose {
       sway * 0.24 + m.turn * 0.22,
       -sway * 0.05
     );
+
+    // Shoulders and weight follow the hands across the body
+    this.goal[HIPS] -= m.handle * 0.045;
+    this.goal[HIPS + 4] += m.handle * 0.1;
+    this.goal[TORSO] += Math.abs(m.handle) * 0.05;
+    this.goal[TORSO + 1] += m.handle * 0.3;
+    this.goal[TORSO + 2] -= m.handle * 0.13;
 
     if (m.crouch > 0.01) {
       this.goal[HIPS + 1] -= m.crouch * 0.09;

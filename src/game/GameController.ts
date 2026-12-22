@@ -28,7 +28,7 @@ import {
   applyBobble,
   cleanReceptionChance,
   computeScreen,
-  LOOSE_BLADE_MARGIN,
+  LOOSE_BLADE_MARGIN, STICK_ON_PUCK,
   looseReach,
   resolveShotTraffic,
 } from './PuckContact';
@@ -2058,7 +2058,7 @@ export class GameController {
     if (this.puck.owner) {
       const carrier = allSkaters.find((s) => s.id === this.puck.owner?.id);
       if (carrier) {
-        carrier.alignStickToPuck(this.puck.pos, this.stickObstacles);
+        carrier.alignStickToPuck(this.puck.pos);
       }
     }
 
@@ -3735,7 +3735,7 @@ export class GameController {
 
       const d = Math.hypot(this.puck.pos.x - s.pos.x, this.puck.pos.z - s.pos.z);
       if (d < reachSight && this.puck.pos.y < RINK_DIMENSIONS.iceY + 1.1) {
-        s.reachTarget = this.puck.pos;
+        s.reachForPuck(this.puck.pos, this.puck.vel);
         // Turn receiver slightly to meet the incoming pass cleanly
         if (isPassTarget && d < 3.6) {
           const aimYaw = Math.atan2(this.puck.pos.x - s.pos.x, this.puck.pos.z - s.pos.z);
@@ -3835,9 +3835,9 @@ export class GameController {
 
       // Generous stick-reach reception radius when catching a pass!
       const reachRadius = isPassTarget
-        ? 2.45 + drumBonus
+        ? 1.75 + drumBonus
         : isFriendlyPass
-          ? 2.05 + drumBonus
+          ? 1.5 + drumBonus
           : looseReach(pSpeed);
 
       s.getBladeWorldPosition(this.tmpVec);
@@ -3845,6 +3845,12 @@ export class GameController {
       const dBlade = this.pointToPuckSegmentDist(this.tmpVec.x, this.tmpVec.z);
       // A puck nobody meant for them has to come closer to the blade itself
       const d = Math.min(dBody, isPassTarget || isFriendlyPass ? dBlade : dBlade + LOOSE_BLADE_MARGIN);
+
+      // Let it come: while the puck is still closing on the blade, nobody has it until it gets there
+      const closing =
+        (this.tmpVec.x - this.puck.pos.x) * (this.puck.vel.x - s.vel.x) +
+        (this.tmpVec.z - this.puck.pos.z) * (this.puck.vel.z - s.vel.z);
+      if (closing > 0 && Math.min(dBody, dBlade) > STICK_ON_PUCK) continue;
 
       if (d <= reachRadius) {
         // Prioritize intended pass target strongly so passes land crisply on the receiver!

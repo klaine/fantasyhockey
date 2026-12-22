@@ -229,6 +229,7 @@ export class ReplayManager {
   };
 
   private readonly tmpReplayShotPos = new THREE.Vector3();
+  private readonly tmpPuck = new THREE.Vector3();
   private readonly tmpCoachCtx: ActiveCoachVfxContext = {
     windForceX: 0,
     auroraActive: false,
@@ -932,7 +933,8 @@ export class ReplayManager {
         use.anim !== 'sweep' &&
         use.anim !== 'poke'
       ) {
-        skaters[i].rig.alignStickToPuck(puck.pos, stickObstacles, skaters[i].id);
+        // The replayed puck only moves the model; `puck.pos` still holds the live match
+        skaters[i].rig.alignStickToPuck(this.tmpPuck.set(puckX, puckY, puckZ));
         break;
       }
     }

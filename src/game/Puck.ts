@@ -32,6 +32,8 @@ export interface PuckOwnerRef {
   side: 'home' | 'away';
   vel?: THREE.Vector3;
   getBladeWorldPosition: (out: THREE.Vector3) => THREE.Vector3;
+  /** Called once when the puck arrives, before it starts following the blade. */
+  receivePuck?: (pos: THREE.Vector3, vel: THREE.Vector3) => void;
 }
 
 export class Puck {
@@ -93,6 +95,7 @@ export class Puck {
   private wobbleAmt = 0;
   private wobblePhase = 0;
   private kickerCooldown = 0;
+  private carriedBy: PuckOwnerRef | null = null;
 
   constructor() {
     this.group = new THREE.Group();
@@ -313,6 +316,10 @@ export class Puck {
     this.prevPos.copy(this.pos);
 
     this.heldTimer = this.owner ? this.heldTimer + delta : 0;
+    if (this.owner !== this.carriedBy) {
+      this.carriedBy = this.owner;
+      this.owner?.receivePuck?.(this.pos, this.vel);
+    }
     if (this.owner) {
       this.owner.getBladeWorldPosition(this.tmpBlade);
 
